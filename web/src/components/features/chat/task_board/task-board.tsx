@@ -1,7 +1,8 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ArrowRightCircle, CheckCircle2, ChevronDown, ChevronUp, Circle, Loader2, MinusCircle, XCircle } from "lucide-react";
 import type { TaskRow } from "@/schema/chat.schema";
 import { chatText } from "@/text/chat";
+import { setCompanionPerch } from "@/components/features/settings/pet/companion/companion-store";
 import { PetAvatar } from "@/components/features/settings/pet/sprite/pet-avatar";
 import { usePetId } from "@/components/features/settings/pet/sprite/use-pet-id";
 import { kindFromModel } from "@/lib/pet-choice";
@@ -22,7 +23,7 @@ function who(name: string | undefined, model: string | undefined) {
   return !name || model.toLowerCase().includes(name.toLowerCase()) ? model : `${name} · ${model}`;
 }
 
-function TaskItem({ task }: { task: TaskRow }) {
+function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const t = chatText.taskBoard;
@@ -42,7 +43,7 @@ function TaskItem({ task }: { task: TaskRow }) {
   const reasonLabel = open ? t.hideReason : t.showReason;
   const showAction = task.state !== "done" || !check;
   const modelDetails = [model && `${t.model}: ${model}`, checkerModel && `${t.checkerModel}: ${checkerModel}`].filter(Boolean).join(" · ");
-  return <li data-state={task.state}>
+  return <li data-state={task.state} data-companion-perch={perch ? "true" : undefined}>
     <Icon size={16} aria-hidden="true" className={BUSY.has(task.state) ? "spin" : undefined} />
     <span className={styles.name}>{task.title}</span>
     <span className={styles.avatar}>
@@ -75,16 +76,22 @@ function TaskItem({ task }: { task: TaskRow }) {
 /** Live progress of the tasks Codex handed over: who is coding, what is being checked, what is being fixed. */
 export function TaskBoardView({ tasks }: { tasks: TaskRow[] }) {
   const [collapsed, setCollapsed] = useState(false);
+  const busy = tasks.some(task => BUSY.has(task.state));
+  useEffect(() => {
+    setCompanionPerch(busy);
+    return () => setCompanionPerch(false);
+  }, [busy]);
   if (!tasks.length) return null;
   const t = chatText.taskBoard;
   const Chevron = collapsed ? ChevronDown : ChevronUp;
-  return <section data-glass="overlay" className={styles.board} aria-label={t.title} aria-live="polite">
+  const perchTask = tasks.find(task => BUSY.has(task.state));
+  return <section data-glass="overlay" data-companion-ignore="true" className={styles.board} aria-label={t.title} aria-live="polite">
     <button type="button" className={styles.toggle} aria-expanded={!collapsed} title={collapsed ? t.expand : t.collapse} onClick={() => setCollapsed(!collapsed)}>
       <strong className={styles.title}>{t.title}</strong>
       {collapsed && <small>{t.progress(tasks.filter(task => task.state === "done").length, tasks.length)}</small>}
       <Chevron size={16} aria-hidden="true" />
     </button>
-    {!collapsed && <ul>{tasks.map(task => <TaskItem key={task.title} task={task} />)}</ul>}
+    {!collapsed && <ul>{tasks.map(task => <TaskItem key={task.title} task={task} perch={task === perchTask} />)}</ul>}
   </section>;
 }
 

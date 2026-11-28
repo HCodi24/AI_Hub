@@ -1,0 +1,92 @@
+/* --- wave: happy smile + blush, raised waving right arm, slight head tilt, small rig bounce & shadow squash --- */
+:global([data-pose='wave'] [data-part='eyesHappy']) {
+  opacity: 1;
+}
+
+:global([data-pose='wave'] [data-part='blush']) {
+  opacity: 0.72;
+}
+
+:global([data-pose='wave'] [data-part='rig']) {
+  animation: robot-wave-rig 0.6s ease-in-out infinite;
+}
+
+:global([data-pose='wave'] [data-part='head']) {
+  transform: rotate(-4deg);
+  animation: robot-wave-head 1.2s ease-in-out infinite;
+}
+
+:global([data-pose='wave'] [data-part='armRight']) {
+  transform: rotate(-110deg);
+  animation: robot-wave-arm-right 0.6s ease-in-out infinite;
+}
+
+:global([data-pose='wave'] [data-part='armLeft']) {
+  transform: rotate(8deg);
+  animation: robot-wave-arm-left 1.2s ease-in-out infinite;
+}
+
+:global([data-pose='wave'] [data-part='shadow']) {
+  animation: robot-wave-shadow 0.6s ease-in-out infinite;
+}
+
+/* wave keyframes */
+@keyframes robot-wave-rig {
+  0%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(0.35px) scale(1.025, 0.975);
+  }
+  50% {
+    transform: scaleX(var(--rig-flip)) translateY(-2px) scale(0.99, 1.02);
+  }
+}
+
+@keyframes robot-wave-head {
+  0%,
+  100% {
+    transform: rotate(-5.5deg);
+  }
+  50% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes robot-wave-arm-right {
+  0%,
+  100% {
+    transform: rotate(-92deg);
+  }
+  50% {
+    transform: rotate(-128deg);
+  }
+}
+
+@keyframes robot-wave-arm-left {
+  0%,
+  100% {
+    transform: rotate(10deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes robot-wave-shadow {
+  0%,
+  100% {
+    transform: scale(1.04, 1.02);
+    opacity: 0.175;
+  }
+  50% {
+    transform: scale(0.88, 0.92);
+    opacity: 0.125;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='wave']),
+  :global([data-pose='wave'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

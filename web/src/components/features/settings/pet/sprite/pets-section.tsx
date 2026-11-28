@@ -17,6 +17,7 @@ import { modelGroup } from "@/lib/model-group";
 import { settingsText as t } from "@/text/settings";
 import { PetThumb } from "./pet-avatar";
 import { CHAT_PET_SIZES, useChatPetSize } from "./use-chat-pet-size";
+import { CompanionSettings } from "../companion/companion-settings";
 import styles from "@/components/features/settings/settings.module.css";
 const TABS = ["chat", "garden"] as const;
 type Tab = (typeof TABS)[number];
@@ -46,7 +47,7 @@ export function PetsSection() {
     <PillTabs idPrefix="pets" label={t.pets.tabsLabel} value={tab} onChange={setTab}
       tabs={TABS.map(id => ({ id, label: t.pets.tabs[id] }))} />
     <div role="tabpanel" id={`pets-panel-${tab}`} aria-labelledby={`pets-tab-${tab}`} className={styles.form}>
-      {tab === "chat" ? <ChatPets busy={busy} run={run} /> : <p className={styles.note}>{t.pets.gardenSoon}</p>}
+      {tab === "chat" ? <ChatPets busy={busy} run={run} /> : <CompanionSettings />}
     </div>
   </div>;
 }

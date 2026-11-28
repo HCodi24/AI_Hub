@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompanionPose } from './companion-art';
-import { companionReact, useCompanion, type CompanionEvent } from './companion-store';
+import {
+  companionReact,
+  useCompanion,
+  type CompanionEvent,
+  type CompanionMode,
+} from './companion-store';
 
 const PET_WIDTH = 56;
 const WALK_SPEED_PX_PER_SEC = 60;
@@ -19,17 +24,24 @@ const REACTION_POSE: Record<CompanionEvent, CompanionPose> = {
   done: 'happy',
   question: 'surprised',
   error: 'sad',
-  greet: 'happy',
+  greet: 'wave',
   sent: 'happy',
   stopped: 'sad',
   newChat: 'happy',
   switchChat: 'surprised',
   deleted: 'sad',
   attached: 'surprised',
-  welcomeBack: 'happy',
+  welcomeBack: 'wave',
   refocus: 'happy',
-  dizzy: 'surprised',
+  dizzy: 'dizzy',
   themeChanged: 'happy',
+  squeezed: 'surprised',
+};
+
+const MODE_POSE: Record<CompanionMode, CompanionPose> = {
+  typing: 'typing',
+  thinking: 'thinking',
+  working: 'working',
 };
 
 function randomRange(min: number, max: number): number {
@@ -47,6 +59,7 @@ export interface CompanionMotion {
   setHeld: (v: boolean) => void;
   dragTo: (x: number) => void;
   setDragging: (v: boolean) => void;
+  moveTo: (targetX: number) => void;
 }
 
 /**
@@ -79,6 +92,24 @@ export function useCompanionMotion(bounds: { current: HTMLElement | null }): Com
       const containerWidth = bounds.current?.clientWidth ?? 0;
       const maxX = Math.max(0, containerWidth - PET_WIDTH);
       const clamped = Math.round(clamp(nextX, 0, maxX));
+      if (clamped < xRef.current) {
+        setFacing('left');
+      } else if (clamped > xRef.current) {
+        setFacing('right');
+      }
+      if (clamped !== xRef.current) {
+        xRef.current = clamped;
+        setX(clamped);
+      }
+    },
+    [bounds],
+  );
+
+  const moveTo = useCallback(
+    (targetX: number) => {
+      const containerWidth = bounds.current?.clientWidth ?? 0;
+      const maxX = Math.max(0, containerWidth - PET_WIDTH);
+      const clamped = Math.round(clamp(targetX, 0, maxX));
       if (clamped < xRef.current) {
         setFacing('left');
       } else if (clamped > xRef.current) {
@@ -263,9 +294,11 @@ export function useCompanionMotion(bounds: { current: HTMLElement | null }): Com
     ? 'surprised'
     : reaction
       ? REACTION_POSE[reaction.event]
-      : blurred
-        ? 'sleep'
-        : basePose;
+      : mode
+        ? MODE_POSE[mode]
+        : blurred
+          ? 'sleep'
+          : basePose;
 
-  return { x, facing, pose, setHeld, dragTo, setDragging };
+  return { x, facing, pose, setHeld, dragTo, setDragging, moveTo };
 }

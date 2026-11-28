@@ -151,7 +151,8 @@ pub fn router(state: AppState) -> Router {
             get(crate::api::providers::discover_cli),
         )
         // Chat and saved conversation routes.
-        .route("/api/chat", post(crate::api::chat::chat_handler))
+        // The client sends the whole conversation each turn; a long MutiS chat passes axum's 2 MB default.
+        .route("/api/chat", post(crate::api::chat::chat_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route(
             "/api/attachments",
             post(crate::api::attachments::upload).layer(DefaultBodyLimit::max(14 * 1024 * 1024)),

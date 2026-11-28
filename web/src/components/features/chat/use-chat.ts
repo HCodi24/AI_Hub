@@ -11,9 +11,7 @@ import { chatText } from "@/text/chat";
 import { mutisApi } from "@/apis/mutis.api";
 import { startDebate, cancelActiveCard } from "./card-actions";
 import { useCardStore } from "./card-store";
-import { memoryNotice } from "@/components/features/memory/memory-events";
 import { companionReact, setCompanionMode, useCompanion } from "@/components/features/settings/pet/companion/companion-store";
-import { useToast } from "@/components/toast/toast";
 const WORKING_EVENTS = new Set(["log", "diff", "files", "tasks", "task_snapshot", "checker_activity"]);
 let activeChatAbort: AbortController | null = null;
 export function useChat() {
@@ -63,7 +61,9 @@ export function useChat() {
           desktopAttention("question");
           companionReact("question");
         }
-        if (event === "memory") { useToast.getState().show(memoryNotice(data, settings.folder)); companionReact("remembered"); }
+        if (event === "memory") {
+          companionReact("remembered");
+        }
       });
       current.finish();
     } catch (error: unknown) {

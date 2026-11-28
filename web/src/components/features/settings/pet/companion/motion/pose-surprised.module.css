@@ -1,0 +1,138 @@
+/* --- surprised: quick jump scale-up then hold, arms flung out, wide eyes & '!' pop --- */
+:global([data-pose='surprised'] [data-part='eyesSurprised']) {
+  opacity: 1;
+  animation: robot-surprised-eyes 0.36s cubic-bezier(0.2, 1.4, 0.35, 1) both;
+}
+
+:global([data-pose='surprised'] [data-part='surprisedBadge']) {
+  opacity: 1;
+  animation: robot-surprised-badge 0.38s cubic-bezier(0.2, 1.45, 0.35, 1) both;
+}
+
+:global([data-pose='surprised'] [data-part='rig']) {
+  animation: robot-surprised-rig 0.42s cubic-bezier(0.2, 1.35, 0.35, 1) forwards;
+}
+
+:global([data-pose='surprised'] [data-part='head']) {
+  transform: translateY(-1px) scale(1.03);
+  animation: robot-surprised-head 0.42s ease-out forwards;
+}
+
+:global([data-pose='surprised'] [data-part='armLeft']) {
+  transform: rotate(48deg);
+  animation: robot-surprised-arm-left 0.38s cubic-bezier(0.2, 1.35, 0.35, 1) forwards;
+}
+
+:global([data-pose='surprised'] [data-part='armRight']) {
+  transform: rotate(-48deg);
+  animation: robot-surprised-arm-right 0.38s cubic-bezier(0.2, 1.35, 0.35, 1) forwards;
+}
+
+:global([data-pose='surprised'] [data-part='shadow']) {
+  animation: robot-surprised-shadow 0.42s ease-out forwards;
+}
+
+/* surprised keyframes */
+@keyframes robot-surprised-rig {
+  0% {
+    transform: scaleX(var(--rig-flip)) translateY(0px) scale(1, 1);
+  }
+  38% {
+    transform: scaleX(var(--rig-flip)) translateY(-5.4px) scale(1.06, 1.08);
+  }
+  72% {
+    transform: scaleX(var(--rig-flip)) translateY(-1.2px) scale(1.03, 1.03);
+  }
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(-0.8px) scale(1.02, 1.02);
+  }
+}
+
+@keyframes robot-surprised-head {
+  0% {
+    transform: translateY(0px) scale(1);
+  }
+  40% {
+    transform: translateY(-1.8px) scale(1.05);
+  }
+  100% {
+    transform: translateY(-1px) scale(1.03);
+  }
+}
+
+@keyframes robot-surprised-arm-left {
+  0% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(64deg);
+  }
+  100% {
+    transform: rotate(48deg);
+  }
+}
+
+@keyframes robot-surprised-arm-right {
+  0% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(-64deg);
+  }
+  100% {
+    transform: rotate(-48deg);
+  }
+}
+
+@keyframes robot-surprised-eyes {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes robot-surprised-badge {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.3);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.22);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+}
+
+@keyframes robot-surprised-shadow {
+  0% {
+    transform: scale(1, 1);
+    opacity: 0.16;
+  }
+  38% {
+    transform: scale(0.72, 0.8);
+    opacity: 0.09;
+  }
+  100% {
+    transform: scale(0.92, 0.94);
+    opacity: 0.14;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='surprised']),
+  :global([data-pose='surprised'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

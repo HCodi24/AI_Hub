@@ -1,4 +1,5 @@
 import styles from './companion-art.module.css';
+import './motion/motion';
 
 export type CompanionPose =
   | 'idle'
@@ -7,7 +8,14 @@ export type CompanionPose =
   | 'remember'
   | 'surprised'
   | 'sad'
-  | 'sleep';
+  | 'sleep'
+  | 'typing'
+  | 'thinking'
+  | 'working'
+  | 'dizzy'
+  | 'wave'
+  | 'strain'
+  | 'climb';
 
 export interface CompanionArtProps {
   pose: CompanionPose;
@@ -31,25 +39,25 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
       data-facing={facing}
     >
       {/* Ground shadow */}
-      <ellipse className={styles.shadow} cx="32.5" cy="58" rx="13.5" ry="2.6" />
+      <ellipse className={styles.shadow} data-part="shadow" cx="32.5" cy="58" rx="13.5" ry="2.6" />
 
       {/* Whole-character rig (mirrored via scaleX(-1) when data-facing='left') */}
-      <g className={styles.rig}>
+      <g className={styles.rig} data-part="rig">
         {/* Two small rounded feet */}
-        <g className={styles.footLeft}>
+        <g className={styles.footLeft} data-part="footLeft">
           <rect className={styles.inkFill} x="24.2" y="48.5" width="8.2" height="9.2" rx="3.4" />
           <rect className={styles.bodyDarkFill} x="25.6" y="49.2" width="5.4" height="7.1" rx="2.3" />
           <rect className={styles.bodyFill} x="25.6" y="49" width="5.4" height="5.8" rx="2.1" />
         </g>
 
-        <g className={styles.footRight}>
+        <g className={styles.footRight} data-part="footRight">
           <rect className={styles.inkFill} x="32.6" y="48.5" width="8.2" height="9.2" rx="3.4" />
           <rect className={styles.bodyDarkFill} x="34" y="49.2" width="5.4" height="7.1" rx="2.3" />
           <rect className={styles.bodyFill} x="34" y="49" width="5.4" height="5.8" rx="2.1" />
         </g>
 
         {/* Two short stubby arms */}
-        <g className={styles.armLeft}>
+        <g className={styles.armLeft} data-part="armLeft">
           <path
             className={styles.inkFill}
             d="M 24.8 40.2 C 21.5 40.5 18.4 44.2 18.2 48.2 C 18 51.4 20.4 53.3 23.2 52.6 C 25.4 52 26.8 49.4 27 46.2 Z"
@@ -64,7 +72,7 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
           />
         </g>
 
-        <g className={styles.armRight}>
+        <g className={styles.armRight} data-part="armRight">
           <path
             className={styles.inkFill}
             d="M 40.2 40.2 C 43.5 40.5 46.6 44.2 46.8 48.2 C 47 51.4 44.6 53.3 41.8 52.6 C 39.6 52 38.2 49.4 38 46.2 Z"
@@ -80,23 +88,23 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
         </g>
 
         {/* Small round body with chest '>_' terminal prompt glyph */}
-        <g className={styles.body}>
+        <g className={styles.body} data-part="body">
           <rect className={styles.inkFill} x="23" y="39.5" width="19" height="13.5" rx="6.5" />
           <rect className={styles.bodyDarkFill} x="24.5" y="40.5" width="16" height="11.1" rx="5.3" />
           <rect className={styles.bodyFill} x="24.5" y="40.3" width="16" height="9.8" rx="4.9" />
           <ellipse className={styles.bodyLightFill} cx="32.8" cy="44.2" rx="6.2" ry="3.4" />
 
           {/* Counter-flipped when data-facing='left' so '>_' always reads left-to-right */}
-          <g className={styles.chestGlyph}>
+          <g className={styles.chestGlyph} data-part="chestGlyph">
             <path className={styles.chestStroke} d="M 29.8 44.2 L 32.2 46 L 29.8 47.8" />
             <line className={styles.chestStroke} x1="33.8" y1="47.4" x2="36.8" y2="47.4" />
           </g>
         </g>
 
         {/* Cloud-shaped head with rounded lobes and dark navy visor */}
-        <g className={styles.head}>
+        <g className={styles.head} data-part="head">
           {/* Top-left cloud lobe / bump */}
-          <g className={styles.antennaOrBump}>
+          <g className={styles.antennaOrBump} data-part="antennaOrBump">
             <ellipse className={styles.inkFill} cx="28.8" cy="19.2" rx="8.8" ry="8" />
             <ellipse className={styles.bodyFill} cx="28.8" cy="19.2" rx="7.2" ry="6.4" />
             <ellipse className={styles.bodyLightFill} cx="28.8" cy="18.6" rx="6" ry="5" />
@@ -132,29 +140,29 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
           <rect className={styles.bodyLightFill} x="23" y="19.2" width="19" height="7.5" rx="3.7" />
 
           {/* Dark navy rounded-rectangle visor and pose-driven expressions */}
-          <g className={styles.visor}>
+          <g className={styles.visor} data-part="visor">
             <rect className={styles.inkFill} x="22.8" y="22.2" width="22.4" height="16.2" rx="5.2" />
             <rect className={styles.visorScreen} x="24.1" y="23.5" width="19.8" height="13.6" rx="4" />
 
             {/* Soft blush dots (shown in happy pose) */}
-            <ellipse className={styles.blush} cx="27.2" cy="33.4" rx="1.7" ry="0.95" />
-            <ellipse className={styles.blush} cx="40.8" cy="33.4" rx="1.7" ry="0.95" />
+            <ellipse className={styles.blush} data-part="blush" cx="27.2" cy="33.4" rx="1.7" ry="0.95" />
+            <ellipse className={styles.blush} data-part="blush" cx="40.8" cy="33.4" rx="1.7" ry="0.95" />
 
             {/* idle / walk / remember: closed curved glowing cyan eyes */}
-            <g className={styles.eyesNormal}>
+            <g className={styles.eyesNormal} data-part="eyesNormal">
               <path className={styles.eyeGlowStroke} d="M 27.6 29.6 Q 29.8 32.1 32 29.6" />
               <path className={styles.eyeGlowStroke} d="M 36 29.6 Q 38.2 32.1 40.4 29.6" />
             </g>
 
             {/* happy: raised ^ ^ arcs + small smile line */}
-            <g className={styles.eyesHappy}>
+            <g className={styles.eyesHappy} data-part="eyesHappy">
               <path className={styles.eyeGlowStroke} d="M 27.5 30.6 Q 29.8 27.2 32.1 30.6" />
               <path className={styles.eyeGlowStroke} d="M 35.9 30.6 Q 38.2 27.2 40.5 30.6" />
               <path className={styles.mouthGlowStroke} d="M 32.4 33 Q 34 34.6 35.6 33" />
             </g>
 
             {/* surprised: open round glowing eyes + small 'o' mouth */}
-            <g className={styles.eyesSurprised}>
+            <g className={styles.eyesSurprised} data-part="eyesSurprised">
               <circle className={styles.eyeGlowFill} cx="29.8" cy="29.5" r="2.2" />
               <circle className={styles.eyeSpark} cx="30.5" cy="28.7" r="0.7" />
               <circle className={styles.eyeGlowFill} cx="38.2" cy="29.5" r="2.2" />
@@ -163,21 +171,63 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
             </g>
 
             {/* sad: drooping arcs + small frown + tear drop */}
-            <g className={styles.eyesSad}>
+            <g className={styles.eyesSad} data-part="eyesSad">
               <path className={styles.eyeGlowStroke} d="M 27.6 30.8 Q 29.8 29.2 32 29.8" />
               <path className={styles.eyeGlowStroke} d="M 36 29.8 Q 38.2 29.2 40.4 30.8" />
               <path className={styles.mouthGlowStroke} d="M 32.6 34 Q 34 32.8 35.4 34" />
               <path
                 className={styles.sadTear}
+                data-part="sadTear"
                 d="M 40.4 31.4 C 40.4 31.4 41.6 33.2 41.6 34 A 1.2 1.2 0 1 1 39.2 34 C 39.2 33.2 40.4 31.4 40.4 31.4 Z"
               />
             </g>
 
             {/* sleep: flat resting lines + tiny resting mouth */}
-            <g className={styles.eyesSleep}>
+            <g className={styles.eyesSleep} data-part="eyesSleep">
               <line className={styles.eyeGlowStroke} x1="27.7" y1="30.5" x2="31.9" y2="30.5" />
               <line className={styles.eyeGlowStroke} x1="36.1" y1="30.5" x2="40.3" y2="30.5" />
-              <ellipse className={styles.mouthGlowStroke} cx="34" cy="33.6" rx="1.05" ry="0.75" />
+              <ellipse className={styles.mouthGlowStroke} data-part="mouthGlowStroke" cx="34" cy="33.6" rx="1.05" ry="0.75" />
+            </g>
+
+            {/* typing: small glowing eyes looking down toward the composer */}
+            <g className={styles.eyesTyping} data-part="eyesTyping">
+              <circle className={styles.eyeGlowFill} cx="29.8" cy="31.6" r="1.55" />
+              <circle className={styles.eyeSpark} cx="30.2" cy="32.1" r="0.45" />
+              <circle className={styles.eyeGlowFill} cx="38.2" cy="31.6" r="1.55" />
+              <circle className={styles.eyeSpark} cx="38.6" cy="32.1" r="0.45" />
+              <line className={styles.mouthGlowStroke} x1="32.8" y1="34.5" x2="35.2" y2="34.5" />
+            </g>
+
+            {/* thinking: eyes glancing up-and-right with tiny flat mouth */}
+            <g className={styles.eyesThinking} data-part="eyesThinking">
+              <circle className={styles.eyeGlowFill} cx="30.9" cy="28.1" r="1.65" />
+              <circle className={styles.eyeSpark} cx="31.5" cy="27.5" r="0.5" />
+              <circle className={styles.eyeGlowFill} cx="39.3" cy="28.1" r="1.65" />
+              <circle className={styles.eyeSpark} cx="39.9" cy="27.5" r="0.5" />
+              <line className={styles.mouthGlowStroke} x1="32.6" y1="33.8" x2="35.6" y2="33.8" />
+            </g>
+
+            {/* working: flat horizontal determined bars */}
+            <g className={styles.eyesWorking} data-part="eyesWorking">
+              <rect className={styles.eyeGlowFill} x="27.3" y="29.3" width="5" height="2.2" rx="1.1" />
+              <rect className={styles.eyeGlowFill} x="35.7" y="29.3" width="5" height="2.2" rx="1.1" />
+              <line className={styles.mouthGlowStroke} x1="32.7" y1="33.8" x2="35.3" y2="33.8" />
+            </g>
+
+            {/* dizzy: small glowing X eyes + wavy mouth */}
+            <g className={styles.eyesDizzy} data-part="eyesDizzy">
+              <path className={styles.eyeGlowStroke} d="M 28.1 28.1 L 31.5 31.5" />
+              <path className={styles.eyeGlowStroke} d="M 31.5 28.1 L 28.1 31.5" />
+              <path className={styles.eyeGlowStroke} d="M 36.5 28.1 L 39.9 31.5" />
+              <path className={styles.eyeGlowStroke} d="M 39.9 28.1 L 36.5 31.5" />
+              <path className={styles.mouthGlowStroke} d="M 31.8 33.8 Q 32.9 32.8 34 33.8 T 36.2 33.8" />
+            </g>
+
+            {/* strain: squinted > < eyes + clenched strained mouth */}
+            <g className={styles.eyesStrain} data-part="eyesStrain">
+              <path className={styles.eyeGlowStroke} d="M 27.9 28.2 L 31.6 30 L 27.9 31.8" />
+              <path className={styles.eyeGlowStroke} d="M 40.1 28.2 L 36.4 30 L 40.1 31.8" />
+              <path className={styles.mouthGlowStroke} d="M 31.8 34.2 Q 34 32.8 36.2 34.2" />
             </g>
           </g>
         </g>
@@ -185,7 +235,7 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
 
       {/* Overlay badges live outside .rig so they stay readable regardless of facing */}
       {/* remember: glowing lightbulb + sparkle rays above head */}
-      <g className={styles.rememberBadge}>
+      <g className={styles.rememberBadge} data-part="rememberBadge">
         <circle className={styles.bulbGlass} cx="33" cy="6.2" r="3.4" />
         <circle className={styles.eyeSpark} cx="32" cy="5.2" r="0.95" />
         <rect className={styles.bulbBase} x="31.4" y="9.4" width="3.2" height="1.9" rx="0.8" />
@@ -195,34 +245,118 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
       </g>
 
       {/* surprised: '!' mark above head */}
-      <g className={styles.surprisedBadge}>
+      <g className={styles.surprisedBadge} data-part="surprisedBadge">
         <rect className={styles.exclaimMark} x="31.6" y="0.8" width="2.8" height="6.8" rx="1.4" />
         <circle className={styles.exclaimMark} cx="33" cy="9.9" r="1.45" />
       </g>
 
       {/* sleep: floating 'z' marks above head */}
-      <g className={styles.sleepMarks}>
-        <g className={styles.sleepZ1}>
+      <g className={styles.sleepMarks} data-part="sleepMarks">
+        <g className={styles.sleepZ1} data-part="sleepZ1">
           <path
             className={styles.sleepZStroke}
             strokeWidth="1.5"
             d="M 43.5 9.8 H 47 L 43.5 13.2 H 47"
           />
         </g>
-        <g className={styles.sleepZ2}>
+        <g className={styles.sleepZ2} data-part="sleepZ2">
           <path
             className={styles.sleepZStroke}
             strokeWidth="1.65"
             d="M 47.8 5.2 H 52.2 L 47.8 9.4 H 52.2"
           />
         </g>
-        <g className={styles.sleepZ3}>
+        <g className={styles.sleepZ3} data-part="sleepZ3">
           <path
             className={styles.sleepZStroke}
             strokeWidth="1.8"
             d="M 52.5 0.8 H 57.5 L 52.5 5.4 H 57.5"
           />
         </g>
+      </g>
+
+      {/* thinking: three small dots in a row above head, right side */}
+      <g className={styles.thinkBadge} data-part="thinkBadge">
+        <circle className={styles.thinkDot} data-part="thinkDot1" cx="43.5" cy="7.2" r="1.7" />
+        <circle className={styles.thinkDot} data-part="thinkDot2" cx="48.5" cy="7.2" r="1.7" />
+        <circle className={styles.thinkDot} data-part="thinkDot3" cx="53.5" cy="7.2" r="1.7" />
+      </g>
+
+      {/* working: small flat gear above head, right side */}
+      <g className={styles.gearBadge} data-part="gearBadge">
+        <rect className={styles.inkFill} x="46.8" y="1" width="3.4" height="12.4" rx="1.1" />
+        <rect className={styles.inkFill} x="42.3" y="5.5" width="12.4" height="3.4" rx="1.1" />
+        <rect
+          className={styles.inkFill}
+          x="46.8"
+          y="1"
+          width="3.4"
+          height="12.4"
+          rx="1.1"
+          transform="rotate(45 48.5 7.2)"
+        />
+        <rect
+          className={styles.inkFill}
+          x="46.8"
+          y="1"
+          width="3.4"
+          height="12.4"
+          rx="1.1"
+          transform="rotate(-45 48.5 7.2)"
+        />
+        <circle className={styles.inkFill} cx="48.5" cy="7.2" r="4.9" />
+        <rect className={styles.gearFill} x="47.4" y="1.7" width="2.2" height="11" rx="0.7" />
+        <rect className={styles.gearFill} x="43" y="6.1" width="11" height="2.2" rx="0.7" />
+        <rect
+          className={styles.gearFill}
+          x="47.4"
+          y="1.7"
+          width="2.2"
+          height="11"
+          rx="0.7"
+          transform="rotate(45 48.5 7.2)"
+        />
+        <rect
+          className={styles.gearFill}
+          x="47.4"
+          y="1.7"
+          width="2.2"
+          height="11"
+          rx="0.7"
+          transform="rotate(-45 48.5 7.2)"
+        />
+        <circle className={styles.gearFill} cx="48.5" cy="7.2" r="3.9" />
+        <circle className={styles.gearHole} cx="48.5" cy="7.2" r="1.7" />
+      </g>
+
+      {/* dizzy: three 4-point stars arranged in an ellipse above head */}
+      <g className={styles.dizzyStars} data-part="dizzyStars">
+        <path
+          className={styles.dizzyStar}
+          d="M 22.5 3.6 L 23.4 5.9 L 25.7 6.8 L 23.4 7.7 L 22.5 10 L 21.6 7.7 L 19.3 6.8 L 21.6 5.9 Z"
+        />
+        <path
+          className={styles.dizzyStar}
+          d="M 33 0.4 L 34 2.6 L 36.2 3.6 L 34 4.6 L 33 6.8 L 32 4.6 L 29.8 3.6 L 32 2.6 Z"
+        />
+        <path
+          className={styles.dizzyStar}
+          d="M 43.5 3.9 L 44.3 6 L 46.4 6.8 L 44.3 7.6 L 43.5 9.7 L 42.7 7.6 L 40.6 6.8 L 42.7 6 Z"
+        />
+      </g>
+
+      {/* strain: two flat sweat drops sliding down beside the cloud head */}
+      <g className={styles.strainSweat} data-part="strainSweat">
+        <path
+          className={styles.strainSweatDrop}
+          data-part="strainSweat1"
+          d="M 49.4 17.6 C 49.4 17.6 51.4 20.6 51.4 21.8 A 2 2 0 1 1 47.4 21.8 C 47.4 20.6 49.4 17.6 49.4 17.6 Z"
+        />
+        <path
+          className={styles.strainSweatDrop}
+          data-part="strainSweat2"
+          d="M 14.4 20.2 C 14.4 20.2 16 22.6 16 23.6 A 1.6 1.6 0 1 1 12.8 23.6 C 12.8 22.6 14.4 20.2 14.4 20.2 Z"
+        />
       </g>
     </svg>
   );

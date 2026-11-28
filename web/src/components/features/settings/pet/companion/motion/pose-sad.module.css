@@ -1,0 +1,116 @@
+/* --- sad: lowered head, slumped body, drooping arms, slow tear drip --- */
+:global([data-pose='sad'] [data-part='eyesSad']) {
+  opacity: 1;
+}
+
+:global([data-pose='sad'] [data-part='rig']) {
+  animation: robot-sad-rig 3.6s ease-in-out infinite;
+}
+
+:global([data-pose='sad'] [data-part='head']) {
+  transform: translateY(2.6px) rotate(4.5deg);
+  animation: robot-sad-head 3.6s ease-in-out infinite;
+}
+
+:global([data-pose='sad'] [data-part='body']) {
+  transform: translateY(1.4px) scale(1.04, 0.93);
+  animation: robot-sad-body 3.6s ease-in-out infinite;
+}
+
+:global([data-pose='sad'] [data-part='armLeft']) {
+  transform: translateY(1.6px) rotate(-14deg);
+  animation: robot-sad-arm-left 3.6s ease-in-out infinite;
+}
+
+:global([data-pose='sad'] [data-part='armRight']) {
+  transform: translateY(1.6px) rotate(14deg);
+  animation: robot-sad-arm-right 3.6s ease-in-out infinite;
+}
+
+:global([data-pose='sad'] [data-part='sadTear']) {
+  animation: robot-sad-tear 2.2s ease-in infinite;
+}
+
+:global([data-pose='sad'] [data-part='shadow']) {
+  transform: scale(1.06, 1.03);
+  opacity: 0.18;
+}
+
+/* sad keyframes */
+@keyframes robot-sad-rig {
+  0%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(1.1px);
+  }
+  50% {
+    transform: scaleX(var(--rig-flip)) translateY(1.7px);
+  }
+}
+
+@keyframes robot-sad-head {
+  0%,
+  100% {
+    transform: translateY(2.4px) rotate(4deg);
+  }
+  50% {
+    transform: translateY(3.2px) rotate(5.6deg);
+  }
+}
+
+@keyframes robot-sad-body {
+  0%,
+  100% {
+    transform: translateY(1.2px) scale(1.03, 0.94);
+  }
+  50% {
+    transform: translateY(1.7px) scale(1.05, 0.915);
+  }
+}
+
+@keyframes robot-sad-arm-left {
+  0%,
+  100% {
+    transform: translateY(1.5px) rotate(-13deg);
+  }
+  50% {
+    transform: translateY(2px) rotate(-16deg);
+  }
+}
+
+@keyframes robot-sad-arm-right {
+  0%,
+  100% {
+    transform: translateY(1.5px) rotate(13deg);
+  }
+  50% {
+    transform: translateY(2px) rotate(16deg);
+  }
+}
+
+@keyframes robot-sad-tear {
+  0% {
+    opacity: 0;
+    transform: translateY(-0.8px) scale(0.75);
+  }
+  20% {
+    opacity: 0.95;
+    transform: translateY(0px) scale(1);
+  }
+  65% {
+    opacity: 0.95;
+    transform: translateY(2.2px) scale(1);
+  }
+  90%,
+  100% {
+    opacity: 0;
+    transform: translateY(4.4px) scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='sad']),
+  :global([data-pose='sad'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

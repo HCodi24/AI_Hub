@@ -7,7 +7,7 @@
   margin-inline: auto;
   width: calc(min(100%, 820px) - 2 * var(--space-6));
   container-type: inline-size;
-  bottom: calc(var(--chat-dock-height, 0px) - var(--space-3) - 6px);
+  bottom: calc(var(--chat-composer-box-height, calc(var(--chat-composer-height, var(--chat-dock-height, 0px)) - var(--space-3))) - 6px);
   height: 64px;
   z-index: 2;
   pointer-events: none;
@@ -25,7 +25,10 @@
   border-radius: var(--radius-small);
   /* Clamp to the strip so a narrowing chat pulls the pet back immediately. */
   transform: translateX(min(var(--x, 0px), calc(100cqw - 56px)));
-  transition: transform 1s cubic-bezier(0.25, 0.05, 0.75, 0.95);
+  translate: 0 var(--perch-y, 0px);
+  transition:
+    transform 1s cubic-bezier(0.25, 0.05, 0.75, 0.95),
+    translate var(--perch-dur, 0s) var(--perch-ease, linear);
   will-change: transform;
 }
 

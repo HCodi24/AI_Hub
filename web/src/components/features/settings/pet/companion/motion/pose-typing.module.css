@@ -1,0 +1,72 @@
+/* --- typing: eyes looking down, head tilted slightly down, rapid alternating arm taps, tiny body bob --- */
+:global([data-pose='typing'] [data-part='eyesTyping']) {
+  opacity: 1;
+}
+
+:global([data-pose='typing'] [data-part='head']) {
+  transform: translateY(1.2px) rotate(3deg);
+  animation: robot-typing-head 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='typing'] [data-part='body']) {
+  animation: robot-typing-body 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='typing'] [data-part='armLeft']) {
+  transform: translateY(0.6px) rotate(12deg);
+  animation: robot-typing-arm-left 0.28s ease-in-out infinite;
+}
+
+:global([data-pose='typing'] [data-part='armRight']) {
+  transform: translateY(0.6px) rotate(-12deg);
+  animation: robot-typing-arm-right 0.28s ease-in-out infinite;
+}
+
+/* typing keyframes */
+@keyframes robot-typing-head {
+  0%,
+  100% {
+    transform: translateY(1.1px) rotate(2.6deg);
+  }
+  50% {
+    transform: translateY(1.6px) rotate(3.8deg);
+  }
+}
+
+@keyframes robot-typing-body {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(0.45px) scale(1.015, 0.985);
+  }
+}
+
+@keyframes robot-typing-arm-left {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(16deg);
+  }
+  50% {
+    transform: translateY(1.6px) rotate(-4deg);
+  }
+}
+
+@keyframes robot-typing-arm-right {
+  0%,
+  100% {
+    transform: translateY(1.6px) rotate(4deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(-16deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='typing']),
+  :global([data-pose='typing'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

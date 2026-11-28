@@ -14,7 +14,7 @@ export const http = {
     }
     if (!response.ok) {
       const data = z.object({ error: z.string() }).safeParse(await response.json().catch(() => null));
-      throw new ApiError(data.success ? data.data.error : chatText.requestError, response.status);
+      throw new ApiError(data.success ? data.data.error : `${chatText.requestError} (HTTP ${response.status})`, response.status);
     }
     return response;
   },

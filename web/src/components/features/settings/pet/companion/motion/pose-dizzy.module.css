@@ -1,0 +1,105 @@
+/* --- dizzy: X eyes, rotating stars, +-8deg head wobble, swaying rig, drooping swinging arms --- */
+:global([data-pose='dizzy'] [data-part='eyesDizzy']) {
+  opacity: 1;
+}
+
+:global([data-pose='dizzy'] [data-part='dizzyStars']) {
+  opacity: 1;
+  animation: robot-dizzy-stars 1.8s linear infinite;
+}
+
+:global([data-pose='dizzy'] [data-part='rig']) {
+  animation: robot-dizzy-rig 1.2s ease-in-out infinite;
+}
+
+:global([data-pose='dizzy'] [data-part='head']) {
+  animation: robot-dizzy-head 0.9s ease-in-out infinite;
+}
+
+:global([data-pose='dizzy'] [data-part='armLeft']) {
+  transform: translateY(1.4px) rotate(-12deg);
+  animation: robot-dizzy-arm-left 1.2s ease-in-out infinite;
+}
+
+:global([data-pose='dizzy'] [data-part='armRight']) {
+  transform: translateY(1.4px) rotate(12deg);
+  animation: robot-dizzy-arm-right 1.2s ease-in-out infinite;
+}
+
+:global([data-pose='dizzy'] [data-part='shadow']) {
+  animation: robot-dizzy-shadow 1.2s ease-in-out infinite;
+}
+
+/* dizzy keyframes */
+@keyframes robot-dizzy-stars {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes robot-dizzy-rig {
+  0%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateX(0px) rotate(0deg);
+  }
+  25% {
+    transform: scaleX(var(--rig-flip)) translateX(-2px) rotate(-3.2deg);
+  }
+  75% {
+    transform: scaleX(var(--rig-flip)) translateX(2px) rotate(3.2deg);
+  }
+}
+
+@keyframes robot-dizzy-head {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+@keyframes robot-dizzy-arm-left {
+  0%,
+  100% {
+    transform: translateY(1.4px) rotate(-16deg);
+  }
+  50% {
+    transform: translateY(1.6px) rotate(-6deg);
+  }
+}
+
+@keyframes robot-dizzy-arm-right {
+  0%,
+  100% {
+    transform: translateY(1.4px) rotate(6deg);
+  }
+  50% {
+    transform: translateY(1.6px) rotate(16deg);
+  }
+}
+
+@keyframes robot-dizzy-shadow {
+  0%,
+  100% {
+    transform: translateX(0px) scale(1, 1);
+  }
+  25% {
+    transform: translateX(-1.4px) scale(0.96, 1);
+  }
+  75% {
+    transform: translateX(1.4px) scale(0.96, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='dizzy']),
+  :global([data-pose='dizzy'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

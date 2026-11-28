@@ -203,7 +203,7 @@ export const settingsText = {
     sizeTicks: { small: "Small", medium: "Medium", large: "Large" },
     uploadSummary: "Ảnh Pet: WebP rộng 1536 px, tối đa 4 MB",
     uploadHint: "File WebP rộng 1536 px, tối đa 4 MB: 8 cột × 6 hàng (cao 1248 px), mỗi ô 192 × 208. Hàng theo thứ tự: suy nghĩ, trả lời, nghỉ, chờ, lỗi, chạy (đang xử lý, đang code). Sheet 5 hàng (cao 1040 px, không có hàng chạy) vẫn dùng được: lúc đó đang xử lý và đang code dùng hàng trả lời.",
-    tabsLabel: "Các phần của Pet", tabs: { chat: "Pet chat", garden: "Vườn pet" }, gardenSoon: "Vườn pet sẽ có ở bản sau.",
+    tabsLabel: "Các phần của Pet", tabs: { chat: "Pet chat", garden: "Linh vật" },
     imported: (name: string) => `Đã thêm ${name}`, adding: "Đang thêm…",
     title: "Pet",
     remove: "Gỡ", removed: (name: string) => `Đã gỡ ${name}`, none: "Chưa có pet nào.",

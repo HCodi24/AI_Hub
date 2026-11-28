@@ -1,0 +1,14 @@
+import './pose-idle.module.css';
+import './pose-walk.module.css';
+import './pose-happy.module.css';
+import './pose-remember.module.css';
+import './pose-surprised.module.css';
+import './pose-sad.module.css';
+import './pose-sleep.module.css';
+import './pose-typing.module.css';
+import './pose-thinking.module.css';
+import './pose-working.module.css';
+import './pose-dizzy.module.css';
+import './pose-wave.module.css';
+import './pose-strain.module.css';
+import './pose-climb.module.css';

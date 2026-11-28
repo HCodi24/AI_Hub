@@ -1,0 +1,89 @@
+/* --- working: determined eyes, spinning gear badge, tiny fast body vibration, brisk alternating arms --- */
+:global([data-pose='working'] [data-part='eyesWorking']) {
+  opacity: 1;
+}
+
+:global([data-pose='working'] [data-part='gearBadge']) {
+  opacity: 1;
+  animation: robot-working-gear 2.4s linear infinite;
+}
+
+:global([data-pose='working'] [data-part='body']) {
+  animation: robot-working-body 0.24s linear infinite;
+}
+
+:global([data-pose='working'] [data-part='head']) {
+  animation: robot-working-head 0.48s ease-in-out infinite;
+}
+
+:global([data-pose='working'] [data-part='armLeft']) {
+  animation: robot-working-arm-left 0.36s ease-in-out infinite;
+}
+
+:global([data-pose='working'] [data-part='armRight']) {
+  animation: robot-working-arm-right 0.36s ease-in-out infinite;
+}
+
+/* working keyframes */
+@keyframes robot-working-gear {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes robot-working-body {
+  0%,
+  100% {
+    transform: translate(0px, 0px);
+  }
+  25% {
+    transform: translate(0.4px, -0.4px);
+  }
+  50% {
+    transform: translate(0px, 0.4px);
+  }
+  75% {
+    transform: translate(-0.4px, -0.4px);
+  }
+}
+
+@keyframes robot-working-head {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(0.4px) rotate(1.2deg);
+  }
+}
+
+@keyframes robot-working-arm-left {
+  0%,
+  100% {
+    transform: rotate(14deg);
+  }
+  50% {
+    transform: rotate(-10deg);
+  }
+}
+
+@keyframes robot-working-arm-right {
+  0%,
+  100% {
+    transform: rotate(10deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='working']),
+  :global([data-pose='working'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

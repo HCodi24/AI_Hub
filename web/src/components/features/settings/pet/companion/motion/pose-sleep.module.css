@@ -1,0 +1,139 @@
+/* --- sleep: slow deep breathing, dropped head, staggered floating 'z' marks --- */
+:global([data-pose='sleep'] [data-part='eyesSleep']),
+:global([data-pose='sleep'] [data-part='sleepMarks']) {
+  opacity: 1;
+}
+
+:global([data-pose='sleep'] [data-part='rig']) {
+  animation: robot-sleep-rig 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='sleep'] [data-part='body']) {
+  transform: translateY(1px) scale(1.02, 0.96);
+  animation: robot-sleep-body 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='sleep'] [data-part='head']) {
+  transform: translateY(3px) rotate(-6deg);
+  animation: robot-sleep-head 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='sleep'] [data-part='armLeft']) {
+  transform: translateY(1.4px) rotate(-10deg);
+  animation: robot-sleep-arm-left 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='sleep'] [data-part='armRight']) {
+  transform: translateY(1.4px) rotate(10deg);
+  animation: robot-sleep-arm-right 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='sleep'] [data-part='chestGlyph']) {
+  opacity: 0.55;
+}
+
+:global([data-pose='sleep'] [data-part='shadow']) {
+  animation: robot-sleep-shadow 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='sleep'] [data-part='sleepZ1']) {
+  animation: robot-sleep-z 2.7s ease-in-out 0s infinite both;
+}
+
+:global([data-pose='sleep'] [data-part='sleepZ2']) {
+  animation: robot-sleep-z 2.7s ease-in-out 0.9s infinite both;
+}
+
+:global([data-pose='sleep'] [data-part='sleepZ3']) {
+  animation: robot-sleep-z 2.7s ease-in-out 1.8s infinite both;
+}
+
+/* sleep keyframes */
+@keyframes robot-sleep-rig {
+  0%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(1.4px) scale(1, 1);
+  }
+  50% {
+    transform: scaleX(var(--rig-flip)) translateY(2px) scale(1.03, 0.97);
+  }
+}
+
+@keyframes robot-sleep-body {
+  0%,
+  100% {
+    transform: translateY(0.8px) scale(1.01, 0.98);
+  }
+  50% {
+    transform: translateY(1.5px) scale(1.05, 0.94);
+  }
+}
+
+@keyframes robot-sleep-head {
+  0%,
+  100% {
+    transform: translateY(2.6px) rotate(-5deg);
+  }
+  50% {
+    transform: translateY(3.6px) rotate(-7.2deg);
+  }
+}
+
+@keyframes robot-sleep-arm-left {
+  0%,
+  100% {
+    transform: translateY(1.2px) rotate(-9deg);
+  }
+  50% {
+    transform: translateY(1.8px) rotate(-12deg);
+  }
+}
+
+@keyframes robot-sleep-arm-right {
+  0%,
+  100% {
+    transform: translateY(1.2px) rotate(9deg);
+  }
+  50% {
+    transform: translateY(1.8px) rotate(12deg);
+  }
+}
+
+@keyframes robot-sleep-shadow {
+  0%,
+  100% {
+    transform: scale(1.04, 1.02);
+    opacity: 0.17;
+  }
+  50% {
+    transform: scale(1.09, 1.04);
+    opacity: 0.19;
+  }
+}
+
+@keyframes robot-sleep-z {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 3px) scale(0.65);
+  }
+  22% {
+    opacity: 0.95;
+    transform: translate(0.8px, 0.5px) scale(0.95);
+  }
+  68% {
+    opacity: 0.85;
+    transform: translate(2.2px, -3.5px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(3.2px, -6.5px) scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='sleep']),
+  :global([data-pose='sleep'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

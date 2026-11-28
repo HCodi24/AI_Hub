@@ -1,0 +1,155 @@
+/* --- idle: gentle breathing, slight head bob, slow blink via opacity swap, soft arm sway --- */
+:global([data-pose='idle'] [data-part='eyesNormal']) {
+  opacity: 1;
+  animation: robot-idle-blink-open 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='eyesSleep']) {
+  opacity: 0;
+  animation: robot-idle-blink-closed 4.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='eyesSleep'] [data-part='mouthGlowStroke']) {
+  opacity: 0;
+}
+
+:global([data-pose='idle'] [data-part='body']) {
+  animation: robot-idle-body 3.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='head']) {
+  animation: robot-idle-head 3.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='antennaOrBump']) {
+  animation: robot-idle-bump 3.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='armLeft']) {
+  animation: robot-idle-arm-left 3.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='armRight']) {
+  animation: robot-idle-arm-right 3.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='shadow']) {
+  animation: robot-idle-shadow 3.2s ease-in-out infinite;
+}
+
+:global([data-pose='idle'] [data-part='chestGlyph']) {
+  animation: robot-idle-glyph 3.2s ease-in-out infinite;
+}
+
+/* idle keyframes */
+@keyframes robot-idle-body {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(0.45px) scale(1.025, 0.975);
+  }
+}
+
+@keyframes robot-idle-head {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  35% {
+    transform: translateY(0.85px) rotate(0.9deg);
+  }
+  70% {
+    transform: translateY(-0.35px) rotate(-0.7deg);
+  }
+}
+
+@keyframes robot-idle-bump {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40% {
+    transform: rotate(-2.2deg);
+  }
+  75% {
+    transform: rotate(1.6deg);
+  }
+}
+
+@keyframes robot-idle-arm-left {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(4.5deg);
+  }
+}
+
+@keyframes robot-idle-arm-right {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-4.5deg);
+  }
+}
+
+@keyframes robot-idle-shadow {
+  0%,
+  100% {
+    transform: scale(1, 1);
+    opacity: 0.16;
+  }
+  50% {
+    transform: scale(1.03, 1.01);
+    opacity: 0.175;
+  }
+}
+
+@keyframes robot-idle-glyph {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.86;
+  }
+}
+
+@keyframes robot-idle-blink-open {
+  0%,
+  90%,
+  98%,
+  100% {
+    opacity: 1;
+  }
+  92.5%,
+  95.5% {
+    opacity: 0;
+  }
+}
+
+@keyframes robot-idle-blink-closed {
+  0%,
+  90%,
+  98%,
+  100% {
+    opacity: 0;
+  }
+  92.5%,
+  95.5% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='idle']),
+  :global([data-pose='idle'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

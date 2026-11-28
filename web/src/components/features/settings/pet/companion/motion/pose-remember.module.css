@@ -1,0 +1,108 @@
+/* --- remember: small nod, one arm raised toward head, lightbulb badge pop --- */
+:global([data-pose='remember'] [data-part='eyesNormal']) {
+  opacity: 1;
+}
+
+:global([data-pose='remember'] [data-part='rememberBadge']) {
+  opacity: 1;
+  animation:
+    robot-remember-badge-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    robot-remember-badge-float 1.8s ease-in-out 0.42s infinite;
+}
+
+:global([data-pose='remember'] [data-part='head']) {
+  animation: robot-remember-head 1.5s ease-in-out infinite;
+}
+
+:global([data-pose='remember'] [data-part='body']) {
+  animation: robot-remember-body 1.5s ease-in-out infinite;
+}
+
+:global([data-pose='remember'] [data-part='armRight']) {
+  transform: translateY(-1px) rotate(-72deg);
+  animation: robot-remember-arm-right 1.5s ease-in-out infinite;
+}
+
+:global([data-pose='remember'] [data-part='armLeft']) {
+  transform: rotate(6deg);
+  animation: robot-remember-arm-left 1.5s ease-in-out infinite;
+}
+
+/* remember keyframes */
+@keyframes robot-remember-head {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  28% {
+    transform: translateY(1.4px) rotate(4.2deg);
+  }
+  58% {
+    transform: translateY(-0.5px) rotate(-1.6deg);
+  }
+}
+
+@keyframes robot-remember-body {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  28% {
+    transform: translateY(0.5px) scale(1.02, 0.98);
+  }
+}
+
+@keyframes robot-remember-arm-right {
+  0%,
+  100% {
+    transform: translateY(-1px) rotate(-68deg);
+  }
+  45% {
+    transform: translateY(-1.6px) rotate(-79deg);
+  }
+}
+
+@keyframes robot-remember-arm-left {
+  0%,
+  100% {
+    transform: rotate(6deg);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+
+@keyframes robot-remember-badge-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.35);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-1.6px) scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+}
+
+@keyframes robot-remember-badge-float {
+  0%,
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    opacity: 0.88;
+    transform: translateY(-1.8px) scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='remember']),
+  :global([data-pose='remember'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

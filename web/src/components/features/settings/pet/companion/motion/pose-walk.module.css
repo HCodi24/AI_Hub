@@ -1,0 +1,155 @@
+/* --- walk: alternating feet lift, opposite arm swing, body bounce, head tilt, shadow squash --- */
+:global([data-pose='walk'] [data-part='eyesNormal']) {
+  opacity: 1;
+}
+
+:global([data-pose='walk'] [data-part='rig']) {
+  animation: robot-walk-rig 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='body']) {
+  animation: robot-walk-body 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='head']) {
+  animation: robot-walk-head 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='footLeft']) {
+  animation: robot-walk-foot-left 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='footRight']) {
+  animation: robot-walk-foot-right 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='armLeft']) {
+  animation: robot-walk-arm-left 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='armRight']) {
+  animation: robot-walk-arm-right 0.56s ease-in-out infinite;
+}
+
+:global([data-pose='walk'] [data-part='shadow']) {
+  animation: robot-walk-shadow 0.56s ease-in-out infinite;
+}
+
+/* walk keyframes (symmetric 2-step cycle; 0% === 100% for seamless looping) */
+@keyframes robot-walk-rig {
+  0%,
+  50%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(0.5px) scale(1.03, 0.97);
+  }
+  25%,
+  75% {
+    transform: scaleX(var(--rig-flip)) translateY(-2.4px) scale(0.985, 1.02);
+  }
+}
+
+@keyframes robot-walk-body {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0.35px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-0.55px) rotate(-2.5deg);
+  }
+  75% {
+    transform: translateY(-0.55px) rotate(2.5deg);
+  }
+}
+
+@keyframes robot-walk-head {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0.5px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-0.45px) rotate(3.2deg);
+  }
+  75% {
+    transform: translateY(-0.45px) rotate(-3.2deg);
+  }
+}
+
+@keyframes robot-walk-foot-left {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-2.8px) rotate(-14deg);
+  }
+  75% {
+    transform: translateY(0.6px) rotate(10deg);
+  }
+}
+
+@keyframes robot-walk-foot-right {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(0.6px) rotate(10deg);
+  }
+  75% {
+    transform: translateY(-2.8px) rotate(-14deg);
+  }
+}
+
+@keyframes robot-walk-arm-left {
+  0%,
+  50%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-12deg);
+  }
+  75% {
+    transform: rotate(22deg);
+  }
+}
+
+@keyframes robot-walk-arm-right {
+  0%,
+  50%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-22deg);
+  }
+  75% {
+    transform: rotate(12deg);
+  }
+}
+
+@keyframes robot-walk-shadow {
+  0%,
+  50%,
+  100% {
+    transform: scale(1.06, 1.04);
+    opacity: 0.19;
+  }
+  25%,
+  75% {
+    transform: scale(0.84, 0.88);
+    opacity: 0.11;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='walk']),
+  :global([data-pose='walk'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

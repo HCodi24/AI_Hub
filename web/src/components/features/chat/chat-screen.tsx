@@ -51,11 +51,18 @@ export function ChatScreen() {
     const composerSlot = composerSlotRef.current;
     const composer = composerSlot?.querySelector("form");
     if (!frame || !dock || !composerSlot || !composer) return;
+    const box = composerSlot.querySelector('[data-glass="composer-box"]');
 
     let overflowFrame = 0;
     const updateDock = () => {
+      const composerRect = composerSlot.getBoundingClientRect();
+      const currentBox = box ?? composerSlot.querySelector('[data-glass="composer-box"]');
+      const composerBoxHeight = currentBox
+        ? composerRect.bottom - currentBox.getBoundingClientRect().top
+        : composerRect.height;
       frame.style.setProperty("--chat-dock-height", `${dock.getBoundingClientRect().height}px`);
-      frame.style.setProperty("--chat-composer-height", `${composerSlot.getBoundingClientRect().height}px`);
+      frame.style.setProperty("--chat-composer-height", `${composerRect.height}px`);
+      frame.style.setProperty("--chat-composer-box-height", `${composerBoxHeight}px`);
       cancelAnimationFrame(overflowFrame);
       overflowFrame = requestAnimationFrame(() => {
         composerSlot.toggleAttribute("data-overflow", composer.offsetHeight > composerSlot.clientHeight);
@@ -66,6 +73,7 @@ export function ChatScreen() {
     observer.observe(dock, { box: "border-box" });
     observer.observe(composerSlot);
     observer.observe(composer, { box: "border-box" });
+    if (box) observer.observe(box);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(overflowFrame);

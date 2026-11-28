@@ -9,9 +9,13 @@ import {
   type PointerEvent,
 } from 'react';
 import { companionModeText } from '@/text/companion';
-import { CompanionArt } from './companion-art';
+import { CompanionArt, type CompanionPose } from './companion-art';
 import { companionReact, useCompanion } from './companion-store';
+import { useCompanionAvoid } from './use-companion-avoid';
+import { useCompanionGaze } from './use-companion-gaze';
 import { useCompanionMotion } from './use-companion-motion';
+import { useCompanionPerch } from './use-companion-perch';
+import { useCompanionSettings } from './use-companion-settings';
 import styles from './companion.module.css';
 
 const NARROW_QUERY = '(max-width: 767px)';
@@ -32,21 +36,39 @@ export interface CompanionProps {
   className?: string;
 }
 
-/**
- * Overlay strip hosting the companion pet above the chat composer.
- * Uses a CSS transform transition for horizontal travel and a fading speech bubble for reactions and modes.
- */
-export function Companion({ className }: CompanionProps = {}) {
+function CompanionBody({ className }: CompanionProps) {
   const stripRef = useRef<HTMLDivElement>(null);
+  const petRef = useRef<HTMLDivElement>(null);
   const clicksRef = useRef<number[]>([]);
   const dragRef = useRef<DragSession | null>(null);
   const suppressClickRef = useRef(false);
   const [narrow, setNarrow] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
+  const gaze = useCompanionSettings((state) => state.gaze);
+  const bubbles = useCompanionSettings((state) => state.bubbles);
   const reaction = useCompanion((state) => state.reaction);
   const mode = useCompanion((state) => state.mode);
-  const { x, facing, pose, setHeld, dragTo, setDragging } = useCompanionMotion(stripRef);
+  const { x, facing, pose, setHeld, dragTo, setDragging, moveTo } = useCompanionMotion(stripRef);
+
+  const perchPhase = useCompanionPerch({
+    stripRef,
+    petRef,
+    disabled: narrow || isDragging,
+  });
+
+  const lifting = useCompanionAvoid({
+    stripRef,
+    petRef,
+    x,
+    moveTo,
+    disabled: isDragging || narrow || perchPhase !== 'ground',
+  });
+
+  useCompanionGaze({
+    petRef,
+    disabled: narrow || isDragging || !gaze,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -68,7 +90,18 @@ export function Companion({ className }: CompanionProps = {}) {
 
   const stripClass = className ? `${styles.strip} ${className}` : styles.strip;
   const petStyle = { '--x': `${x}px` } as CSSProperties;
-  const bubbleText = reaction?.text ?? (mode ? companionModeText[mode] : '');
+  const artPose: CompanionPose = isDragging
+    ? pose
+    : lifting && perchPhase === 'ground'
+      ? 'strain'
+      : perchPhase === 'climbing'
+        ? 'climb'
+        : perchPhase === 'perched'
+          ? 'working'
+          : perchPhase === 'falling'
+            ? 'surprised'
+            : pose;
+  const bubbleText = bubbles ? (reaction?.text ?? (mode ? companionModeText[mode] : '')) : '';
 
   const handleActivate = () => {
     const now = Date.now();
@@ -149,6 +182,7 @@ export function Companion({ className }: CompanionProps = {}) {
   return (
     <div ref={stripRef} className={stripClass}>
       <div
+        ref={petRef}
         className={styles.pet}
         style={petStyle}
         role="button"
@@ -176,8 +210,18 @@ export function Companion({ className }: CompanionProps = {}) {
         >
           {bubbleText}
         </div>
-        <CompanionArt pose={pose} facing={facing} />
+        <CompanionArt pose={artPose} facing={facing} />
       </div>
     </div>
   );
+}
+
+/**
+ * Overlay strip hosting the companion pet above the chat composer.
+ * Uses a CSS transform transition for horizontal travel and a fading speech bubble for reactions and modes.
+ */
+export function Companion({ className }: CompanionProps = {}) {
+  const enabled = useCompanionSettings((state) => state.enabled);
+  if (!enabled) return null;
+  return <CompanionBody className={className} />;
 }

@@ -1,0 +1,89 @@
+/* --- thinking: glancing eyes, pulsing thought dots, tilted head sway, right arm raised toward chin --- */
+:global([data-pose='thinking'] [data-part='eyesThinking']) {
+  opacity: 1;
+}
+
+:global([data-pose='thinking'] [data-part='thinkBadge']) {
+  opacity: 1;
+  animation: robot-thinking-badge 1.8s ease-in-out infinite;
+}
+
+:global([data-pose='thinking'] [data-part='head']) {
+  transform: translateY(0.4px) rotate(6deg);
+  animation: robot-thinking-head 2.8s ease-in-out infinite;
+}
+
+:global([data-pose='thinking'] [data-part='body']) {
+  animation: robot-thinking-body 2.8s ease-in-out infinite;
+}
+
+:global([data-pose='thinking'] [data-part='armRight']) {
+  transform: translateY(-1.2px) rotate(-66deg);
+  animation: robot-thinking-arm-right 2.8s ease-in-out infinite;
+}
+
+:global([data-pose='thinking'] [data-part='armLeft']) {
+  transform: rotate(4deg);
+  animation: robot-thinking-arm-left 2.8s ease-in-out infinite;
+}
+
+/* thinking keyframes */
+@keyframes robot-thinking-badge {
+  0%,
+  100% {
+    opacity: 0.68;
+    transform: translateY(0.6px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1.4px);
+  }
+}
+
+@keyframes robot-thinking-head {
+  0%,
+  100% {
+    transform: translateY(0.3px) rotate(4.8deg);
+  }
+  50% {
+    transform: translateY(0.7px) rotate(7.4deg);
+  }
+}
+
+@keyframes robot-thinking-body {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(0.4px) scale(1.02, 0.98);
+  }
+}
+
+@keyframes robot-thinking-arm-right {
+  0%,
+  100% {
+    transform: translateY(-1px) rotate(-64deg);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(-71deg);
+  }
+}
+
+@keyframes robot-thinking-arm-left {
+  0%,
+  100% {
+    transform: rotate(4deg);
+  }
+  50% {
+    transform: rotate(1deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='thinking']),
+  :global([data-pose='thinking'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

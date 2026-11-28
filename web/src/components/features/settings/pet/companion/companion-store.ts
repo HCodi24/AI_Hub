@@ -16,7 +16,8 @@ export type CompanionEvent =
   | 'welcomeBack'
   | 'refocus'
   | 'dizzy'
-  | 'themeChanged';
+  | 'themeChanged'
+  | 'squeezed';
 
 export type CompanionMode = 'typing' | 'thinking' | 'working';
 
@@ -33,13 +34,15 @@ let nextReactionId = 0;
 let clearTimer: ReturnType<typeof setTimeout> | null = null;
 let typingTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Zustand store holding the companion pet's transient reaction and persistent mode. */
+/** Zustand store holding the companion pet's transient reaction, persistent mode, and perch state. */
 export const useCompanion = create<{
   reaction: CompanionReaction | null;
   mode: CompanionMode | null;
+  perch: boolean;
 }>(() => ({
   reaction: null,
   mode: null,
+  perch: false,
 }));
 
 /**
@@ -81,4 +84,10 @@ export function setCompanionMode(mode: CompanionMode | null): void {
       useCompanion.setState((state) => (state.mode === 'typing' ? { mode: null } : state));
     }, TYPING_TIMEOUT_MS);
   }
+}
+
+/** Set whether the companion is currently perched, skipping redundant state updates. */
+export function setCompanionPerch(active: boolean): void {
+  if (useCompanion.getState().perch === active) return;
+  useCompanion.setState({ perch: active });
 }

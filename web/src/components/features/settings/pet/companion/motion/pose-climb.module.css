@@ -1,0 +1,130 @@
+/* --- climb: determined working eyes, alternating climbing arms and leg lifts, rhythmic body bob --- */
+:global([data-pose='climb'] [data-part='eyesWorking']) {
+  opacity: 1;
+}
+
+:global([data-pose='climb'] [data-part='rig']) {
+  animation: robot-climb-rig 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='body']) {
+  animation: robot-climb-body 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='head']) {
+  animation: robot-climb-head 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='armLeft']) {
+  transform: rotate(78deg);
+  animation: robot-climb-arm-left 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='armRight']) {
+  transform: rotate(-32deg);
+  animation: robot-climb-arm-right 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='footLeft']) {
+  transform: translateY(0px);
+  animation: robot-climb-foot-left 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='footRight']) {
+  transform: translateY(-2.4px);
+  animation: robot-climb-foot-right 0.5s ease-in-out infinite;
+}
+
+:global([data-pose='climb'] [data-part='shadow']) {
+  transform: scale(0.76, 0.8);
+  opacity: 0.08;
+}
+
+/* climb keyframes (0.5s symmetric climbing cycle; 0% === 100%) */
+@keyframes robot-climb-rig {
+  0%,
+  50%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(-1.4px);
+  }
+  25%,
+  75% {
+    transform: scaleX(var(--rig-flip)) translateY(0.6px);
+  }
+}
+
+@keyframes robot-climb-body {
+  0%,
+  50%,
+  100% {
+    transform: translateY(-1px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(0.7px) rotate(-2.2deg);
+  }
+  75% {
+    transform: translateY(0.7px) rotate(2.2deg);
+  }
+}
+
+@keyframes robot-climb-head {
+  0%,
+  50%,
+  100% {
+    transform: translateY(-1.2px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(0.5px) rotate(2.4deg);
+  }
+  75% {
+    transform: translateY(0.5px) rotate(-2.4deg);
+  }
+}
+
+@keyframes robot-climb-arm-left {
+  0%,
+  100% {
+    transform: rotate(108deg);
+  }
+  50% {
+    transform: rotate(18deg);
+  }
+}
+
+@keyframes robot-climb-arm-right {
+  0%,
+  100% {
+    transform: rotate(-18deg);
+  }
+  50% {
+    transform: rotate(-108deg);
+  }
+}
+
+@keyframes robot-climb-foot-left {
+  0%,
+  100% {
+    transform: translateY(0.4px);
+  }
+  50% {
+    transform: translateY(-3.2px);
+  }
+}
+
+@keyframes robot-climb-foot-right {
+  0%,
+  100% {
+    transform: translateY(-3.2px);
+  }
+  50% {
+    transform: translateY(0.4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='climb']),
+  :global([data-pose='climb'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

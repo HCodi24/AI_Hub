@@ -1,0 +1,137 @@
+/* --- happy: energetic hop, both arms raised, joyful head wiggle --- */
+:global([data-pose='happy'] [data-part='eyesHappy']) {
+  opacity: 1;
+}
+
+:global([data-pose='happy'] [data-part='blush']) {
+  opacity: 0.72;
+  animation: robot-happy-blush 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='rig']) {
+  animation: robot-happy-rig 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='head']) {
+  animation: robot-happy-head 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='armLeft']) {
+  transform: rotate(72deg);
+  animation: robot-happy-arm-left 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='armRight']) {
+  transform: rotate(-72deg);
+  animation: robot-happy-arm-right 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='footLeft']) {
+  animation: robot-happy-foot-left 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='footRight']) {
+  animation: robot-happy-foot-right 0.64s ease-in-out infinite;
+}
+
+:global([data-pose='happy'] [data-part='shadow']) {
+  animation: robot-happy-shadow 0.64s ease-in-out infinite;
+}
+
+/* happy keyframes */
+@keyframes robot-happy-rig {
+  0%,
+  100% {
+    transform: scaleX(var(--rig-flip)) translateY(0.6px) scale(1.05, 0.95);
+  }
+  42% {
+    transform: scaleX(var(--rig-flip)) translateY(-5.4px) scale(0.97, 1.04);
+  }
+  82% {
+    transform: scaleX(var(--rig-flip)) translateY(1px) scale(1.06, 0.94);
+  }
+}
+
+@keyframes robot-happy-head {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-4.5deg);
+  }
+  50% {
+    transform: translateY(-0.9px) rotate(4.5deg);
+  }
+}
+
+@keyframes robot-happy-arm-left {
+  0%,
+  100% {
+    transform: rotate(62deg);
+  }
+  45% {
+    transform: rotate(86deg);
+  }
+}
+
+@keyframes robot-happy-arm-right {
+  0%,
+  100% {
+    transform: rotate(-62deg);
+  }
+  45% {
+    transform: rotate(-86deg);
+  }
+}
+
+@keyframes robot-happy-foot-left {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  42% {
+    transform: rotate(12deg);
+  }
+}
+
+@keyframes robot-happy-foot-right {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  42% {
+    transform: rotate(-12deg);
+  }
+}
+
+@keyframes robot-happy-shadow {
+  0%,
+  100% {
+    transform: scale(1.06, 1.04);
+    opacity: 0.18;
+  }
+  42% {
+    transform: scale(0.68, 0.78);
+    opacity: 0.08;
+  }
+  82% {
+    transform: scale(1.08, 1.05);
+    opacity: 0.19;
+  }
+}
+
+@keyframes robot-happy-blush {
+  0%,
+  100% {
+    opacity: 0.64;
+  }
+  50% {
+    opacity: 0.88;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='happy']),
+  :global([data-pose='happy'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}
