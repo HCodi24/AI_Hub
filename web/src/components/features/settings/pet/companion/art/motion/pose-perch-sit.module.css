@@ -1,0 +1,75 @@
+/* --- perchSit (cute): sits down on the row edge, swings legs out of phase, happy blush --- */
+:global([data-pose='perchSit'] [data-part='eyesHappy']) {
+  opacity: 1;
+}
+
+:global([data-pose='perchSit'] [data-part='blush']) {
+  opacity: 0.72;
+}
+
+:global([data-pose='perchSit'] [data-part='rig']) {
+  transform: scaleX(var(--rig-flip)) translateY(3.5px);
+}
+
+:global([data-pose='perchSit'] [data-part='shadow']) {
+  opacity: 0;
+}
+
+:global([data-pose='perchSit'] [data-part='head']) {
+  animation: robot-perch-sit-head 2.4s ease-in-out infinite;
+}
+
+:global([data-pose='perchSit'] [data-part='armLeft']) {
+  transform: translateY(1px) rotate(-8deg);
+}
+
+:global([data-pose='perchSit'] [data-part='armRight']) {
+  transform: translateY(1px) rotate(8deg);
+}
+
+:global([data-pose='perchSit'] [data-part='footLeft']) {
+  animation: robot-perch-sit-foot-left 0.9s ease-in-out infinite;
+}
+
+:global([data-pose='perchSit'] [data-part='footRight']) {
+  animation: robot-perch-sit-foot-right 0.9s ease-in-out infinite;
+}
+
+/* perchSit keyframes */
+@keyframes robot-perch-sit-head {
+  0%,
+  100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes robot-perch-sit-foot-left {
+  0%,
+  100% {
+    transform: rotate(-22deg);
+  }
+  50% {
+    transform: rotate(22deg);
+  }
+}
+
+@keyframes robot-perch-sit-foot-right {
+  0%,
+  100% {
+    transform: rotate(22deg);
+  }
+  50% {
+    transform: rotate(-22deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='perchSit']),
+  :global([data-pose='perchSit'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

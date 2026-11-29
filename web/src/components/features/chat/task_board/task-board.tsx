@@ -30,8 +30,10 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
   const Icon = ICONS[task.state as keyof typeof ICONS] ?? Circle;
   const model = task.model?.trim() || undefined;
   const checkerModel = task.checker_model?.trim() || undefined;
-  const petModel = (task.state === "checking" ? checkerModel || model : model) ?? "";
-  const petProvider = kindFromModel(petModel);
+  const checking = task.state === "checking";
+  const petModel = (checking ? checkerModel || model : model) ?? "";
+  // The server names the source; rows saved before it did only have a model to guess from.
+  const petProvider = (checking ? task.checker_kind || task.kind : task.kind)?.trim() || kindFromModel(petModel);
   const hasPet = Boolean(usePetId(petProvider, petModel));
   const actor = hasPet ? undefined : who(task.actor?.trim() || undefined, model);
   const checker = hasPet ? undefined : who(task.checker?.trim() || undefined, checkerModel);
@@ -45,11 +47,11 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
   const modelDetails = [model && `${t.model}: ${model}`, checkerModel && `${t.checkerModel}: ${checkerModel}`].filter(Boolean).join(" · ");
   return <li data-state={task.state} data-companion-perch={perch ? "true" : undefined}>
     <Icon size={16} aria-hidden="true" className={BUSY.has(task.state) ? "spin" : undefined} />
-    <span className={styles.name}>{task.title}</span>
-    <span className={styles.avatar}>
+    <span className={styles.name} data-companion-text="true">{task.title}</span>
+    <span className={styles.avatar} data-companion-text="true">
       <PetAvatar small provider={petProvider} model={petModel} state={PET_STATE[task.state] ?? "idle"} />
     </span>
-    <small className={styles.details} title={modelDetails || undefined}>
+    <small className={styles.details} data-companion-text="true" title={modelDetails || undefined}>
       {showAction ? (task.state === "failed" ? <strong data-verdict="FAIL">{state}</strong> : action) : <span className="sr-only">{state}{" · "}</span>}
       {check && <>{showAction && " · "}{checker && `${checker} `}<strong data-verdict={check.toUpperCase()}>{task.check}</strong></>}
       {task.attempt > 1 && !NO_ATTEMPT.has(task.state) && <>{" · "}{t.attempt(task.attempt)}</>}

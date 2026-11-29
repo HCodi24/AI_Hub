@@ -6,8 +6,8 @@ export const FileToolsSchema = z.enum(["none", "read", "write"]);
 export const FileChangeSchema = z.object({ path: z.string(), status: z.enum(["added", "modified", "deleted"]).optional(), added: z.number(), removed: z.number() });
 export const TaskRowSchema = z.object({
   title: z.string(), state: z.string(), attempt: z.number().default(0), check: z.string().nullish(),
-  actor: z.string().nullish(), model: z.string().nullish(),
-  checker: z.string().nullish(), checker_model: z.string().nullish(),
+  actor: z.string().nullish(), model: z.string().nullish(), kind: z.string().nullish(),
+  checker: z.string().nullish(), checker_model: z.string().nullish(), checker_kind: z.string().nullish(),
   reason: z.string().nullish(),
 });
 export const ChatMessageSchema = z.object({

@@ -60,10 +60,12 @@ impl<B: Backend> Round<'_, B> {
             if let Some(actor) = actor {
                 row.actor = Some(self.backend.actor_name(actor));
                 row.model = model;
+                row.kind = self.backend.actor_kind(actor);
             }
             if let Some(checker) = checker {
                 row.checker = Some(self.backend.actor_name(checker));
                 row.checker_model = checker_model;
+                row.checker_kind = self.backend.actor_kind(checker);
             }
         }
         self.backend.board(&self.rows).await;
@@ -272,7 +274,7 @@ pub(in crate::providers) async fn run_round<B: Backend>(backend: &Arc<B>, tasks:
     let mut rows: Vec<Row> = Vec::new();
     for task in &tasks {
         if !rows.iter().any(|row| key(&row.title) == key(&task.title)) {
-            rows.push(Row { title: task.title.trim().to_owned(), state: "waiting", attempt: 0, check: None, actor: None, model: None, checker: None, checker_model: None, reason: None });
+            rows.push(Row { title: task.title.trim().to_owned(), state: "waiting", attempt: 0, check: None, actor: None, model: None, kind: None, checker: None, checker_model: None, checker_kind: None, reason: None });
         }
     }
     let mut round = Round { backend, queue: tasks.into(), state: HashMap::new(), attempts, jobs, pending: 0, out: RoundOutcome::default(), rows };

@@ -1,9 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useCompanion } from './companion-store';
+import { useCompanion } from '../companion-store';
 
 const PERCH_SELECTOR = '[data-companion-perch]';
+const TEXT_SELECTOR = '[data-companion-text]';
+const TEXT_GAP_PX = 8;
+const TEXT_MIN_RECT_PX = 1;
+const TEXT_VERTICAL_OVERLAP_MIN_PX = 2;
+const SECTION_RIGHT_MARGIN_PX = 4;
 const PERCH_FEET_OFFSET_PX = 2;
 const CLIMB_SPEED_PX_PER_S = 60;
 const CLIMB_MIN_DURATION_S = 0.8;
@@ -20,6 +25,7 @@ export type CompanionPerchPhase = 'ground' | 'climbing' | 'perched' | 'falling';
 export interface UseCompanionPerchOptions {
   stripRef: { current: HTMLElement | null };
   petRef: { current: HTMLElement | null };
+  moveTo: (x: number) => void;
   disabled: boolean;
 }
 
@@ -29,6 +35,8 @@ interface PerchRuntime {
   lastY: string | null;
   lastDur: string | null;
   lastEase: string | null;
+  lastPerchX: number | null;
+  lastStripWidth: number | null;
   petEl: HTMLElement | null;
   rafId: number | null;
   clearTransition: (() => void) | null;
@@ -69,6 +77,116 @@ function computePerchDy(targetRect: DOMRect, unshiftedPetBottom: number): number
 
 function resolvePerchSection(targetEl: HTMLElement): HTMLElement | null {
   return targetEl.closest<HTMLElement>('section') ?? targetEl.parentElement;
+}
+
+interface XInterval {
+  start: number;
+  end: number;
+}
+
+function computePerchTextAvoidX(
+  targetRect: DOMRect,
+  section: HTMLElement | null,
+  petRect: DOMRect,
+  stripEl: HTMLElement | null,
+): number | null {
+  if (!section || !stripEl) return null;
+
+  const petBottom = targetRect.top + PERCH_FEET_OFFSET_PX;
+  const petTop = petBottom - petRect.height;
+
+  const intervals: XInterval[] = [];
+  const textEls = section.querySelectorAll<HTMLElement>(TEXT_SELECTOR);
+  for (const textEl of textEls) {
+    const range = document.createRange();
+    range.selectNodeContents(textEl);
+    const rangeRects = range.getClientRects();
+    const usableRects: DOMRect[] = [];
+    for (let i = 0; i < rangeRects.length; i += 1) {
+      const rect = rangeRects[i];
+      if (rect.width > TEXT_MIN_RECT_PX && rect.height > TEXT_MIN_RECT_PX) {
+        usableRects.push(rect);
+      }
+    }
+    if (usableRects.length === 0) {
+      const fallbackRect = textEl.getBoundingClientRect();
+      if (fallbackRect.width > TEXT_MIN_RECT_PX && fallbackRect.height > TEXT_MIN_RECT_PX) {
+        usableRects.push(fallbackRect);
+      }
+    }
+    for (const rect of usableRects) {
+      const overlapY = Math.min(petBottom, rect.bottom) - Math.max(petTop, rect.top);
+      if (overlapY <= TEXT_VERTICAL_OVERLAP_MIN_PX) continue;
+      intervals.push({
+        start: rect.left - TEXT_GAP_PX,
+        end: rect.right + TEXT_GAP_PX,
+      });
+    }
+  }
+
+  if (intervals.length === 0) return null;
+
+  intervals.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: XInterval[] = [];
+  for (const interval of intervals) {
+    const prev = merged[merged.length - 1];
+    if (!prev || interval.start > prev.end) {
+      merged.push({ start: interval.start, end: interval.end });
+    } else if (interval.end > prev.end) {
+      prev.end = interval.end;
+    }
+  }
+
+  const sectionRect = section.getBoundingClientRect();
+  const boundStart = sectionRect.left + SECTION_RIGHT_MARGIN_PX;
+  const boundEnd = sectionRect.right - SECTION_RIGHT_MARGIN_PX;
+  if (boundEnd <= boundStart) return null;
+
+  const gaps: XInterval[] = [];
+  let cursor = boundStart;
+  for (const interval of merged) {
+    if (interval.end <= boundStart) continue;
+    if (interval.start >= boundEnd) break;
+    if (interval.start > cursor) {
+      gaps.push({ start: cursor, end: Math.min(interval.start, boundEnd) });
+    }
+    cursor = Math.max(cursor, Math.min(interval.end, boundEnd));
+  }
+  if (boundEnd > cursor) {
+    gaps.push({ start: cursor, end: boundEnd });
+  }
+
+  if (gaps.length === 0) return null;
+
+  let bestLeft: number | null = null;
+  let bestCost = Number.POSITIVE_INFINITY;
+  for (const gap of gaps) {
+    const width = gap.end - gap.start;
+    if (width < petRect.width) continue;
+    const candidate = clamp(petRect.left, gap.start, gap.end - petRect.width);
+    const cost = Math.abs(candidate - petRect.left);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestLeft = candidate;
+    }
+  }
+
+  if (bestLeft === null) {
+    let widest = gaps[0];
+    let widestWidth = widest.end - widest.start;
+    for (let i = 1; i < gaps.length; i += 1) {
+      const gap = gaps[i];
+      const width = gap.end - gap.start;
+      if (width > widestWidth) {
+        widest = gap;
+        widestWidth = width;
+      }
+    }
+    bestLeft = widest.start + (widestWidth - petRect.width) / 2;
+  }
+
+  const stripRect = stripEl.getBoundingClientRect();
+  return bestLeft - stripRect.left;
 }
 
 function writePerchVars(
@@ -168,21 +286,29 @@ function waitForTranslateEnd(
 export function useCompanionPerch({
   stripRef,
   petRef,
+  moveTo,
   disabled,
 }: UseCompanionPerchOptions): CompanionPerchPhase {
   const perch = useCompanion((state) => state.perch);
   const [phase, setPhase] = useState<CompanionPerchPhase>('ground');
+  const moveToRef = useRef(moveTo);
   const runtimeRef = useRef<PerchRuntime>({
     phase: 'ground',
     perchY: 0,
     lastY: null,
     lastDur: null,
     lastEase: null,
+    lastPerchX: null,
+    lastStripWidth: null,
     petEl: null,
     rafId: null,
     clearTransition: null,
     clearObservers: null,
   });
+
+  useEffect(() => {
+    moveToRef.current = moveTo;
+  }, [moveTo]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -199,12 +325,30 @@ export function useCompanionPerch({
       setPhase(next);
     };
 
+    const syncPerchX = (
+      targetRect: DOMRect,
+      section: HTMLElement | null,
+      petRect: DOMRect,
+      stripEl: HTMLElement | null,
+    ) => {
+      const targetX = computePerchTextAvoidX(targetRect, section, petRect, stripEl);
+      if (targetX === null || !stripEl) return;
+      const roundedX = Math.round(targetX);
+      const stripWidth = Math.round(stripEl.clientWidth);
+      if (runtime.lastPerchX === roundedX && runtime.lastStripWidth === stripWidth) return;
+      runtime.lastPerchX = roundedX;
+      runtime.lastStripWidth = stripWidth;
+      moveToRef.current(roundedX);
+    };
+
     const startFall = (el: HTMLElement | null) => {
       clearRaf(runtime);
       clearObservers(runtime);
       clearTransition(runtime);
 
       runtime.perchY = 0;
+      runtime.lastPerchX = null;
+      runtime.lastStripWidth = null;
 
       if (!el || prefersReducedMotion()) {
         if (el) {
@@ -282,6 +426,7 @@ export function useCompanionPerch({
 
         const appliedY = getAppliedTranslateY(el, runtime.perchY);
         const nextDy = computePerchDy(targetRect, petRect.bottom - appliedY);
+        syncPerchX(targetRect, nextSection, petRect, stripRef.current);
         if (nextDy === runtime.perchY) return;
 
         runtime.perchY = nextDy;
@@ -355,8 +500,13 @@ export function useCompanionPerch({
       const appliedY = getAppliedTranslateY(el, runtime.perchY);
       const dy = computePerchDy(targetRect, petRect.bottom - appliedY);
       runtime.perchY = dy;
+      runtime.lastPerchX = null;
+      runtime.lastStripWidth = null;
 
-      attachObservers(el, targetEl, resolvePerchSection(targetEl));
+      const section = resolvePerchSection(targetEl);
+      syncPerchX(targetRect, section, petRect, stripRef.current);
+
+      attachObservers(el, targetEl, section);
 
       if (prefersReducedMotion() || dy === 0) {
         writePerchVars(el, runtime, `${dy}px`, '0s', CLIMB_EASE);
@@ -406,6 +556,8 @@ export function useCompanionPerch({
       runtime.lastY = null;
       runtime.lastDur = null;
       runtime.lastEase = null;
+      runtime.lastPerchX = null;
+      runtime.lastStripWidth = null;
       runtime.perchY = 0;
       runtime.phase = 'ground';
       runtime.petEl = null;

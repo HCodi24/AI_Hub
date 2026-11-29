@@ -13,6 +13,8 @@ import { startDebate, cancelActiveCard } from "./card-actions";
 import { useCardStore } from "./card-store";
 import { companionReact, setCompanionMode, useCompanion } from "@/components/features/settings/pet/companion/companion-store";
 const WORKING_EVENTS = new Set(["log", "diff", "files", "tasks", "task_snapshot", "checker_activity"]);
+const DONE_QUICK_MAX_MS = 8_000;
+const DONE_LONG_MIN_MS = 60_000;
 let activeChatAbort: AbortController | null = null;
 export function useChat() {
   const client = useQueryClient();
@@ -45,6 +47,8 @@ export function useChat() {
     setCompanionMode("thinking");
     const current = useChatStore.getState();
     const controller = new AbortController(); activeChatAbort = controller;
+    const startedAt = Date.now();
+    let usedTools = false;
     try {
       // The server takes the MutiS effort from the configured lead.
       const source = config.data?.providers.find(item => item.id === settings.provider_id);
@@ -52,6 +56,7 @@ export function useChat() {
         chat_id: current.id, messages: current.messages.slice(0, -1) }, controller.signal, (event, data) => {
         current.event(event, data);
         if (WORKING_EVENTS.has(event)) {
+          usedTools = true;
           if (useCompanion.getState().mode !== "working") setCompanionMode("working");
         } else if (event === "delta" && useCompanion.getState().mode === "working") {
           setCompanionMode("thinking");
@@ -78,7 +83,13 @@ export function useChat() {
         void playChatSound(kind);
         desktopAttention(kind);
         if (useChatStore.getState().error) companionReact("error");
-        else companionReact(kind === "question" ? "question" : "done");
+        else if (kind === "question") companionReact("question");
+        else {
+          const elapsed = Date.now() - startedAt;
+          if (elapsed >= DONE_LONG_MIN_MS) companionReact("doneLong");
+          else if (elapsed < DONE_QUICK_MAX_MS && !usedTools) companionReact("doneQuick");
+          else companionReact("done");
+        }
       }
       await client.invalidateQueries({ queryKey: ["chats"] });
     }

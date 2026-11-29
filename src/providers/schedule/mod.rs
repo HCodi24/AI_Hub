@@ -40,9 +40,12 @@ pub(super) struct Row {
     /// Actor and configured model for the current row state.
     pub actor: Option<String>,
     pub model: Option<String>,
+    /// Source kind of `actor` (codex_cli, antigravity_cli…): the web picks the pet by it, a model name alone cannot tell.
+    pub kind: Option<String>,
     /// Actor and configured model retained for the latest check verdict.
     pub checker: Option<String>,
     pub checker_model: Option<String>,
+    pub checker_kind: Option<String>,
     /// Short Vietnamese cause shown for takeover, failed-by-limit, or skipped rows.
     pub reason: Option<String>,
 }
@@ -78,6 +81,8 @@ pub(super) trait Backend: Send + Sync + 'static {
     fn actor_name(&self, actor: Actor) -> String;
     /// Configured model for the actor selected by the same route used for execution.
     fn actor_model(&self, _actor: Actor) -> Option<String> { None }
+    /// Source kind behind the actor.
+    fn actor_kind(&self, _actor: Actor) -> Option<String> { None }
     /// Shows the whole task board; called only from the round loop.
     async fn board(&self, rows: &[Row]);
     fn path_problems(&self, task: &Delegation) -> Vec<String>;

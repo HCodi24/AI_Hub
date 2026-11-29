@@ -100,10 +100,17 @@ impl Backend for Live {
         }
     }
 
+    fn actor_kind(&self, actor: Actor) -> Option<String> {
+        match actor {
+            Actor::Worker(_) => Some(self.worker.kind.clone()),
+            Actor::Tester => self.checker.as_ref().map(|(provider, _, _)| provider.kind.clone()),
+        }
+    }
+
     async fn board(&self, rows: &[Row]) {
         let tasks: Vec<_> = rows.iter().map(|row| serde_json::json!({
             "title": row.title, "state": row.state, "attempt": row.attempt, "check": row.check,
-            "actor": row.actor, "model": row.model, "checker": row.checker, "checker_model": row.checker_model,
+            "actor": row.actor, "model": row.model, "kind": row.kind, "checker": row.checker, "checker_model": row.checker_model, "checker_kind": row.checker_kind,
             "reason": row.reason,
         })).collect();
         let _ = self.events.send(ProviderEvent { name: "tasks", data: serde_json::json!({ "tasks": tasks }) }).await;

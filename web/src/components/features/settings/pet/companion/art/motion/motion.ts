@@ -12,3 +12,7 @@ import './pose-dizzy.module.css';
 import './pose-wave.module.css';
 import './pose-strain.module.css';
 import './pose-climb.module.css';
+import './pose-perch-sit.module.css';
+import './pose-perch-hammer.module.css';
+import './pose-perch-tea.module.css';
+import './pose-perch-game.module.css';

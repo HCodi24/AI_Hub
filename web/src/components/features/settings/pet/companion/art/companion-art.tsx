@@ -15,7 +15,11 @@ export type CompanionPose =
   | 'dizzy'
   | 'wave'
   | 'strain'
-  | 'climb';
+  | 'climb'
+  | 'perchSit'
+  | 'perchHammer'
+  | 'perchTea'
+  | 'perchGame';
 
 export interface CompanionArtProps {
   pose: CompanionPose;
@@ -85,6 +89,66 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
             className={styles.bodyFill}
             d="M 40.6 41.8 C 42.6 42.3 44.6 44.9 44.7 47.6 C 44.8 49.3 43.6 50.2 42.2 49.9 C 40.9 49.6 40 47.8 39.8 45.6 Z"
           />
+
+          {/* perchHammer: small hammer gripped at the right hand, head pointing forward and down */}
+          <g className={styles.hammer} data-part="hammer">
+            <rect
+              className={styles.inkFill}
+              x="43"
+              y="48.7"
+              width="8.6"
+              height="2.6"
+              rx="1.1"
+              transform="rotate(16 44 50)"
+            />
+            <rect
+              className={styles.hammerWood}
+              x="43.8"
+              y="49.35"
+              width="7.2"
+              height="1.3"
+              rx="0.55"
+              transform="rotate(16 44 50)"
+            />
+            <rect
+              className={styles.inkFill}
+              x="49.4"
+              y="46.6"
+              width="4"
+              height="7.2"
+              rx="1.2"
+              transform="rotate(16 44 50)"
+            />
+            <rect
+              className={styles.hammerSteel}
+              x="50.2"
+              y="47.4"
+              width="2.4"
+              height="5.6"
+              rx="0.65"
+              transform="rotate(16 44 50)"
+            />
+            <rect
+              className={styles.eyeSpark}
+              x="50.6"
+              y="48"
+              width="0.9"
+              height="2.2"
+              rx="0.35"
+              transform="rotate(16 44 50)"
+            />
+          </g>
+
+          {/* perchTea: small cup with handle and saucer held at the right hand */}
+          <g className={styles.teaCup} data-part="teaCup">
+            <path className={styles.teaHandleInk} d="M 49.4 45.6 C 51.8 45.6 51.8 48.6 49.4 48.6" />
+            <path className={styles.teaHandle} d="M 49.4 46.2 C 51.1 46.2 51.1 48 49.4 48" />
+            <rect className={styles.inkFill} x="41.8" y="49.8" width="9.2" height="2" rx="1" />
+            <line className={styles.teaSaucer} x1="43" y1="50.7" x2="49.8" y2="50.7" />
+            <rect className={styles.inkFill} x="42.8" y="43.8" width="7.2" height="6.6" rx="1.8" />
+            <rect className={styles.teaCupFill} x="43.9" y="44.8" width="5" height="4.6" rx="1.1" />
+            <rect className={styles.teaLiquidFill} x="44.2" y="44.9" width="4.4" height="1.1" rx="0.5" />
+          </g>
         </g>
 
         {/* Small round body with chest '>_' terminal prompt glyph */}
@@ -99,6 +163,24 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
             <path className={styles.chestStroke} d="M 29.8 44.2 L 32.2 46 L 29.8 47.8" />
             <line className={styles.chestStroke} x1="33.8" y1="47.4" x2="36.8" y2="47.4" />
           </g>
+        </g>
+
+        {/* perchGame: handheld console centered in front of the lower body */}
+        <g className={styles.gameConsole} data-part="gameConsole">
+          <rect className={styles.inkFill} x="25" y="44" width="15" height="8.2" rx="2.4" />
+          <rect className={styles.bodyDarkFill} x="26.1" y="45" width="12.8" height="6.2" rx="1.6" />
+          <rect
+            className={styles.gameScreen}
+            data-part="gameScreen"
+            x="29.4"
+            y="45.8"
+            width="6.2"
+            height="4.6"
+            rx="0.9"
+          />
+          <rect className={styles.eyeGlowFill} x="30.8" y="47.4" width="3.4" height="1.4" rx="0.5" />
+          <circle className={styles.gameButton} cx="27.7" cy="48.1" r="0.85" />
+          <circle className={styles.gameButton} cx="37.3" cy="48.1" r="0.85" />
         </g>
 
         {/* Cloud-shaped head with rounded lobes and dark navy visor */}
@@ -356,6 +438,35 @@ export function CompanionArt({ pose, facing }: CompanionArtProps) {
           className={styles.strainSweatDrop}
           data-part="strainSweat2"
           d="M 14.4 20.2 C 14.4 20.2 16 22.6 16 23.6 A 1.6 1.6 0 1 1 12.8 23.6 C 12.8 22.6 14.4 20.2 14.4 20.2 Z"
+        />
+      </g>
+
+      {/* perchHammer: tiny impact star and rays near the floor in front of the pet */}
+      <g className={styles.hammerSpark} data-part="hammerSpark">
+        <path
+          className={styles.hammerSparkStar}
+          d="M 50 53.6 L 50.8 55.8 L 53 56.6 L 50.8 57.4 L 50 59.6 L 49.2 57.4 L 47 56.6 L 49.2 55.8 Z"
+        />
+        <line className={styles.hammerSparkRay} x1="46.6" y1="54.2" x2="47.8" y2="55.1" />
+        <line className={styles.hammerSparkRay} x1="53.4" y1="54.2" x2="52.2" y2="55.1" />
+      </g>
+
+      {/* perchTea: wavy glow steam wisps rising beside the head on the right */}
+      <g className={styles.teaSteam} data-part="teaSteam">
+        <path
+          className={styles.teaSteamWisp}
+          data-part="teaSteam1"
+          d="M 46.2 40 Q 45.2 38.2 46.2 36.5 T 46.2 33"
+        />
+        <path
+          className={styles.teaSteamWisp}
+          data-part="teaSteam2"
+          d="M 48.2 38.2 Q 49.3 36.2 48.2 34.2 T 48.2 30.2"
+        />
+        <path
+          className={styles.teaSteamWisp}
+          data-part="teaSteam3"
+          d="M 50.2 39.4 Q 49.3 37.6 50.2 35.8 T 50.2 32.2"
         />
       </g>
     </svg>

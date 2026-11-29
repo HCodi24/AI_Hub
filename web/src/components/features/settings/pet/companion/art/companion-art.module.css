@@ -178,7 +178,12 @@
 .thinkBadge,
 .gearBadge,
 .dizzyStars,
-.strainSweat {
+.strainSweat,
+.hammer,
+.hammerSpark,
+.teaCup,
+.teaSteam,
+.gameConsole {
   opacity: 0;
   transform-box: fill-box;
   transform-origin: 50% 50%;
@@ -269,6 +274,81 @@
   stroke-linejoin: round;
   transform-box: fill-box;
   transform-origin: 50% 25%;
+}
+
+/* Perch props: hammer, tea cup/steam, handheld game console */
+.hammerWood {
+  fill: #b07642;
+}
+
+.hammerSteel {
+  fill: #c6d3e8;
+}
+
+.hammerSparkStar {
+  fill: var(--pet-glow);
+  stroke: var(--pet-ink);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.hammerSparkRay {
+  fill: none;
+  stroke: var(--pet-ink);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.teaCupFill {
+  fill: #f5efe6;
+}
+
+.teaLiquidFill {
+  fill: #b67a45;
+}
+
+.teaSaucer {
+  fill: none;
+  stroke: #f5efe6;
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.teaHandleInk {
+  fill: none;
+  stroke: var(--pet-ink);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.teaHandle {
+  fill: none;
+  stroke: #f5efe6;
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.teaSteamWisp {
+  fill: none;
+  stroke: var(--pet-glow);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+}
+
+.gameScreen {
+  fill: var(--pet-visor);
+  stroke: var(--pet-glow);
+  stroke-width: 0.9;
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.gameButton {
+  fill: var(--pet-glow);
+  stroke: var(--pet-ink);
+  stroke-width: 0.7;
 }
 
 /* Eye-follow gaze offset driven by ancestor --look-x / --look-y CSS variables */

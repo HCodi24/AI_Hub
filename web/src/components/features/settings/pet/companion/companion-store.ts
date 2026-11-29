@@ -1,9 +1,12 @@
 import { create } from 'zustand';
-import { companionText } from '@/text/companion';
+import { companionTextByPersonality } from '@/text/companion';
+import { useCompanionSettings } from './use-companion-settings';
 
 export type CompanionEvent =
   | 'remembered'
   | 'done'
+  | 'doneQuick'
+  | 'doneLong'
   | 'question'
   | 'error'
   | 'greet'
@@ -51,8 +54,9 @@ export const useCompanion = create<{
  */
 export function companionReact(event: CompanionEvent): void {
   const id = ++nextReactionId;
+  const personality = useCompanionSettings.getState().personality;
   useCompanion.setState({
-    reaction: { event, text: companionText[event], id },
+    reaction: { event, text: companionTextByPersonality[personality][event], id },
   });
 
   if (clearTimer !== null) {

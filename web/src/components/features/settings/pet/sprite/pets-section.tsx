@@ -17,7 +17,7 @@ import { modelGroup } from "@/lib/model-group";
 import { settingsText as t } from "@/text/settings";
 import { PetThumb } from "./pet-avatar";
 import { CHAT_PET_SIZES, useChatPetSize } from "./use-chat-pet-size";
-import { CompanionSettings } from "../companion/companion-settings";
+import { CompanionSettings } from "../companion/ui/companion-settings";
 import styles from "@/components/features/settings/settings.module.css";
 const TABS = ["chat", "garden"] as const;
 type Tab = (typeof TABS)[number];

@@ -1,0 +1,102 @@
+/* --- perchHammer (energetic): hammering the task row with synced impact spark --- */
+:global([data-pose='perchHammer'] [data-part='eyesWorking']) {
+  opacity: 1;
+}
+
+:global([data-pose='perchHammer'] [data-part='hammer']) {
+  opacity: 1;
+}
+
+:global([data-pose='perchHammer'] [data-part='armLeft']) {
+  transform: rotate(22deg) translateY(0.5px);
+}
+
+:global([data-pose='perchHammer'] [data-part='armRight']) {
+  animation: robot-perch-hammer-arm 0.6s linear infinite;
+}
+
+:global([data-pose='perchHammer'] [data-part='hammerSpark']) {
+  animation: robot-perch-hammer-spark 0.6s linear infinite;
+}
+
+:global([data-pose='perchHammer'] [data-part='body']) {
+  animation: robot-perch-hammer-body 0.6s linear infinite;
+}
+
+:global([data-pose='perchHammer'] [data-part='head']) {
+  animation: robot-perch-hammer-head 0.6s linear infinite;
+}
+
+/* perchHammer keyframes (impact at 68%) */
+@keyframes robot-perch-hammer-arm {
+  0%,
+  100% {
+    transform: rotate(-52deg);
+  }
+  48% {
+    transform: rotate(-58deg);
+  }
+  68% {
+    transform: rotate(35deg);
+  }
+  78% {
+    transform: rotate(26deg);
+  }
+}
+
+@keyframes robot-perch-hammer-spark {
+  0%,
+  64% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  80% {
+    opacity: 0.75;
+    transform: scale(1.3);
+  }
+  92%,
+  100% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes robot-perch-hammer-body {
+  0%,
+  56%,
+  100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  68% {
+    transform: translateY(1.2px) scale(1.04, 0.96);
+  }
+  82% {
+    transform: translateY(-0.3px) scale(0.99, 1.01);
+  }
+}
+
+@keyframes robot-perch-hammer-head {
+  0%,
+  56%,
+  100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  68% {
+    transform: translateY(1.5px) rotate(3deg);
+  }
+  82% {
+    transform: translateY(-0.2px) rotate(0deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='perchHammer']),
+  :global([data-pose='perchHammer'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

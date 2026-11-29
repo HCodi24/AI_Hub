@@ -1,27 +1,73 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CompanionPose } from './companion-art';
+import type { CompanionPersonality } from '@/text/companion';
+import type { CompanionPose } from '../art/companion-art';
 import {
   companionReact,
   useCompanion,
   type CompanionEvent,
   type CompanionMode,
-} from './companion-store';
+} from '../companion-store';
+import { useCompanionSettings } from '../use-companion-settings';
 
 const PET_WIDTH = 56;
-const WALK_SPEED_PX_PER_SEC = 60;
-const STEP_MIN_PX = 60;
-const STEP_MAX_PX = 220;
-const TICK_MIN_MS = 3000;
-const TICK_MAX_MS = 6000;
-const SLEEP_AFTER_MS = 60_000;
 const WELCOME_BACK_AFTER_MS = 10 * 60 * 1000;
-const IDLE_CHANCE = 0.35;
+
+interface MotionParams {
+  walkSpeedPxPerSec: number;
+  stepMinPx: number;
+  stepMaxPx: number;
+  tickMinMs: number;
+  tickMaxMs: number;
+  sleepAfterMs: number;
+  idleChance: number;
+}
+
+const PERSONALITY_MOTION: Record<CompanionPersonality, MotionParams> = {
+  cute: {
+    walkSpeedPxPerSec: 60,
+    stepMinPx: 60,
+    stepMaxPx: 220,
+    tickMinMs: 3000,
+    tickMaxMs: 6000,
+    sleepAfterMs: 60_000,
+    idleChance: 0.35,
+  },
+  energetic: {
+    walkSpeedPxPerSec: 90,
+    stepMinPx: 80,
+    stepMaxPx: 260,
+    tickMinMs: 2000,
+    tickMaxMs: 4000,
+    sleepAfterMs: 120_000,
+    idleChance: 0.2,
+  },
+  calm: {
+    walkSpeedPxPerSec: 40,
+    stepMinPx: 40,
+    stepMaxPx: 140,
+    tickMinMs: 5000,
+    tickMaxMs: 9000,
+    sleepAfterMs: 40_000,
+    idleChance: 0.6,
+  },
+  playful: {
+    walkSpeedPxPerSec: 75,
+    stepMinPx: 90,
+    stepMaxPx: 280,
+    tickMinMs: 2000,
+    tickMaxMs: 4500,
+    sleepAfterMs: 90_000,
+    idleChance: 0.25,
+  },
+};
 
 const REACTION_POSE: Record<CompanionEvent, CompanionPose> = {
   remembered: 'remember',
   done: 'happy',
+  doneQuick: 'surprised',
+  doneLong: 'happy',
   question: 'surprised',
   error: 'sad',
   greet: 'wave',
@@ -69,8 +115,10 @@ export interface CompanionMotion {
  * and overlays store reactions.
  */
 export function useCompanionMotion(bounds: { current: HTMLElement | null }): CompanionMotion {
+  const personality = useCompanionSettings((state) => state.personality);
   const reaction = useCompanion((state) => state.reaction);
   const mode = useCompanion((state) => state.mode);
+  const perch = useCompanion((state) => state.perch);
   const hasReaction = reaction !== null;
   const hasMode = mode !== null;
 
@@ -218,25 +266,29 @@ export function useCompanionMotion(bounds: { current: HTMLElement | null }): Com
     }
   }, [mode]);
 
-  // Autonomous idle / walk / sleep loop paused during drag, reactions, mode, hold, blur, hidden tab, or reduced motion.
+  // Autonomous idle / walk / sleep loop paused during drag, reactions, mode, perch, hold, blur, hidden tab, or reduced motion.
   useEffect(() => {
-    if (hidden || blurred || reducedMotion || held || dragging || hasReaction || hasMode) {
+    if (hidden || blurred || reducedMotion || held || dragging || hasReaction || hasMode || perch) {
       setBasePose('idle');
       return;
     }
 
+    const motion = PERSONALITY_MOTION[personality];
     let cancelled = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
 
     const scheduleDecision = () => {
-      timerId = setTimeout(decideNextAction, Math.round(randomRange(TICK_MIN_MS, TICK_MAX_MS)));
+      timerId = setTimeout(
+        decideNextAction,
+        Math.round(randomRange(motion.tickMinMs, motion.tickMaxMs)),
+      );
     };
 
     const decideNextAction = () => {
       if (cancelled) return;
 
-      // Fall asleep after ~60 s without any reaction.
-      if (Date.now() - lastReactionAtRef.current >= SLEEP_AFTER_MS) {
+      // Fall asleep after inactivity threshold for the current personality.
+      if (Date.now() - lastReactionAtRef.current >= motion.sleepAfterMs) {
         setBasePose('sleep');
         return;
       }
@@ -244,14 +296,14 @@ export function useCompanionMotion(bounds: { current: HTMLElement | null }): Com
       const containerWidth = bounds.current?.clientWidth ?? 0;
       const maxX = Math.max(0, containerWidth - PET_WIDTH);
 
-      if (maxX <= 0 || Math.random() < IDLE_CHANCE) {
+      if (maxX <= 0 || Math.random() < motion.idleChance) {
         setBasePose('idle');
         scheduleDecision();
         return;
       }
 
       const currentX = clamp(xRef.current, 0, maxX);
-      const step = randomRange(STEP_MIN_PX, STEP_MAX_PX);
+      const step = randomRange(motion.stepMinPx, motion.stepMaxPx);
       const dir = Math.random() < 0.5 ? -1 : 1;
 
       let targetX = Math.round(clamp(currentX + dir * step, 0, maxX));
@@ -272,7 +324,7 @@ export function useCompanionMotion(bounds: { current: HTMLElement | null }): Com
       setX(targetX);
       setBasePose('walk');
 
-      const walkDurationMs = Math.round((distance / WALK_SPEED_PX_PER_SEC) * 1000);
+      const walkDurationMs = Math.round((distance / motion.walkSpeedPxPerSec) * 1000);
       timerId = setTimeout(() => {
         if (cancelled) return;
         setBasePose('idle');
@@ -288,7 +340,7 @@ export function useCompanionMotion(bounds: { current: HTMLElement | null }): Com
         clearTimeout(timerId);
       }
     };
-  }, [bounds, hidden, blurred, reducedMotion, held, dragging, hasReaction, hasMode]);
+  }, [bounds, hidden, blurred, reducedMotion, held, dragging, hasReaction, hasMode, perch, personality]);
 
   const pose: CompanionPose = dragging
     ? 'surprised'

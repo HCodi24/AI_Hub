@@ -1,0 +1,95 @@
+/* --- perchGame (playful): sits playing a handheld console with fast alternating taps --- */
+:global([data-pose='perchGame'] [data-part='eyesTyping']) {
+  opacity: 1;
+}
+
+:global([data-pose='perchGame'] [data-part='gameConsole']) {
+  opacity: 1;
+  animation: robot-perch-game-console 0.44s ease-in-out infinite;
+}
+
+:global([data-pose='perchGame'] [data-part='gameScreen']) {
+  opacity: 1;
+  animation: robot-perch-game-screen 0.5s steps(2, end) infinite;
+}
+
+:global([data-pose='perchGame'] [data-part='rig']) {
+  transform: scaleX(var(--rig-flip)) translateY(3.5px);
+}
+
+:global([data-pose='perchGame'] [data-part='shadow']) {
+  opacity: 0;
+}
+
+:global([data-pose='perchGame'] [data-part='armLeft']) {
+  animation: robot-perch-game-arm-left 0.22s ease-in-out infinite;
+}
+
+:global([data-pose='perchGame'] [data-part='armRight']) {
+  animation: robot-perch-game-arm-right 0.22s ease-in-out infinite;
+}
+
+:global([data-pose='perchGame'] [data-part='head']) {
+  animation: robot-perch-game-head 1.6s ease-in-out infinite;
+}
+
+/* perchGame keyframes */
+@keyframes robot-perch-game-screen {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.62;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes robot-perch-game-arm-left {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+@keyframes robot-perch-game-arm-right {
+  0%,
+  100% {
+    transform: rotate(8deg);
+  }
+  50% {
+    transform: rotate(-8deg);
+  }
+}
+
+@keyframes robot-perch-game-head {
+  0%,
+  100% {
+    transform: translateY(0.8px) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(0.8px) rotate(6deg);
+  }
+}
+
+@keyframes robot-perch-game-console {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-0.4px) rotate(1.5deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='perchGame']),
+  :global([data-pose='perchGame'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

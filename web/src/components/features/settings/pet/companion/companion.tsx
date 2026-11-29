@@ -8,13 +8,14 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
-import { companionModeText } from '@/text/companion';
-import { CompanionArt, type CompanionPose } from './companion-art';
+import { companionModeTextByPersonality, type CompanionPersonality } from '@/text/companion';
+import { CompanionArt, type CompanionPose } from './art/companion-art';
+import { CompanionMenu } from './ui/companion-menu';
 import { companionReact, useCompanion } from './companion-store';
-import { useCompanionAvoid } from './use-companion-avoid';
-import { useCompanionGaze } from './use-companion-gaze';
-import { useCompanionMotion } from './use-companion-motion';
-import { useCompanionPerch } from './use-companion-perch';
+import { useCompanionAvoid } from './hooks/use-companion-avoid';
+import { useCompanionGaze } from './hooks/use-companion-gaze';
+import { useCompanionMotion } from './hooks/use-companion-motion';
+import { useCompanionPerch } from './hooks/use-companion-perch';
 import { useCompanionSettings } from './use-companion-settings';
 import styles from './companion.module.css';
 
@@ -23,6 +24,13 @@ const PET_LABEL = 'Linh vật đồng hành — nhấn để chào';
 const DIZZY_CLICK_COUNT = 5;
 const DIZZY_WINDOW_MS = 3000;
 const DRAG_THRESHOLD_PX = 4;
+
+const PERCH_POSE: Record<CompanionPersonality, CompanionPose> = {
+  cute: 'perchSit',
+  energetic: 'perchHammer',
+  calm: 'perchTea',
+  playful: 'perchGame',
+};
 
 interface DragSession {
   pointerId: number;
@@ -44,9 +52,11 @@ function CompanionBody({ className }: CompanionProps) {
   const suppressClickRef = useRef(false);
   const [narrow, setNarrow] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const gaze = useCompanionSettings((state) => state.gaze);
   const bubbles = useCompanionSettings((state) => state.bubbles);
+  const personality = useCompanionSettings((state) => state.personality);
   const reaction = useCompanion((state) => state.reaction);
   const mode = useCompanion((state) => state.mode);
   const { x, facing, pose, setHeld, dragTo, setDragging, moveTo } = useCompanionMotion(stripRef);
@@ -54,6 +64,7 @@ function CompanionBody({ className }: CompanionProps) {
   const perchPhase = useCompanionPerch({
     stripRef,
     petRef,
+    moveTo,
     disabled: narrow || isDragging,
   });
 
@@ -84,6 +95,7 @@ function CompanionBody({ className }: CompanionProps) {
     dragRef.current = null;
     setIsDragging(false);
     setDragging(false);
+    setMenuOpen(false);
   }, [narrow, setDragging]);
 
   if (narrow) return null;
@@ -97,11 +109,14 @@ function CompanionBody({ className }: CompanionProps) {
       : perchPhase === 'climbing'
         ? 'climb'
         : perchPhase === 'perched'
-          ? 'working'
+          ? PERCH_POSE[personality]
           : perchPhase === 'falling'
             ? 'surprised'
             : pose;
-  const bubbleText = bubbles ? (reaction?.text ?? (mode ? companionModeText[mode] : '')) : '';
+  const bubbleText =
+    !menuOpen && bubbles
+      ? (reaction?.text ?? (mode ? companionModeTextByPersonality[personality][mode] : ''))
+      : '';
 
   const handleActivate = () => {
     const now = Date.now();
@@ -124,7 +139,16 @@ function CompanionBody({ className }: CompanionProps) {
     handleActivate();
   };
 
+  const onDoubleClick = () => {
+    setMenuOpen(true);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.key === 'Enter' && event.shiftKey) || event.key === 'ContextMenu') {
+      event.preventDefault();
+      setMenuOpen(true);
+      return;
+    }
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     suppressClickRef.current = false;
@@ -156,6 +180,7 @@ function CompanionBody({ className }: CompanionProps) {
       drag.moved = true;
       setIsDragging(true);
       setDragging(true);
+      setMenuOpen(false);
     }
 
     dragTo(drag.startX + dx);
@@ -190,6 +215,7 @@ function CompanionBody({ className }: CompanionProps) {
         aria-label={PET_LABEL}
         data-dragging={isDragging ? 'true' : undefined}
         onClick={onClick}
+        onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -210,6 +236,7 @@ function CompanionBody({ className }: CompanionProps) {
         >
           {bubbleText}
         </div>
+        {menuOpen ? <CompanionMenu onClose={() => setMenuOpen(false)} /> : null}
         <CompanionArt pose={artPose} facing={facing} />
       </div>
     </div>

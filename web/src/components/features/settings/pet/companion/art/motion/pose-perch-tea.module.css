@@ -1,0 +1,96 @@
+/* --- perchTea (calm): sits calmly sipping tea with staggered rising steam --- */
+:global([data-pose='perchTea'] [data-part='eyesSleep']) {
+  opacity: 1;
+}
+
+:global([data-pose='perchTea'] [data-part='teaCup']),
+:global([data-pose='perchTea'] [data-part='teaSteam']) {
+  opacity: 1;
+}
+
+:global([data-pose='perchTea'] [data-part='rig']) {
+  transform: scaleX(var(--rig-flip)) translateY(3.5px);
+}
+
+:global([data-pose='perchTea'] [data-part='shadow']) {
+  opacity: 0;
+}
+
+:global([data-pose='perchTea'] [data-part='armLeft']) {
+  transform: translateY(1px) rotate(-6deg);
+}
+
+:global([data-pose='perchTea'] [data-part='armRight']) {
+  animation: robot-perch-tea-arm 4s ease-in-out infinite;
+}
+
+:global([data-pose='perchTea'] [data-part='head']) {
+  animation: robot-perch-tea-head 4s ease-in-out infinite;
+}
+
+:global([data-pose='perchTea'] [data-part='teaSteam1']) {
+  animation: robot-perch-tea-steam 2.4s ease-in-out 0s infinite both;
+}
+
+:global([data-pose='perchTea'] [data-part='teaSteam2']) {
+  animation: robot-perch-tea-steam 2.4s ease-in-out 0.8s infinite both;
+}
+
+:global([data-pose='perchTea'] [data-part='teaSteam3']) {
+  animation: robot-perch-tea-steam 2.4s ease-in-out 1.6s infinite both;
+}
+
+/* perchTea keyframes */
+@keyframes robot-perch-tea-arm {
+  0%,
+  16%,
+  100% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  34%,
+  64% {
+    transform: rotate(-34deg) translate(-1px, -2px);
+  }
+  82% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+}
+
+@keyframes robot-perch-tea-head {
+  0%,
+  20%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  45%,
+  62% {
+    transform: translateY(1px) rotate(2.5deg);
+  }
+}
+
+@keyframes robot-perch-tea-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(0.5px);
+  }
+  35% {
+    opacity: 0.8;
+    transform: translateY(-1.5px);
+  }
+  75% {
+    opacity: 0.55;
+    transform: translateY(-3.2px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pose='perchTea']),
+  :global([data-pose='perchTea'] *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

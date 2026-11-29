@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { companionReact } from './companion-store';
+import { companionReact } from '../companion-store';
 
 const OVERLAY_SELECTOR =
   '[data-glass="overlay"]:not([data-companion-ignore]), [data-companion-dodge-only]:not([data-companion-ignore])';
