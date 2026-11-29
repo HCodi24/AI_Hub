@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { companionReact } from './companion-store';
 
-const OVERLAY_SELECTOR = '[data-glass="overlay"]:not([data-companion-ignore])';
+const OVERLAY_SELECTOR =
+  '[data-glass="overlay"]:not([data-companion-ignore]), [data-companion-dodge-only]:not([data-companion-ignore])';
 const DODGE_ONLY_ATTR = 'data-companion-dodge-only';
 const PET_FALLBACK_WIDTH = 56;
 const CLEARANCE_PX = 8;
 const COLUMN_TOP_MARGIN_PX = 8;
 const MIN_OVERLAP_RATIO = 0.3;
+const DODGE_ONLY_MIN_OVERLAP_RATIO = 0.03;
 const MIN_VISIBLE_OPACITY = 0.05;
 const SVG_VIEWBOX_SIZE = 64;
 const PET_RENDER_SIZE = 56;
@@ -316,7 +318,10 @@ export function useCompanionAvoid({
             ? getAppliedShift(overlay, pushedEntry ? pushedEntry.shift : 0)
             : 0;
         const unshiftedRect = getUnshiftedRect(rect, appliedShift);
-        if (overlapRatio(petRect, unshiftedRect) >= MIN_OVERLAP_RATIO) {
+        const minOverlapRatio = isDodgeOnlyOverlay(overlay)
+          ? DODGE_ONLY_MIN_OVERLAP_RATIO
+          : MIN_OVERLAP_RATIO;
+        if (overlapRatio(petRect, unshiftedRect) >= minOverlapRatio) {
           currentOverlapping.set(overlay, unshiftedRect);
         }
       }
@@ -444,7 +449,7 @@ export function useCompanionAvoid({
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['open', 'data-positioned', 'class', 'style'],
+      attributeFilter: ['open', 'data-positioned', 'class', 'style', 'data-companion-dodge-only'],
     });
 
     let resizeObserver: ResizeObserver | null = null;

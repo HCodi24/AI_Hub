@@ -290,11 +290,11 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
     {attachments.length > 0 && <div className={styles.tray} aria-label={chatText.attachedFiles}>{attachments.map(file => file.kind === "text"
       ? <AttachmentCard key={file.id} name={file.name} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
       : file.kind === "svg"
-      ? <span key={file.id} className={styles.svgPreview} title="SVG">
+      ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
         <span className={styles.svgArt} dangerouslySetInnerHTML={{ __html: markdownHtml(file.content) }} />
         <button type="button" disabled={uploading} aria-label={chatText.removeFile + ": SVG"} onClick={() => updateAttachments(attached.current.filter(item => item.id !== file.id))}><X size={12} aria-hidden="true" /></button>
       </span>
-      : <span key={file.id} title={file.name}><img src={file.url} alt={file.name || chatText.attachments} />
+      : <span key={file.id} title={file.name} data-companion-dodge-only="true"><img src={file.url} alt={file.name || chatText.attachments} />
         <button type="button" disabled={uploading} aria-label={`${chatText.removeFile}: ${file.name}`} onClick={() => updateAttachments(attached.current.filter(item => item.id !== file.id))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
     {menuOpen && <SkillSuggestions id={skillListId} names={suggestions} activeIndex={activeIndex} onSelect={selectSkill} />}
     <div data-glass="composer-box" className={styles.box}>
