@@ -1,0 +1,100 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+
+.breadcrumb {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--font-12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.segment,
+.sep {
+  color: var(--muted);
+}
+
+.leaf {
+  font-weight: 600;
+}
+
+.status {
+  padding: var(--space-4) var(--space-3);
+  font-size: var(--font-14);
+  color: var(--muted);
+}
+
+.alert {
+  margin: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  font-size: var(--font-14);
+  color: var(--danger);
+}
+
+.viewer {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  background: var(--code);
+}
+
+.codeGrid {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.gutter,
+.code {
+  margin: 0;
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--font-12);
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+  box-sizing: border-box;
+}
+
+.gutter {
+  position: sticky;
+  left: 0;
+  flex: 0 0 auto;
+  padding-left: var(--space-3);
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--border);
+  background: var(--code);
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.code {
+  flex: 1 0 auto;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+
+.note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--font-12);
+  color: var(--muted);
+}

@@ -10,6 +10,10 @@ export const configApi = {
     const data = await http.get(`/folder-tree?path=${encodeURIComponent(path)}`);
     return parseResponse(z.object({ entries: z.array(z.object({ name: z.string(), dir: z.boolean() })) }), data).entries;
   },
+  async readFile(path: string) {
+    const data = await http.get(`/folder-file?path=${encodeURIComponent(path)}`);
+    return parseResponse(z.object({ content: z.string(), truncated: z.boolean() }), data);
+  },
   /** Opens the native folder dialog on this machine; resolves to null when the user cancels. */
   async pickFolder() {
     const data = await (await http.request("/pick-folder", { method: "POST" })).json();

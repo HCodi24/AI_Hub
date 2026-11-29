@@ -171,6 +171,7 @@ pub fn router(state: AppState) -> Router {
             post(crate::api::chat::compact_chat),
         )
         .route("/api/folder-tree", get(crate::api::folder::list_dir))
+        .route("/api/folder-file", get(crate::api::folder::read_file))
         .route(
             "/api/demo",
             get(crate::api::demo::list).delete(crate::api::demo::delete),

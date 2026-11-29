@@ -51,3 +51,5 @@ button.toggle[aria-expanded="true"] line { transform: translateX(-6px); }
   background: #fff;
 }
 .note { padding: var(--space-4); color: var(--muted, inherit); }
+.page { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.page[hidden] { display: none; }

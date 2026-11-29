@@ -6,6 +6,7 @@ import { configApi } from "@/apis/config.api";
 import { chatText } from "@/text/chat";
 import { folderName } from "@/lib/utils";
 import { ApiError } from "@/lib/http";
+import { usePreviewFileStore } from "@/components/features/preview/preview-file-store";
 import styles from "./folder-tree.module.css";
 
 type Entry = { name: string; dir: boolean };
@@ -20,7 +21,9 @@ function Node({ path, entry, depth }: { path: string; entry: Entry; depth: numbe
   const [loading, setLoading] = useState(false);
   const full = SEP(path) + entry.name;
   const pad = { paddingLeft: depth * 16 + 8 };
-  if (!entry.dir) return <div className={styles.row} style={pad} title={entry.name}><span className={styles.spacer} /><File size={16} aria-hidden="true" /><span className={styles.name}>{entry.name}</span></div>;
+  if (!entry.dir) return <button type="button" className={styles.row} style={pad} title={entry.name} onClick={() => usePreviewFileStore.getState().openFile({ path: full, name: entry.name })}>
+    <span className={styles.spacer} /><File size={16} aria-hidden="true" /><span className={styles.name}>{entry.name}</span>
+  </button>;
   async function toggle() {
     if (loading) return;
     if (open && !error) { setOpen(false); return; }

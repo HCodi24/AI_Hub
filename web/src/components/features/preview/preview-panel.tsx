@@ -10,6 +10,9 @@ import { notify } from "@/components/toast/toast";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { http, parseResponse } from "@/lib/http";
 import { previewText as t } from "@/text/preview";
+import { FilePane } from "./file-pane";
+import { usePreviewFileStore } from "./preview-file-store";
+import { PreviewTabs } from "./preview-tabs";
 import styles from "./preview-panel.module.css";
 
 const OPEN_KEY = "ai-hub-preview-open";
@@ -106,6 +109,8 @@ export function PreviewPanel() {
   const folder = useChatStore(s => s.settings.folder);
   const reply = useChatStore(s => [...s.messages].reverse().find(m => m.role === "assistant")?.content ?? "");
   const streaming = useChatStore(s => s.streaming);
+  const files = usePreviewFileStore(s => s.files);
+  const active = usePreviewFileStore(s => s.active);
   const client = useQueryClient();
   const { data: demoFiles } = useQuery({
     queryKey: ["demo-files", folder],
@@ -166,6 +171,17 @@ export function PreviewPanel() {
     const savedZoom = Number(read(ZOOM_KEY));
     if (ZOOM_STEPS.includes(savedZoom)) setZoom(savedZoom);
   }, []);
+  useEffect(() => {
+    if (!active) return;
+    setOpen(true);
+    write(OPEN_KEY, "1");
+  }, [active]);
+  useEffect(() => usePreviewFileStore.subscribe((state, previous) => {
+    if (state.active && state.active === previous.active) {
+      setOpen(true);
+      write(OPEN_KEY, "1");
+    }
+  }), []);
   useEffect(() => {
     const aside = panel.current;
     const container = aside?.parentElement;
@@ -262,34 +278,38 @@ export function PreviewPanel() {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
-        <div className={styles.address}>
-          <input aria-label={t.url} value={draft} placeholder={t.placeholder} onChange={event => setDraft(event.target.value)} spellCheck={false} />
-          <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={18} /></IconButton>
+      {files.length > 0 && <PreviewTabs />}
+      <div className={styles.page} hidden={active !== null}>
+        <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
+          <div className={styles.address}>
+            <input aria-label={t.url} value={draft} placeholder={t.placeholder} onChange={event => setDraft(event.target.value)} spellCheck={false} />
+            <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={18} /></IconButton>
+          </div>
+          <div className={styles.zoom}>
+            <IconButton type="button" size="sm" aria-label={t.zoomOut} title={t.zoomOut} disabled={zoom <= ZOOM_STEPS[0]} onClick={() => zoomBy(-1)}><Minus size={16} /></IconButton>
+            <button type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+            <IconButton type="button" size="sm" aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={16} /></IconButton>
+          </div>
+          <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
+        </form>
+        <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
+        {folder && demoFiles && demoFiles.files > 0 && <div data-glass="preview-chrome" className={styles.server}>
+          <span title={demoFiles.dirs.map(dir => dir.path).join("\n")}>
+            {t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}
+          </span>
+          <Button size="sm" disabled={removeDemo.isPending}
+            onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</Button>
+        </div>}
+        {safe && src ? <div className={styles.frameViewport}>
+          <iframe ref={attachFrame} key={`${src}|${version}`} onLoad={() => {
+            setPicking(false);
+            if (pickerOrigin) frame.current?.contentWindow?.postMessage({ type: "mutis-picker-ping" }, pickerOrigin);
+          }} className={styles.frame} style={{ "--preview-zoom": zoom } as CSSProperties} src={src} title={t.toggle}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />
         </div>
-        <div className={styles.zoom}>
-          <IconButton type="button" size="sm" aria-label={t.zoomOut} title={t.zoomOut} disabled={zoom <= ZOOM_STEPS[0]} onClick={() => zoomBy(-1)}><Minus size={16} /></IconButton>
-          <button type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
-          <IconButton type="button" size="sm" aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={16} /></IconButton>
-        </div>
-        <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
-      </form>
-      <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
-      {folder && demoFiles && demoFiles.files > 0 && <div data-glass="preview-chrome" className={styles.server}>
-        <span title={demoFiles.dirs.map(dir => dir.path).join("\n")}>
-          {t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}
-        </span>
-        <Button size="sm" disabled={removeDemo.isPending}
-          onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</Button>
-      </div>}
-      {safe && src ? <div className={styles.frameViewport}>
-        <iframe ref={attachFrame} key={`${src}|${version}`} onLoad={() => {
-          setPicking(false);
-          if (pickerOrigin) frame.current?.contentWindow?.postMessage({ type: "mutis-picker-ping" }, pickerOrigin);
-        }} className={styles.frame} style={{ "--preview-zoom": zoom } as CSSProperties} src={src} title={t.toggle}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />
+          : <p className={styles.note}>{url ? t.invalid : t.empty}</p>}
       </div>
-        : <p className={styles.note}>{url ? t.invalid : t.empty}</p>}
+      {active !== null && <FilePane key={active} path={active} folder={folder} />}
     </aside>}
   </>;
 }
