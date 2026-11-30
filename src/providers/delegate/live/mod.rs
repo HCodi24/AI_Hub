@@ -44,13 +44,32 @@ pub(super) struct Live {
     pub(super) can_edit: bool,
     /// CodeGraph's MCP server as the lead got it (indexed project, option on); None = no role gets it.
     pub(super) codegraph: Option<McpServerConfig>,
+    /// The desktop-control MCP server as the lead got it (a `/desktop-test` chat); only workers get it, never the checker.
+    pub(super) desktop: Option<McpServerConfig>,
 }
 
 /// Said to every role that gets the CodeGraph tool, so it searches the index before reading files one by one.
 const CODEGRAPH_NOTE: &str = "\nThe codegraph MCP tool is attached: use codegraph_explore to find and read code before opening files one by one.";
 
-pub(super) fn cli_mcp(codegraph: Option<&McpServerConfig>, kind: &str) -> Vec<McpServerConfig> {
-    if matches!(kind, "codex_cli" | "claude_cli") { codegraph.cloned().into_iter().collect() } else { Vec::new() }
+/// Said to a worker that gets the desktop tool: the lead already holds the user's grant, and the worker cannot show cards.
+const DESKTOP_NOTE: &str = concat!(
+    "\nThe desktop MCP tool is attached; the coordinator asks the user for desktop permission, which lasts 30 minutes and ends when the app restarts. ",
+    "When the task asks you to test or operate an app's UI, do it with the desktop tools, even though the note above says not to run end-to-end tests: ",
+    "act with find (+ role, + app, words in English and the app's language as \"a|b\"), pass wait (1-15 s) after a click that loads a page instead of sleeping, ",
+    "and group known steps into one batch. Never output a permission card. On NOT_GRANTED, OUT_OF_SCOPE or STOPPED stop at once, without retrying or checking again, ",
+    "and start your summary with that code so the coordinator asks the user to grant permission again."
+);
+
+/// MCP servers one delegated role gets: CodeGraph for Codex/Claude, the desktop tool for every CLI worker.
+pub(super) fn cli_mcp(codegraph: Option<&McpServerConfig>, desktop: Option<&McpServerConfig>, kind: &str) -> Vec<McpServerConfig> {
+    let mut servers: Vec<McpServerConfig> = Vec::new();
+    if matches!(kind, "codex_cli" | "claude_cli") {
+        servers.extend(codegraph.cloned());
+    }
+    if matches!(kind, "codex_cli" | "claude_cli" | "antigravity_cli") {
+        servers.extend(desktop.cloned());
+    }
+    servers
 }
 
 const CLI_WORK_NOTE: &str = concat!(
@@ -63,13 +82,22 @@ You work directly in the project folder. Edit only what the task needs. ",
 
 impl Live {
     /// The tools of one delegated role: only the CLI sources can call an MCP server, and none of them gets the lead's own servers.
-    pub(super) fn mcp_for(&self, kind: &str) -> Vec<McpServerConfig> {
-        cli_mcp(self.codegraph.as_ref(), kind)
+    /// Only workers drive the desktop: a checker running beside them would fight over the same screen.
+    pub(super) fn mcp_for(&self, kind: &str, worker: bool) -> Vec<McpServerConfig> {
+        cli_mcp(self.codegraph.as_ref(), self.desktop.as_ref().filter(|_| worker), kind)
     }
 
     /// The prompt of a CLI role, with the CodeGraph hint when the tool is attached.
     pub(super) fn with_codegraph_note(&self, prompt: String, mcp: &[McpServerConfig]) -> String {
-        if mcp.is_empty() { prompt } else { prompt + CODEGRAPH_NOTE }
+        let has = |name: &str| mcp.iter().any(|server| server.name == name);
+        let mut prompt = prompt;
+        if has("codegraph") {
+            prompt += CODEGRAPH_NOTE;
+        }
+        if has("desktop") {
+            prompt += DESKTOP_NOTE;
+        }
+        prompt
     }
 
     /// Whether the worker runs as a CLI thread (Codex, Claude, Antigravity) instead of the API agent loop.

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToolsFor } from "@/lib/agent-source";
 import { parseChatQuestions } from "@/lib/chat-questions";
+import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
 import { playChatSound } from "@/lib/chat-sound";
 import { desktopAttention } from "@/lib/desktop-attention";
 import { useRef } from "react";
@@ -78,7 +79,10 @@ export function useChat() {
       setCompanionMode(null);
       if (!controller.signal.aborted) {
         const last = useChatStore.getState().messages.at(-1);
-        const hasQuestions = last?.role === "assistant" && parseChatQuestions(last.content).questions.length > 0;
+        const hasQuestions = last?.role === "assistant" && (
+          parseChatQuestions(last.content).questions.length > 0 ||
+          parseDesktopGrant(last.content).kind !== "none"
+        );
         const kind = hasQuestions ? "question" : "done";
         void playChatSound(kind);
         desktopAttention(kind);

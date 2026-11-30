@@ -35,6 +35,8 @@ struct Fake {
     bad_paths: Vec<String>,
     /// Title and files of every worker run.
     works: Mutex<Vec<(String, Vec<String>)>>,
+    /// Workers hold the desktop tool.
+    desktop: bool,
     /// Configured slot count; zero in the default fixture uses one slot.
     worker_slots: usize,
     /// Worker runs in progress now and the most there ever were, with the slot each title ran on.
@@ -78,6 +80,9 @@ impl Backend for Fake {
     fn worker_slots(&self) -> usize {
         self.worker_slots.max(1)
     }
+    fn drives_desktop(&self) -> bool {
+        self.desktop
+    }
     async fn check(&self, task: &Delegation, _attempt: usize, _work: &WorkerResult) -> CheckResult {
         if self.hold.as_ref().is_some_and(|(held, _)| *held == task.title) {
             self.released.notified().await;
@@ -113,6 +118,15 @@ async fn run(fake: Fake, tasks: Vec<Delegation>) -> (Arc<Fake>, RoundOutcome, Ha
     let mut attempts = HashMap::new();
     let out = tokio::time::timeout(Duration::from_secs(5), run_round(&backend, tasks, &mut attempts)).await.expect("the round must not hang");
     (backend, out, attempts)
+}
+
+#[tokio::test]
+async fn a_ui_test_that_changes_no_file_is_reported_once_without_a_retry_or_a_check() {
+    let fake = Fake { empty: vec!["A".into()], desktop: true, checker: true, ..Default::default() };
+    let (fake, out, _) = run(fake, vec![task("A", &[])]).await;
+    assert_eq!(fake.lines(), ["work:A"]);
+    assert_eq!(out.reports.len(), 1);
+    assert!(!out.changed);
 }
 
 #[tokio::test]

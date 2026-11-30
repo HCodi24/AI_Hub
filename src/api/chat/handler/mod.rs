@@ -15,6 +15,7 @@ use self::rules::apply_rules;
 #[cfg(test)]
 use self::rules::{
     add_first_request_rules, add_first_request_rules_if, add_question_rules, attach_codegraph,
+    attach_desktop,
 };
 use self::stream::start;
 use super::skills;

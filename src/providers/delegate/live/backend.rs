@@ -77,6 +77,10 @@ impl Backend for Live {
         self.can_edit
     }
 
+    fn drives_desktop(&self) -> bool {
+        self.desktop.is_some()
+    }
+
     fn worker_slots(&self) -> usize {
         self.worker_count.clamp(1, 3)
     }

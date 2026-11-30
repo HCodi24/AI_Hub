@@ -31,7 +31,7 @@ impl Live {
         let custom = crate::verify::command_for(&self.mutis, folder);
         let commands = if custom.trim().is_empty() { crate::verify::detected_commands(folder).into_iter().map(|(_, command)| command).collect() } else { vec![custom] };
         let kind = provider.kind.clone();
-        let mcp = self.mcp_for(&kind);
+        let mcp = self.mcp_for(&kind, false);
         let request = ProviderRequest {
             // The checker uses its configured permission; the prompt forbids editing.
             provider, model: model.clone(), folder: self.folder.clone(), permission: self.checker_permission, effort,

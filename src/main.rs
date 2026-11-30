@@ -40,7 +40,7 @@ fn parse_options() -> Result<Options> {
             "--no-open" => open_browser = false,
             "--dev" => dev = true,
             "--help" | "-h" => {
-                println!("MutiS\n\nUsage: ai-hub [--dev] [--port PORT] [--no-open]\n\nAI_HUB_PORT sets the default port (7878); AI_HUB_DEV=1 enables dev mode.");
+                println!("MutiS\n\nUsage: ai-hub [--dev] [--port PORT] [--no-open]\n       ai-hub desktop --help\n\nAI_HUB_PORT sets the default port (7878); AI_HUB_DEV=1 enables dev mode.");
                 std::process::exit(0);
             }
             unknown => anyhow::bail!("Unknown argument: {unknown}"),
@@ -53,8 +53,41 @@ fn parse_options() -> Result<Options> {
     })
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    let mut raw_args = std::env::args().skip(1);
+    if raw_args.next().as_deref() == Some("desktop") {
+        let desktop_args: Vec<String> = raw_args.collect();
+        #[cfg(windows)]
+        {
+            let code = features::desktop::cli::run(&desktop_args);
+            std::process::exit(code);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = desktop_args;
+            eprintln!("Desktop control is only supported on Windows.");
+            std::process::exit(1);
+        }
+    }
+
+    // Agent CLIs inherit this PATH, so skills like /desktop-test can run `ai-hub desktop ...`.
+    // Set before the runtime starts: no other thread can be reading the environment yet.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(ToOwned::to_owned)) {
+        let existing = std::env::var_os("PATH").unwrap_or_default();
+        let paths = std::iter::once(dir).chain(std::env::split_paths(&existing));
+        if let Ok(path) = std::env::join_paths(paths) {
+            std::env::set_var("PATH", path);
+        }
+    }
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Could not start async runtime")?
+        .block_on(run_server())
+}
+
+async fn run_server() -> Result<()> {
     let options = parse_options()?;
     let config_path = config::config_file_path()?;
     let config = config::load_or_seed(&config_path)?;
@@ -84,6 +117,8 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("Could not bind to {address}"))?;
     let actual_port = listener.local_addr()?.port();
+    #[cfg(windows)]
+    features::desktop::cli::write_endpoint_file(&config_path, actual_port);
     let state = app::AppState::new(config, config_path, chat_dir, repo, actual_port);
     let url = format!("http://127.0.0.1:{actual_port}/");
     println!("MutiS is running at {url}");

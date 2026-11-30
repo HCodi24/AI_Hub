@@ -153,6 +153,43 @@ fn codegraph_tool_is_attached_once_to_indexed_cli_projects() {
 }
 
 #[test]
+fn desktop_tool_is_attached_once_to_cli_chats_that_request_it() {
+    let mut codex = request(json!([
+        {"role":"user","content":"/desktop-test thử Notepad"},
+        {"role":"assistant","content":"reply"},
+        {"role":"user","content":"tiếp tục"}
+    ]));
+    codex.provider.kind = "codex_cli".into();
+    attach_desktop(&mut codex);
+    attach_desktop(&mut codex);
+    if cfg!(windows) {
+        assert_eq!(codex.mcp.len(), 1);
+        let server = &codex.mcp[0];
+        assert_eq!(server.name, "desktop");
+        assert_eq!(server.command, std::env::current_exe().unwrap().to_string_lossy());
+        assert_eq!(server.args, ["desktop", "mcp"]);
+        assert!(server.env.is_empty());
+        assert!(server.enabled);
+    } else {
+        assert!(codex.mcp.is_empty());
+    }
+
+    let mut api = request(json!([{"role":"user","content":"/desktop-test"}]));
+    api.provider.kind = "anthropic".into();
+    attach_desktop(&mut api);
+    assert!(api.mcp.is_empty());
+
+    let mut plain = request(json!([{"role":"user","content":"thử Notepad"}]));
+    plain.provider.kind = "codex_cli".into();
+    attach_desktop(&mut plain);
+    assert!(plain.mcp.is_empty());
+    plain.messages[0].role = "assistant".into();
+    plain.messages[0].content = "/desktop-test".into();
+    attach_desktop(&mut plain);
+    assert!(plain.mcp.is_empty());
+}
+
+#[test]
 fn question_rules_reach_only_the_current_user_message() {
     let mut turn = request(json!([
         {"role":"user","content":"first"},

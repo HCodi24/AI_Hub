@@ -120,10 +120,15 @@ fn snapshot_reports_edits_and_creations_in_listed_paths() {
 fn only_cli_roles_get_the_codegraph_tool_and_only_when_the_lead_has_it() {
     let server = McpServerConfig { name: "codegraph".into(), command: "codegraph".into(), args: vec![], env: Default::default(), enabled: true };
     for kind in ["codex_cli", "claude_cli"] {
-        assert_eq!(cli_mcp(Some(&server), kind).len(), 1);
-        assert!(cli_mcp(None, kind).is_empty(), "no index or option off: no tool");
+        assert_eq!(cli_mcp(Some(&server), None, kind).len(), 1);
+        assert!(cli_mcp(None, None, kind).is_empty(), "no index or option off: no tool");
     }
-    assert!(cli_mcp(Some(&server), "openai_compat").is_empty(), "an API worker cannot call MCP");
+    assert!(cli_mcp(Some(&server), None, "openai_compat").is_empty(), "an API worker cannot call MCP");
+    // The desktop tool of a /desktop-test chat reaches every CLI worker, Antigravity included.
+    let desktop = McpServerConfig { name: "desktop".into(), ..server.clone() };
+    assert_eq!(cli_mcp(Some(&server), Some(&desktop), "codex_cli").len(), 2);
+    assert_eq!(cli_mcp(None, Some(&desktop), "antigravity_cli")[0].name, "desktop");
+    assert!(cli_mcp(None, Some(&desktop), "openai_compat").is_empty());
 }
 
 #[test]

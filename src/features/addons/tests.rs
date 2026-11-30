@@ -473,14 +473,32 @@ fn shared_demo_overrides_the_embedded_skill() {
 }
 
 #[test]
+fn loads_embedded_desktop_test_without_a_resource_directory() {
+    let dir = temp("builtin-desktop-test");
+    let config = dir.join("config.json");
+    let skill = load_skill(&config, &[], "desktop-test").unwrap().unwrap();
+    assert_eq!(
+        skill.content,
+        include_str!("skills/builtin/desktop-test/SKILL.md")
+    );
+    assert!(skill.content.contains("mutis-desktop-grant"));
+    assert!(skill.directory.is_none());
+    assert!(remove_shared_skill(&config, "desktop-test").is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn overview_lists_builtin_skills_separately() {
     let dir = temp("builtin-overview");
     let shared = shared_skills_dir(&dir.join("config.json")).unwrap();
     let overview = overview(&dir.join("claude-config"), &shared);
-    assert_eq!(overview.builtin_skills, ["demo"]);
+    assert_eq!(overview.builtin_skills, ["demo", "desktop-test"]);
     assert!(overview.shared_skills.is_empty());
     let json = serde_json::to_value(&overview).unwrap();
-    assert_eq!(json["builtin_skills"], serde_json::json!(["demo"]));
+    assert_eq!(
+        json["builtin_skills"],
+        serde_json::json!(["demo", "desktop-test"])
+    );
     assert_eq!(json["shared_skills"], serde_json::json!([]));
     fs::remove_dir_all(dir).unwrap();
 }

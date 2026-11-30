@@ -4,6 +4,8 @@ pub mod chat;
 pub mod config;
 pub mod debate;
 mod demo;
+#[cfg(windows)]
+pub mod desktop;
 pub mod dev;
 pub mod extensions;
 pub mod folder;

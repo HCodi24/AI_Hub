@@ -1,4 +1,7 @@
-const BUILTIN: &[(&str, &str)] = &[("demo", include_str!("builtin/demo/SKILL.md"))];
+const BUILTIN: &[(&str, &str)] = &[
+    ("demo", include_str!("builtin/demo/SKILL.md")),
+    ("desktop-test", include_str!("builtin/desktop-test/SKILL.md")),
+];
 
 pub(crate) fn builtin_skill_names() -> Vec<String> {
     let mut names: Vec<_> = BUILTIN.iter().map(|&(name, _)| name.to_owned()).collect();

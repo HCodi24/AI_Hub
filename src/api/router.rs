@@ -10,7 +10,7 @@ use axum::{
 
 pub fn router(state: AppState) -> Router {
     let port = state.port;
-    Router::new()
+    let router = Router::new()
         // Static UI routes.
         .route("/app", get(crate::api::static_ui::web_index))
         .route("/app/", get(crate::api::static_ui::web_index))
@@ -243,7 +243,12 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/extensions/{id}/stop",
             post(crate::api::extensions::extension_stop),
-        )
+        );
+
+    #[cfg(windows)]
+    let router = crate::api::desktop::mount(router);
+
+    router
         .layer(middleware::from_fn_with_state(port, enforce_local_host))
         .with_state(state)
 }

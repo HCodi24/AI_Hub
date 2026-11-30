@@ -22,36 +22,52 @@ fn skill_context(name: &str, directory: Option<&std::path::Path>, content: &str)
     )
 }
 
+/// Skill chips placed inside the text (`... với /desktop-test ...`): `/name` words, minus trailing punctuation.
+fn inline_skill_names(content: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for word in content.split_whitespace() {
+        let Some(name) = word.strip_prefix('/') else { continue };
+        let name = name.trim_end_matches(|c: char| ",.;:!?)\"'".contains(c));
+        if addons::valid_skill_name(name) && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
 /// Work from the raw user message, before any chat rules or memory are added.
 pub(super) async fn expand_message(
     state: &AppState,
     content: &str,
     provider_kind: &str,
 ) -> ApiResult<Option<String>> {
-    let name = match slash_command(content) {
-        Some(name) if addons::valid_skill_name(name) => Some(name.to_owned()),
+    let leading = slash_command(content).is_some();
+    let names = match slash_command(content) {
+        Some(name) if addons::valid_skill_name(name) => vec![name.to_owned()],
         Some(_) => return Ok(None),
-        None => {
-            if !matches!(provider_kind, "claude_cli" | "codex_cli") {
-                return Ok(None);
-            }
-            None
-        }
+        None => inline_skill_names(content),
     };
-    let providers = if name.is_some() {
-        state.config.read().await.providers.clone()
-    } else {
+    let cli = matches!(provider_kind, "claude_cli" | "codex_cli");
+    if names.is_empty() && !cli {
+        return Ok(None);
+    }
+    let providers = if names.is_empty() {
         Vec::new()
+    } else {
+        state.config.read().await.providers.clone()
     };
     let config_path = state.config_path.clone();
     let context = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-        let Some(name) = name else {
-            return Ok(addons::shared_skill_catalogue(&config_path));
-        };
-        let Some(skill) = addons::load_skill(&config_path, &providers, &name)? else {
+        // A `/word` in the text that is no installed skill (a path, say) is just text.
+        for name in &names {
+            if let Some(skill) = addons::load_skill(&config_path, &providers, name)? {
+                return Ok(skill_context(name, skill.directory.as_deref(), &skill.content));
+            }
+        }
+        if leading || !cli {
             return Ok(String::new());
-        };
-        Ok(skill_context(&name, skill.directory.as_deref(), &skill.content))
+        }
+        Ok(addons::shared_skill_catalogue(&config_path))
     })
     .await
     .map_err(|error| {

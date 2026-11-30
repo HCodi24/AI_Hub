@@ -37,7 +37,7 @@ impl Live {
         let session = &self.worker_cli_sessions[usize::from(slot)];
         let tokens = &self.worker_cli_tokens[usize::from(slot)];
         let worker_id = slot_key(&self.worker.id, slot);
-        let mcp = self.mcp_for(&self.worker.kind);
+        let mcp = self.mcp_for(&self.worker.kind, true);
         let request = ProviderRequest {
             provider: self.worker.clone(), model: self.model.clone(), folder: self.folder.clone(), permission: self.worker_permission, effort: self.effort,
             messages: vec![message("user", self.with_codegraph_note(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + CLI_WORK_NOTE, &mcp))],

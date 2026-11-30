@@ -5,8 +5,7 @@ use crate::{
 };
 use tokio::sync::mpsc;
 
-/// Only the CLI sources get CodeGraph's MCP tool from the app; API sources and the DeepSeek agent cannot call it.
-fn uses_codegraph(request: &ProviderRequest) -> bool {
+fn is_cli_provider(request: &ProviderRequest) -> bool {
     matches!(request.provider.kind.as_str(), "codex_cli" | "claude_cli" | "antigravity_cli")
 }
 
@@ -19,7 +18,7 @@ pub(super) async fn add_first_request_rules(request: &mut ProviderRequest, event
 
 /// `app_rules` off (MutiS lead switch): the first message is left as it is.
 pub(super) async fn add_first_request_rules_if(request: &mut ProviderRequest, events: &mpsc::Sender<ProviderEvent>, app_rules: bool, skip_guides: bool) {
-    if !app_rules || !uses_codegraph(request) || request.messages.iter().filter(|m| m.role == "user").count() != 1 {
+    if !app_rules || !is_cli_provider(request) || request.messages.iter().filter(|m| m.role == "user").count() != 1 {
         return;
     }
     let prepared = crate::features::extensions::prepare(std::path::Path::new(&request.folder)).await;
@@ -39,7 +38,7 @@ pub(super) async fn add_first_request_rules_if(request: &mut ProviderRequest, ev
 /// Gives the AI CodeGraph's MCP server (every turn, so a resumed session keeps the tool) once the project has an index.
 pub(super) fn attach_codegraph(request: &mut ProviderRequest) {
     let indexed = std::path::Path::new(&request.folder).join(".codegraph/codegraph.db").is_file();
-    if uses_codegraph(request) && indexed && !request.mcp.iter().any(|server| server.name == "codegraph") {
+    if is_cli_provider(request) && indexed && !request.mcp.iter().any(|server| server.name == "codegraph") {
         request.mcp.push(crate::config::McpServerConfig {
             name: "codegraph".into(),
             command: "codegraph".into(),
@@ -48,6 +47,29 @@ pub(super) fn attach_codegraph(request: &mut ProviderRequest) {
             enabled: true,
         });
     }
+}
+
+pub(super) fn attach_desktop(request: &mut ProviderRequest) {
+    if !cfg!(windows)
+        || !is_cli_provider(request)
+        || request.mcp.iter().any(|server| server.name == "desktop")
+        || !request
+            .messages
+            .iter()
+            .any(|message| message.role == "user" && message.content.contains("/desktop-test"))
+    {
+        return;
+    }
+    let Ok(command) = std::env::current_exe() else {
+        return;
+    };
+    request.mcp.push(crate::config::McpServerConfig {
+        name: "desktop".into(),
+        command: command.to_string_lossy().into_owned(),
+        args: vec!["desktop".into(), "mcp".into()],
+        env: Default::default(),
+        enabled: true,
+    });
 }
 
 pub(super) fn add_question_rules(request: &mut ProviderRequest) {
@@ -147,6 +169,7 @@ pub(super) async fn apply_rules(
         .await;
         attach_codegraph(provider_request);
     }
+    attach_desktop(provider_request);
     // The user's own rules for the MutiS lead go in front of the first message, after the app's.
     if is_mutis && !is_plan_task && !plain_chat && !mutis_config.lead_rules.trim().is_empty()
         && provider_request.messages.iter().filter(|m| m.role == "user").count() == 1

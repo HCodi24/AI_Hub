@@ -7,6 +7,8 @@ import { parseChatQuestions } from "@/lib/chat-questions";
 import { ChatMessage } from "./chat-message";
 import { useChatStore } from "./chat-store";
 import { TesterActivity } from "./activity/tester-activity";
+import { DesktopGrantCard } from "./desktop-grant-card/desktop-grant-card";
+import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
 import { ApprovalCard } from "./question/approval-card";
 import { ChatQuestions } from "./question/chat-questions";
 import { PermissionRetry } from "./question/permission-retry";
@@ -36,16 +38,20 @@ const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: {
   const latest = useChatStore(s => index === s.messages.length - 1);
   const status = useChatStore(s => s.streaming && index === s.messages.length - 1 ? s.status : undefined);
   const questions = useMemo(() => message?.role === "assistant" ? parseChatQuestions(message.content).questions : [], [message?.role, message?.content]);
+  const desktopGrant = useMemo(() => message?.role === "assistant" ? parseDesktopGrant(message.content) : { kind: "none" as const, text: "" }, [message?.role, message?.content]);
   const canReply = message?.role === "assistant" && !streaming && !message.error && !message.plan_id && !message.debate_id;
   const denied = useChatStore(s => latest && !s.streaming ? s.denied : null);
   const approval = useChatStore(s => latest ? s.approval : null);
   const askedText = useChatStore(s => s.messages[index - 1]?.role === "user" ? s.messages[index - 1].content : "");
+  const nextUserMessage = useChatStore(s => s.messages[index + 1]?.role === "user" ? s.messages[index + 1].content : undefined);
   const hideQuestion = latest && canReply && !approval && !(denied && askedText)
-    && questions.length === 0 && chatChoices(message.content).length > 0;
+    && questions.length === 0 && desktopGrant.kind === "none" && chatChoices(message.content).length > 0;
   return message ? <ChatMessage message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
     hideQuestion={hideQuestion}
     replies={message.role === "assistant" && approval ? <ApprovalCard key={approval.id} id={approval.id} command={approval.command} />
       : message.role === "assistant" && denied && askedText ? <PermissionRetry key={`${id}:${index}:denied`} need={denied} text={askedText} send={send} />
+      : canReply && desktopGrant.kind !== "none"
+      ? <DesktopGrantCard key={`${id}:${index}:desktop-grant`} cardKey={`${id}:${index}`} parsed={desktopGrant} send={send} active={latest && !streaming} chatId={id} followUpText={nextUserMessage} />
       : canReply && questions.length > 0
       ? <ChatQuestions key={`${id}:${index}`} questions={questions} send={send} active={latest && !streaming} chatId={id} />
       : latest && canReply ? <QuickReplies key={`${id}:${index}`} content={message.content} send={send} /> : undefined} /> : null;

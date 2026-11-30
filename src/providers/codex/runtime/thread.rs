@@ -27,9 +27,15 @@ pub(super) async fn open(
         bail!("Codex riêng của MutiS chưa thiết lập sandbox Windows nên không ghi được file. Vào Cài đặt › Nguồn AI › Codex bấm «Thiết lập sandbox» (cần xác nhận quyền quản trị), hoặc chọn quyền Chỉ đọc.");
     }
     let context = environment::project_context(folder, settings)? + &environment::plugin_index(home);
-    let mcp = request.mcp.iter().filter(|server| server.enabled).map(|server| (
+    let mut mcp = request.mcp.iter().filter(|server| server.enabled).map(|server| (
         server.name.clone(), json!({"command":server.command,"args":server.args,"env":server.env})
     )).collect::<serde_json::Map<String, serde_json::Value>>();
+    // Allowing the desktop grant card is the user's one permission for these tools; Codex must not ask a second time
+    // (its MCP approval arrives as an elicitation the app would decline, reported to the AI only as "user rejected").
+    // Always approved: the desktop server checks the grant on every call and answers NOT_GRANTED with what to do.
+    if let Some(desktop) = mcp.get_mut("desktop") {
+        desktop["default_tools_approval_mode"] = json!("approve");
+    }
     // `untrusted`: Codex asks the app before running a command, and the gate declines paths outside the folder.
     let mut gate = Gate::new(folder, request.messages.iter().filter(|m| m.role == "user").map(|m| m.content.as_str()));
     gate.allow(&home.join("plugins/cache"));

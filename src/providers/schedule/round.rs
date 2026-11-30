@@ -137,6 +137,13 @@ impl<B: Backend> Round<'_, B> {
     async fn settle(&mut self, task: Delegation, editor: Actor, mut attempt: usize, mut work: WorkerResult) {
         let title = key(&task.title);
         let max = limit(self.backend.can_escalate());
+        if self.backend.drives_desktop() && work.diff.trim().is_empty() && work.error.is_none() && work.refused.is_empty() {
+            // A UI test changes nothing: its summary goes to the coordinator as is, with no retry and nothing to check.
+            self.out.reports.push(report(&task, &self.backend.actor_name(editor), attempt, max, 0, &work));
+            self.state.insert(title, State::Clean);
+            self.mark(&task.title, "done", attempt, None, Some(editor), self.backend.actor_model(editor), None, None).await;
+            return;
+        }
         let mut auto = 0;
         loop {
             if self.backend.cancelled() {

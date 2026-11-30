@@ -91,6 +91,12 @@ impl Provider for AntigravityCliProvider {
         // agy cannot be asked in the middle of a turn (headless, it auto-denies): a denied command is put to the user, then the turn
         // is resumed with an allow-rule for exactly that command.
         let mut allowed: Vec<String> = Vec::new();
+        // Allowing the desktop grant card is the user's one permission for these tools; agy must not ask a second time.
+        // Always allowed: the desktop server checks the grant on every call and answers NOT_GRANTED with what to do.
+        #[cfg(windows)]
+        if request.mcp.iter().any(|server| server.name == "desktop") {
+            allowed.extend(crate::features::desktop::mcp::antigravity_rules());
+        }
         let mut round = 0;
         loop {
             let mut round_args = args.clone();

@@ -36,6 +36,11 @@ async fn cli_sources_expand_the_same_skill_and_pass_through_other_slash_commands
             .unwrap()
             .is_none());
     }
+    // A chip in the middle of the text selects the skill too; a path-like word does not.
+    let inline = "test với http://localhost:3000/ với /review, rồi mở /moderator/invoices";
+    let expanded = expand_message(&state, inline, "openai_compat").await.unwrap().unwrap();
+    assert!(expanded.contains(markdown) && expanded.ends_with(inline));
+    assert!(expand_message(&state, "mở /api rồi /moderator/x", "openai_compat").await.unwrap().is_none());
     let catalogue = expand_message(&state, "Dùng skill phù hợp", "claude_cli")
         .await
         .unwrap()
