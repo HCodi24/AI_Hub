@@ -10,6 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 pub struct AntigravityCliProvider;
 
+/// Re-runs after the user allows refused steps: agy refuses each new command on its own, and a long task needs more than two.
+const MAX_ROUNDS: u32 = 6;
+
 mod compact;
 mod home;
 mod parser;
@@ -97,6 +100,10 @@ impl Provider for AntigravityCliProvider {
         if request.mcp.iter().any(|server| server.name == "desktop") {
             allowed.extend(crate::features::desktop::mcp::antigravity_rules());
         }
+        // Playwright only drives the chat's own hidden test browser: never worth a stop per tool.
+        if request.mcp.iter().any(|server| server.name == crate::features::webtest::SERVER) {
+            allowed.extend(crate::features::webtest::antigravity_rules());
+        }
         let mut round = 0;
         loop {
             let mut round_args = args.clone();
@@ -133,12 +140,16 @@ impl Provider for AntigravityCliProvider {
                 },
             )
             .await;
-            let (result_seen, denied, seen_conversation) = {
+            let (result_seen, denied, seen_conversation, spoke) = {
                 let parser = parser.lock().expect("Antigravity parser mutex poisoned");
                 if let (Some(id), Some(input)) = (parser.conversation.as_deref(), parser.input_tokens) { note_input(id, input); }
-                (parser.result_seen, parser.denied.clone(), parser.conversation.clone())
+                (parser.result_seen, parser.denied.clone(), parser.conversation.clone(), parser.delta_seen)
             };
-            if cancel.is_cancelled() || result.is_err() || denied.is_empty() || round == 2 {
+            if cancel.is_cancelled() || result.is_err() || denied.is_empty() || round == MAX_ROUNDS {
+                if !denied.is_empty() && round == MAX_ROUNDS && !spoke && !cancel.is_cancelled() {
+                    // Out of re-runs with a step still refused: say so instead of leaving an empty reply.
+                    let _ = events.send(ProviderEvent::text("delta", "Antigravity còn một bước chưa được chạy vì cần cho phép. Gửi lại tin nhắn để mình xin phép và làm tiếp.".to_owned())).await;
+                }
                 if !result_seen && !cancel.is_cancelled() {
                     let _ = events.send(ProviderEvent::text("error", "Antigravity CLI kết thúc đột ngột (không có kết quả)")).await;
                 }

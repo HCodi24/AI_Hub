@@ -21,6 +21,7 @@ pub fn router(state: AppState) -> Router {
             "/api/preview-proxy/open/{port}",
             get(crate::api::preview_proxy::open),
         )
+        .route("/api/webtest/frame", get(crate::api::webtest::frame))
         .route("/api/dev/status", get(crate::api::dev::dev_status))
         .route("/api/dev/repo", get(crate::api::dev::dev_repo_info))
         .route("/api/dev/git/diff", get(crate::api::dev::dev_git_diff))

@@ -44,8 +44,9 @@ pub(super) struct Live {
     pub(super) can_edit: bool,
     /// CodeGraph's MCP server as the lead got it (indexed project, option on); None = no role gets it.
     pub(super) codegraph: Option<McpServerConfig>,
-    /// The desktop-control MCP server as the lead got it (a `/desktop-test` chat); only workers get it, never the checker.
-    pub(super) desktop: Option<McpServerConfig>,
+    /// The UI-test MCP servers the lead got (`desktop` for /desktop-test, `playwright` for /web-test); only workers get them, never the checker.
+    /// shortcut: parallel workers share one desktop and one hidden browser; give each slot its own browser if they collide.
+    pub(super) ui_tools: Vec<McpServerConfig>,
 }
 
 /// Said to every role that gets the CodeGraph tool, so it searches the index before reading files one by one.
@@ -60,14 +61,22 @@ const DESKTOP_NOTE: &str = concat!(
     "and start your summary with that code so the coordinator asks the user to grant permission again."
 );
 
-/// MCP servers one delegated role gets: CodeGraph for Codex/Claude, the desktop tool for every CLI worker.
-pub(super) fn cli_mcp(codegraph: Option<&McpServerConfig>, desktop: Option<&McpServerConfig>, kind: &str) -> Vec<McpServerConfig> {
+/// Said to a worker that gets the hidden test browser of a /web-test chat.
+const WEBTEST_NOTE: &str = concat!(
+    "
+The playwright MCP tools drive the chat's own hidden browser (the user may be watching it): when the task asks you to test the web UI, ",
+    "do it with them, even though the note above says not to run end-to-end tests. Act on refs from browser_snapshot, ",
+    "check the API calls with browser_network_requests after each saving step, and report what the UI, the API and, when you can query it, the database showed."
+);
+
+/// MCP servers one delegated role gets: CodeGraph for Codex/Claude, the UI-test tools for every CLI worker.
+pub(super) fn cli_mcp(codegraph: Option<&McpServerConfig>, ui_tools: &[McpServerConfig], kind: &str) -> Vec<McpServerConfig> {
     let mut servers: Vec<McpServerConfig> = Vec::new();
     if matches!(kind, "codex_cli" | "claude_cli") {
         servers.extend(codegraph.cloned());
     }
     if matches!(kind, "codex_cli" | "claude_cli" | "antigravity_cli") {
-        servers.extend(desktop.cloned());
+        servers.extend(ui_tools.iter().cloned());
     }
     servers
 }
@@ -84,7 +93,7 @@ impl Live {
     /// The tools of one delegated role: only the CLI sources can call an MCP server, and none of them gets the lead's own servers.
     /// Only workers drive the desktop: a checker running beside them would fight over the same screen.
     pub(super) fn mcp_for(&self, kind: &str, worker: bool) -> Vec<McpServerConfig> {
-        cli_mcp(self.codegraph.as_ref(), self.desktop.as_ref().filter(|_| worker), kind)
+        cli_mcp(self.codegraph.as_ref(), if worker { &self.ui_tools } else { &[] }, kind)
     }
 
     /// The prompt of a CLI role, with the CodeGraph hint when the tool is attached.
@@ -96,6 +105,9 @@ impl Live {
         }
         if has("desktop") {
             prompt += DESKTOP_NOTE;
+        }
+        if has(crate::features::webtest::SERVER) {
+            prompt += WEBTEST_NOTE;
         }
         prompt
     }

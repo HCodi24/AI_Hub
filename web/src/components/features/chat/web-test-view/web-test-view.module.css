@@ -1,0 +1,5 @@
+.panel { margin: var(--space-3) 0; border: 1px solid var(--border); border-radius: 14px; padding: var(--space-3); box-shadow: var(--shadow-edge); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.head strong { font-size: 14px; }
+.screen { display: block; inline-size: 100%; margin-top: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-small); }
+.note { margin: var(--space-3) 0 0; color: var(--muted); font-size: 13px; }

@@ -20,6 +20,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-stream",
+ "tokio-tungstenite",
  "tokio-util",
  "uuid",
  "windows",

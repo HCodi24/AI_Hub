@@ -28,7 +28,9 @@ pub(crate) fn interaction(permission: Permission) -> cli_support::Interact {
         let input = value["request"]["input"].clone();
         // The desktop server enforces the user's own grant card, scope and Pause/Break stop on every call;
         // CodeGraph only reads its index. Asking again per call would interrupt every test step.
-        if LOOK_ONLY.contains(&tool) || tool.starts_with("mcp__desktop__") || tool.starts_with("mcp__codegraph__") {
+        if LOOK_ONLY.contains(&tool) || tool.starts_with("mcp__desktop__") || tool.starts_with("mcp__codegraph__")
+            || tool.starts_with("mcp__playwright__")
+        {
             return Some(cli_support::Reaction::Reply(permission_reply(&id, true, &input)));
         }
         // Questions and plan approval have no one to answer them in a headless run.

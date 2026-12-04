@@ -78,7 +78,7 @@ impl Backend for Live {
     }
 
     fn drives_desktop(&self) -> bool {
-        self.desktop.is_some()
+        !self.ui_tools.is_empty()
     }
 
     fn worker_slots(&self) -> usize {

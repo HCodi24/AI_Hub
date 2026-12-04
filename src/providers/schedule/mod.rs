@@ -66,7 +66,7 @@ pub(super) trait Backend: Send + Sync + 'static {
     fn has_checker(&self) -> bool;
     /// Maximum number of independent tasks that can run at once.
     fn worker_slots(&self) -> usize { 1 }
-    /// Workers hold the desktop tool (a `/desktop-test` chat): a run that changes no file is a UI test report, not a failure.
+    /// Workers hold UI-test tools (a `/desktop-test` or `/web-test` chat): a run that changes no file is a UI test report, not a failure.
     fn drives_desktop(&self) -> bool { false }
     /// Runs in its own task, in parallel with the worker; must not write to the chat.
     async fn check(&self, task: &Delegation, attempt: usize, work: &WorkerResult) -> CheckResult;

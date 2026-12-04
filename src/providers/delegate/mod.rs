@@ -153,7 +153,7 @@ impl super::Provider for DelegateProvider {
             last_worker_turn: Mutex::new(None),
             can_edit: request.permission != Permission::Read,
             codegraph: request.mcp.iter().find(|server| server.name == "codegraph").cloned(),
-            desktop: request.mcp.iter().find(|server| server.name == "desktop").cloned(),
+            ui_tools: request.mcp.iter().filter(|server| matches!(server.name.as_str(), "desktop" | crate::features::webtest::SERVER)).cloned().collect(),
         });
         let mut attempts: HashMap<String, usize> = HashMap::new();
         let mut note = self.checker_note.clone();

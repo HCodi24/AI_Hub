@@ -61,7 +61,7 @@ export function PreviewTabs() {
         role="tab"
         aria-selected={active === null}
         tabIndex={activeIndex === 0 ? 0 : -1}
-        className={`${styles.tab} ${styles.pageTab}`}
+        className={styles.tab}
         onClick={() => setActive(null)}
         onKeyDown={handleKeyDown(0, null)}
       >

@@ -36,6 +36,9 @@ venv/
 /.aws/
 /.codex/
 
+# Playwright MCP page snapshots
+.playwright-mcp/
+
 # Editor and operating system files
 .DS_Store
 Thumbs.db

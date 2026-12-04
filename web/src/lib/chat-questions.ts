@@ -1,17 +1,25 @@
 import { z } from "zod";
 
 const optionSchema = z.object({
-  label: z.string().trim().min(1).max(200),
-  description: z.string().max(1000).optional(),
-  recommended: z.boolean().optional(),
-}).strict();
+  label: z.string().trim().min(1).transform(label => label.slice(0, 200)),
+  description: z.string().trim().transform(description => description.slice(0, 1000)).optional().catch(undefined),
+  recommended: z.boolean().optional().catch(undefined),
+});
 const questionSchema = z.object({
-  id: z.string().trim().min(1).max(80),
-  question: z.string().trim().min(1).max(1000),
-  options: z.array(optionSchema).max(5),
-}).strict().refine(q => new Set(q.options.map(option => option.label)).size === q.options.length);
-const payloadSchema = z.object({ questions: z.array(questionSchema).min(1).max(3) }).strict()
-  .refine(value => new Set(value.questions.map(q => q.id)).size === value.questions.length);
+  id: z.string().trim().transform(id => id.slice(0, 80)).catch(""),
+  question: z.string().trim().min(1).transform(question => question.slice(0, 1000)),
+  options: z.array(z.unknown()).transform(options => {
+    const byLabel = new Map<string, z.infer<typeof optionSchema>>();
+    for (const option of options) {
+      const result = optionSchema.safeParse(option);
+      if (!result.success || byLabel.has(result.data.label)) continue;
+      byLabel.set(result.data.label, result.data);
+      if (byLabel.size === 5) break;
+    }
+    return [...byLabel.values()];
+  }),
+});
+const payloadSchema = z.object({ questions: z.array(z.unknown()) });
 
 export type ChatQuestion = z.infer<typeof questionSchema>;
 
@@ -35,12 +43,36 @@ export function parseChatQuestions(content: string): { text: string; questions: 
       fence = null;
     }
   }
-  if (cards.length !== 1 || fence?.card || cards[0].json.length > 25000) return fallback;
+  if (fence?.card || cards.some(card => card.json.length > 25000)) return fallback;
+  const questions: ChatQuestion[] = [];
+  let text = "";
+  let end = 0;
   try {
-    const result = payloadSchema.safeParse(JSON.parse(cards[0].json));
-    if (!result.success) return fallback;
-    return { text: content.slice(0, cards[0].start) + content.slice(cards[0].end), questions: result.data.questions };
+    for (const card of cards) {
+      const payload = payloadSchema.safeParse(JSON.parse(card.json));
+      text += content.slice(end, card.start);
+      end = card.end;
+      if (!payload.success) continue;
+      for (const question of payload.data.questions) {
+        if (questions.length === 3) break;
+        const result = questionSchema.safeParse(question);
+        if (result.success) questions.push(result.data);
+      }
+    }
   } catch { return fallback; }
+  if (!questions.length) return fallback;
+
+  const reservedIds = new Set(questions.map(q => q.id));
+  const usedIds = new Set<string>();
+  let nextId = 1;
+  for (const question of questions) {
+    if (!question.id || usedIds.has(question.id)) {
+      while (reservedIds.has(`q${nextId}`)) nextId++;
+      question.id = `q${nextId++}`;
+    }
+    usedIds.add(question.id);
+  }
+  return { text: text + content.slice(end), questions };
 }
 
 export function formatQuestionAnswers(questions: ChatQuestion[], answers: Record<string, string>): string {

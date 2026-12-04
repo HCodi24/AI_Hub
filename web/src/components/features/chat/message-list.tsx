@@ -7,6 +7,7 @@ import { parseChatQuestions } from "@/lib/chat-questions";
 import { ChatMessage } from "./chat-message";
 import { useChatStore } from "./chat-store";
 import { TesterActivity } from "./activity/tester-activity";
+import { WebTestView } from "./web-test-view/web-test-view";
 import { DesktopGrantCard } from "./desktop-grant-card/desktop-grant-card";
 import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
 import { ApprovalCard } from "./question/approval-card";
@@ -26,7 +27,7 @@ const Scroller = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { c
 });
 
 /** Live Tester cards ride in the scroller footer: visible at once, outside every message's Activity list. */
-const Footer = () => <div className={styles.listFooter} data-chat-virtuoso-footer><TesterActivity /></div>;
+const Footer = () => <div className={styles.listFooter} data-chat-virtuoso-footer><WebTestView /><TesterActivity /></div>;
 
 /** Stable module-level components map so Virtuoso does not remount its scroller on every render. */
 const SCROLL_COMPONENTS = { Scroller, Footer };

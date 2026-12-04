@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
+import { FlaskConical, Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
 import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { devApi } from "@/apis/dev.api";
@@ -8,6 +8,7 @@ import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { notify } from "@/components/toast/toast";
 import { useChatStore } from "@/components/features/chat/chat-store";
+import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/web-test-view/web-test-view";
 import { http, parseResponse } from "@/lib/http";
 import { previewText as t } from "@/text/preview";
 import { FilePane } from "./file-pane";
@@ -160,6 +161,11 @@ export function PreviewPanel() {
   }, []);
   const [picking, setPicking] = useState(false);
   const [zoom, setZoom] = useState(1);
+  // The test mode shows the chat's hidden /web-test browser in place of the iframe; frames are fetched only in this mode.
+  const webTest = useWebTestActive();
+  const [watchTest, setWatchTest] = useState(false);
+  const testing = open && webTest && watchTest;
+  const testFrame = useWebTestFrame(testing);
   const drag = useRef<{ x: number; width: number } | null>(null);
   // Let the preview grow until the chat reaches its minimum width, while preserving the preview minimum.
   const maxWidth = Math.max(MIN_WIDTH, availableWidth - CHAT_MIN_WIDTH);
@@ -233,8 +239,10 @@ export function PreviewPanel() {
       else if (event.data.type === "mutis-pick-end") setPicking(false);
       else if (event.data.type === "mutis-picked") {
         setPicking(false);
-        const region = RegionSchema.safeParse(event.data.data);
-        const parsed = PickedSchema.safeParse(event.data.data);
+        // The frame's own address is the proxy's random port: tell the AI the real one, or it writes the proxy port into `preview:`.
+        const data = address && typeof event.data.data?.url === "string" ? { ...event.data.data, url: event.data.data.url.replace(pickerOrigin, address.origin) } : event.data.data;
+        const region = RegionSchema.safeParse(data);
+        const parsed = PickedSchema.safeParse(data);
         const detail = region.success ? { label: t.regionLabel(region.data.items.length, region.data.width, region.data.height), text: t.pickedRegion(region.data) }
           : parsed.success ? { label: parsed.data.selector, text: t.picked(parsed.data) } : null;
         if (detail) window.dispatchEvent(new CustomEvent("mutis-preview-selection", { detail }));
@@ -242,7 +250,8 @@ export function PreviewPanel() {
     };
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
-  }, [pickerOrigin]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `address` follows the same url as pickerOrigin
+  }, [pickerOrigin, address?.origin]);
   const pick = () => {
     const target = frame.current?.contentWindow;
     if (!target || !pickerOrigin) return;
@@ -290,6 +299,8 @@ export function PreviewPanel() {
             <button type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
             <IconButton type="button" size="sm" aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={16} /></IconButton>
           </div>
+          {webTest && <IconButton type="button" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
+            aria-pressed={testing} onClick={() => { setPicking(false); setWatchTest(!testing); }}><FlaskConical size={18} /></IconButton>}
           <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
         </form>
         <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
@@ -300,7 +311,14 @@ export function PreviewPanel() {
           <Button size="sm" disabled={removeDemo.isPending}
             onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</Button>
         </div>}
-        {safe && src ? <div className={styles.frameViewport}>
+        {testing && testFrame?.url && <div data-glass="preview-chrome" className={styles.server} role="status">{t.testing(testFrame.url)}</div>}
+        {testing ? <div className={styles.frameViewport}>
+          {testFrame?.image
+            // eslint-disable-next-line @next/next/no-img-element -- a live base64 frame, nothing for next/image to optimise
+            ? <img className={styles.testImage} src={`data:image/jpeg;base64,${testFrame.image}`} alt={t.testAlt} />
+            : <p className={styles.note}>{t.testIdle}</p>}
+        </div>
+        : safe && src ? <div className={styles.frameViewport}>
           <iframe ref={attachFrame} key={`${src}|${version}`} onLoad={() => {
             setPicking(false);
             if (pickerOrigin) frame.current?.contentWindow?.postMessage({ type: "mutis-picker-ping" }, pickerOrigin);

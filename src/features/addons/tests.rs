@@ -492,12 +492,12 @@ fn overview_lists_builtin_skills_separately() {
     let dir = temp("builtin-overview");
     let shared = shared_skills_dir(&dir.join("config.json")).unwrap();
     let overview = overview(&dir.join("claude-config"), &shared);
-    assert_eq!(overview.builtin_skills, ["demo", "desktop-test"]);
+    assert_eq!(overview.builtin_skills, ["demo", "desktop-test", "web-test"]);
     assert!(overview.shared_skills.is_empty());
     let json = serde_json::to_value(&overview).unwrap();
     assert_eq!(
         json["builtin_skills"],
-        serde_json::json!(["demo", "desktop-test"])
+        serde_json::json!(["demo", "desktop-test", "web-test"])
     );
     assert_eq!(json["shared_skills"], serde_json::json!([]));
     fs::remove_dir_all(dir).unwrap();

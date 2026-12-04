@@ -17,6 +17,7 @@ pub mod providers;
 pub mod static_ui;
 pub mod terminal;
 pub mod verify;
+pub mod webtest;
 
 mod error;
 mod local_host;

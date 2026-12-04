@@ -33,8 +33,11 @@ pub(super) async fn open(
     // Allowing the desktop grant card is the user's one permission for these tools; Codex must not ask a second time
     // (its MCP approval arrives as an elicitation the app would decline, reported to the AI only as "user rejected").
     // Always approved: the desktop server checks the grant on every call and answers NOT_GRANTED with what to do.
-    if let Some(desktop) = mcp.get_mut("desktop") {
-        desktop["default_tools_approval_mode"] = json!("approve");
+    // Playwright only drives the chat's own hidden browser, never the user's screen.
+    for name in ["desktop", crate::features::webtest::SERVER] {
+        if let Some(server) = mcp.get_mut(name) {
+            server["default_tools_approval_mode"] = json!("approve");
+        }
     }
     // `untrusted`: Codex asks the app before running a command, and the gate declines paths outside the folder.
     let mut gate = Gate::new(folder, request.messages.iter().filter(|m| m.role == "user").map(|m| m.content.as_str()));

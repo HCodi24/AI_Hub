@@ -50,6 +50,7 @@ button.toggle[aria-expanded="true"] line { transform: translateX(-6px); }
   border: 0;
   background: #fff;
 }
+.testImage { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; object-position: top center; background: #fff; }
 .note { padding: var(--space-4); color: var(--muted, inherit); }
 .page { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .page[hidden] { display: none; }

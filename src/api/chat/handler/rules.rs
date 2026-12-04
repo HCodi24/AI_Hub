@@ -72,6 +72,23 @@ pub(super) fn attach_desktop(request: &mut ProviderRequest) {
     });
 }
 
+/// A `/web-test` chat gets Playwright MCP on its own hidden browser; a browser that cannot start is said in the activity log.
+pub(super) async fn attach_webtest(request: &mut ProviderRequest, chat_id: &str, events: &mpsc::Sender<ProviderEvent>) {
+    use crate::features::webtest;
+    if !is_cli_provider(request)
+        || request.mcp.iter().any(|server| server.name == webtest::SERVER)
+        || !request.messages.iter().any(|message| message.role == "user" && message.content.contains("/web-test"))
+    {
+        return;
+    }
+    match webtest::ensure(chat_id).await {
+        Ok(port) => request.mcp.push(webtest::server(port)),
+        Err(error) => {
+            let _ = crate::providers::emit_text(events, "log", format!("Cảnh báo: {error}")).await;
+        }
+    }
+}
+
 pub(super) fn add_question_rules(request: &mut ProviderRequest) {
     if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
         message.content = format!(

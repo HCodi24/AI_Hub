@@ -12,6 +12,9 @@ export const previewText = {
   toggle: "Xem trước", resize: "Đổi độ rộng xem trước", close: "Đóng xem trước", pageTab: "Trang", closeFile: "Đóng tệp", reload: "Tải lại", url: "Địa chỉ trang cần xem",
   placeholder: "localhost:3000/dashboard hoặc localhost:7880/app/preview/?c=settings&tab=mutis",
   pick: "Bấm để chọn một phần tử, giữ và kéo để chọn cả vùng", picking: "Bấm vào phần tử hoặc giữ và kéo chọn vùng (Esc để thôi)", noPicker: "Trang này chưa nạp mutis-picker.js nên chưa chọn được phần tử",
+  testView: "Xem trình duyệt test của AI (chạy ẩn, chỉ xem)", ownPage: "Về trang của tôi",
+  testing: (url: string) => `Đang test: ${url}`, testIdle: "Trình duyệt test chưa chạy. Hình sẽ hiện khi AI bắt đầu thao tác.",
+  testAlt: "Màn hình trình duyệt test đang chạy ẩn",
   selectedElements: "Phần tử đã chọn", removeElement: "Gỡ phần tử",
   picked: (data: { url: string; selector: string; text: string; css: Record<string, string>; html: string }) => [
     `Phần tử trên trang ${data.url}`, `- Selector: ${data.selector}`, data.text && `- Chữ: ${data.text}`,

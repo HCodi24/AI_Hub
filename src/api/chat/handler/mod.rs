@@ -175,6 +175,7 @@ pub(crate) async fn chat_handler(
     }
     // Plan workers run unattended; interactive chat supports user decision cards on every turn.
     // The delegated worker decides which protocol Codex gets: exact edits for DeepSeek, goals and limits for any other model.
+    rules::attach_webtest(&mut provider_request, &request.chat_id, &provider_sender).await;
     apply_rules(
         &mut provider_request,
         &provider_sender,
