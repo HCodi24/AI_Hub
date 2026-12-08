@@ -1,0 +1,7 @@
+.board { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); font-size: var(--font-small); }
+.head { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--green); }
+.board[data-failed] .head, .check[data-failed] summary { color: var(--danger); }
+.check { width: 100%; min-width: 0; }
+.check summary { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.check[open] summary svg { transform: rotate(90deg); }
+.check pre { max-height: 240px; margin: 6px 0 0; overflow: auto; font-size: var(--font-12); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,6 +1,7 @@
 //! Per-file line counts of what an AI run changed, taken from git before and after the run.
 use crate::core::process::git_output;
 use serde::{Deserialize, Serialize};
+pub mod undo;
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

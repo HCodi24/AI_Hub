@@ -1,11 +1,13 @@
 # AI Hub
 
-AI Hub là ứng dụng chạy cục bộ trên máy, dùng qua trình duyệt: toàn bộ máy chủ là một tệp thực thi Rust duy nhất (axum + tokio + reqwest), còn giao diện web viết bằng HTML/CSS/JS thuần và được nhúng sẵn trong tệp exe. Ứng dụng chỉ lắng nghe trên 127.0.0.1 (mặc định cổng 7878), tự mở trình duyệt và hiển thị giao diện tiếng Việt theo chủ đề tối.
+AI Hub (MutiS) là ứng dụng chạy cục bộ trên máy, dùng qua trình duyệt hoặc app desktop: máy chủ là một tệp thực thi Rust (axum + tokio + reqwest), giao diện web viết bằng React / Next.js trong `web/` và được nhúng vào tệp exe khi build. Ứng dụng chỉ lắng nghe trên 127.0.0.1 (mặc định cổng 7878).
 
 ## Tính năng chính
 
 - Nhiều nguồn AI trong cùng một giao diện: OpenAI-compatible API, Anthropic API, Codex CLI, Claude Code CLI. Mọi nguồn OpenAI-compatible (như Deploy/DeepSeek) có thể bật chế độ agent để đọc/sửa file.
-- Chat có lưu lịch sử, trả lời dạng streaming, nút Dừng và các khối gấp mở "Đang suy nghĩ", "Hoạt động", "Thay đổi".
+- Chat có lưu lịch sử (tìm theo tiêu đề và nội dung), trả lời dạng streaming, nút Dừng và các khối gấp mở "Đang suy nghĩ", "Hoạt động", "Thay đổi".
+- Hoàn tác file AI đã sửa theo từng lượt (chỉ trong thư mục git); file bạn sửa sau đó được giữ nguyên.
+- Skill: AI tự chọn skill dựng sẵn hoặc skill trong kho chung khi dùng Claude, Codex hoặc Antigravity CLI.
 - Thanh chế độ ngay cạnh khung nhập: đổi nguồn, model và mức suy luận (effort) chỉ trong vài cú nhấp.
 - Kiểm tra kết nối từng nguồn bằng chấm trạng thái xanh/đỏ/xám và thông báo lỗi rõ ràng.
 - "Tự tìm trên máy" giúp dò Codex CLI và Claude Code CLI đã cài sẵn, kèm nút đăng nhập Claude ngay trong ứng dụng.
@@ -20,7 +22,7 @@ AI Hub là ứng dụng chạy cục bộ trên máy, dùng qua trình duyệt: 
 Yêu cầu: Rust đã cài và PowerShell trên Windows. Mở PowerShell tại thư mục dự án và biên dịch bản release:
 
 ```powershell
-cd C:\TOOL\ai-hub
+cd <thư mục dự án>
 cargo build --release
 ```
 
@@ -190,10 +192,10 @@ Các tùy chọn của MutiS, mỗi tùy chọn bật/tắt kèm tham số:
 | Codex watchdog | Dừng riêng Codex trong tác vụ MutiS nếu không có đầu ra trong N phút (mặc định 5) |
 | Codex tự tiếp tục | Khi Codex báo dừng sớm ("incomplete", "chưa xong"…), tự chạy tiếp phiên đó (tối đa 2 vòng) |
 | Giao việc nhỏ cho nguồn agent | MutiS được giao việc nhỏ cho nguồn ở chế độ agent; giới hạn số bước, cảnh báo với tệp dài hơn 400 dòng |
-| Cổng kiểm tra | Tự nhận diện `scripts/verify/verify.sh` → Cargo → npm, hoặc dùng lệnh tùy chỉnh; luôn kiểm tra UTF-8 và lỗi "mojibake" trong tệp đã sửa và tệp mới; danh sách bỏ qua mặc định `.tasks/**`, `plans/**`, `**/*.md` |
+| Cổng kiểm tra | Chạy `scripts/verify.ps1` hoặc `verify.sh` nếu có; nếu không thì tự nhận diện Cargo, npm, Go, .NET, Maven, Gradle, pytest, phpunit (thư mục gốc và một cấp thư mục con), hoặc dùng lệnh tùy chỉnh; luôn kiểm tra UTF-8 và lỗi "mojibake" trong tệp đã sửa và tệp mới. Kết quả hiện thành bảng trong chat, kèm nút "Sửa lỗi này" |
 | Review tự động | Vai trò lead đọc diff và kết quả kiểm tra, trả lời PASS/FAIL kèm vấn đề; bỏ qua khi chưa có reviewer kết nối |
 | Tự sửa lỗi | Kiểm tra hoặc review thất bại sẽ tạo task "Sửa lỗi …: <task> (vòng n)" cho chính worker đó, kèm ngữ cảnh task gốc; mặc định tối đa 2 vòng |
-| Quy tắc cho AI làm việc | Đoạn văn bản ghép vào đầu mọi prompt của worker; mặc định: ghi tệp bằng UTF-8, không xoá tính năng sẵn có, báo cáo phần chưa làm |
+| Quy tắc cho AI làm việc | Đoạn văn bản ghép vào đầu mọi prompt của worker; mặc định: ghi tệp bằng UTF-8, không xoá tính năng sẵn có, báo cáo phần chưa làm, giới hạn thời gian kiểm tra, viết test cho logic mới |
 | Nhật ký & thống kê | Ghi sự kiện và tổng hợp số liệu phục vụ trang MutiS |
 
 ### Trang MutiS
@@ -226,6 +228,7 @@ Trên Windows, dữ liệu nằm trong `%APPDATA%\ai-hub\`:
 | `%APPDATA%\ai-hub\plans\` | Kế hoạch của tính năng Chia việc |
 | `%APPDATA%\ai-hub\mutis\` | Sự kiện và kết quả chẩn đoán của MutiS |
 | `%APPDATA%\ai-hub\backups\` | Bản sao lưu tệp cấu hình trước khi tiện ích sửa |
+| `%APPDATA%\ai-hub\undo\` | Ảnh chụp thư mục dự án trước/sau mỗi lượt để hoàn tác (không gồm file trong `.gitignore`; xoá được khi cần dọn) |
 
 API key được che mỗi khi hiển thị và không bao giờ xuất hiện trong URL hay trong log.
 
@@ -235,19 +238,40 @@ Về bảo mật, ứng dụng chỉ bind trên 127.0.0.1; từ chối các head
 
 ```text
 src/           Rust: API, nghiệp vụ, nền tảng dùng chung và nhà cung cấp AI
-ui/            Giao diện HTML, CSS và JavaScript ES modules
-scripts/       Chạy chế độ dev, kiểm tra tổng hợp và smoke test API
-build.rs       Nhúng tài nguyên UI vào binary khi biên dịch
+web/           Giao diện React 19 / Next.js 16 (Pages Router)
+desktop/       App desktop (Tauri)
+scripts/       Chạy chế độ dev, build desktop và smoke test API
+build.rs       Nhúng web/out vào binary khi biên dịch
 docs/          Đặc tả, quy tắc, thiết kế và lịch sử công việc
 ```
 
 ## Kiểm tra
 
-Chạy `scripts\\verify.ps1` để kiểm tra định dạng/encoding và build; chạy `scripts\\smoke.ps1` để khởi động ứng dụng với dữ liệu tạm và kiểm tra các tuyến API chính.
+```powershell
+cargo test --offline
+```
+
+```powershell
+cargo clippy --offline --all-targets -- -D warnings
+```
+
+```powershell
+npm.cmd --prefix web run typecheck
+```
+
+```powershell
+npm.cmd --prefix web run lint
+```
+
+```powershell
+npm.cmd --prefix web run build
+```
+
+`scripts\smoke.ps1` khởi động một bản riêng với dữ liệu và cổng tạm, kiểm tra các tuyến API chính rồi tắt đúng bản đó.
 
 ## Chế độ dev (tự phát triển)
 
-Chạy `scripts\\dev.ps1` từ thư mục gốc repo. Chế độ này khởi chạy ứng dụng với UI được đọc trực tiếp từ thư mục `ui\\`, tự tải lại khi giao diện thay đổi và hỗ trợ build lại khi mã Rust hoặc manifest thay đổi. Dữ liệu ứng dụng vẫn dùng thư mục dữ liệu AI Hub của người dùng.
+Chạy `scripts\dev.ps1` từ thư mục gốc repo: build giao diện và Rust rồi chạy ứng dụng với `--dev`. Nếu bản dev đang chạy, script không tắt nó (thêm `-Restart` để khởi động lại). Dữ liệu ứng dụng vẫn dùng thư mục dữ liệu AI Hub của người dùng.
 
 Trong chế độ dev, trang Tự phát triển hiển thị trạng thái repo, diff, checkpoint, commit, test và build release. Chat phát triển được ghim vào repo AI Hub và dùng đúng thư mục repo làm phạm vi làm việc.
 
@@ -299,36 +323,6 @@ Phát hành một bản:
 
 Bộ cài chưa ký số Windows nên SmartScreen có thể cảnh báo; chữ ký của updater là chữ ký riêng của Tauri, không thay thế được. Không có khoá thì `build-desktop.ps1` vẫn build bình thường, chỉ không tạo gói cập nhật.
 
-## Giao diện mới (web/)
+## Giao diện (web/)
 
-R1 bổ sung React 19 / Next.js 16 Pages Router tại `/app/`, dùng API chat hiện có. Giao diện cũ tiếp tục ở `/` và có liên kết “Giao diện mới (beta)” dưới sidebar.
-
-R4: `/` mở thẳng giao diện mới (chuyển hướng sang `/app/` khi đã có bản build; chưa có thì dùng giao diện cũ). Giao diện cũ ở `/legacy`. Chế độ dev trong giao diện mới có banner (Rust đổi → Build & khởi động lại; `web/src` đổi → Build giao diện; build xong trang tự tải lại khi không có chat đang chạy), nút **Chat phát triển**, và mở lại đúng chat sau khi tải lại. Tab MutiS có **Chẩn đoán bằng AI** kèm nút Áp dụng.
-
-Tab **Plugin & Skill** trong Cài đặt: Claude trong AI Hub dùng cấu hình riêng nên không có plugin, skill, MCP server bạn đã cài cho Claude Code; tab này liệt kê chúng và cho thêm/gỡ từng mục hoặc "Thêm tất cả" (plugin cài qua `claude plugin`, MCP qua `claude mcp add-json`, skill chép thư mục). Codex chạy bằng chính cấu hình của bạn nên đã nạp sẵn; tab cho xem plugin/MCP của Codex và thêm MCP server từ Claude Code sang Codex. Giá trị bí mật (env, header) không bao giờ được trả về giao diện.
-
-R3 thêm nút **Cài đặt** ở sidebar của `/app`: Nguồn AI (thêm/sửa/xoá, kiểm tra kết nối, tải model, tự tìm CLI, đăng nhập Claude), Chung (thư mục mặc định, thời gian chờ, bộ nhớ dự án), MutiS (vai trò, định tuyến, tự động hoá, tranh luận, quy tắc worker, thống kê 30 ngày), Tiện ích và Phát triển (repo, diff, checkpoint/commit, test, build & khởi động lại). Chưa chuyển: chẩn đoán MutiS bằng AI và chat phát triển — vẫn dùng giao diện cũ.
-
-```powershell
-cd web
-npm.cmd run typecheck
-npm.cmd run lint
-npm.cmd run build
-cd ..
-$env:CARGO_TARGET_DIR = 'target/codex'
-cargo build --release --offline
-```
-
-`web/out` được nhúng nếu có lúc build Rust; có thể phục vụ từ `<repo>/web/out` hoặc `<exe dir>/web/out`. Thiếu export không chặn backend khởi động, `/app/` hiển thị hướng dẫn build. Dev React: `npm.cmd run dev` trong web, cổng 7880, API được chuyển tới backend local cổng 7878.
-
-R1 hỗ trợ lịch sử, chat SSE, markdown, hoạt động, diff, light/dark và drawer mobile. Plan/debate hiển thị liên kết về UI cũ; cấu hình nguồn vẫn thực hiện ở UI cũ. Cấu trúc cho các bước tiếp theo: [docs/FE_STRUCTURE.md](docs/FE_STRUCTURE.md).
-
-`verify.ps1` thêm typecheck/lint/build web và bỏ qua có cảnh báo nếu thiếu node_modules. `smoke.ps1` dùng dữ liệu/cổng riêng, kiểm tra `/app/` khi có export và giữ tiến trình smoke đang chạy, in PID/URL để tuân thủ yêu cầu không dừng ai-hub.
-
-## React R2 tại /app/
-
-React chat hỗ trợ thẻ Tranh luận và Bộ nhớ dự án ngay trong hội thoại (thẻ Chia việc đã bị gỡ; mức High giao việc ngầm cho worker). Công tắc Tranh luận dùng chung `localStorage.debateMode` với legacy (`1`/`0`). Nguồn `✦ MutiS (3 AI)` dùng lead cho chat thường; chat không còn tự chuyển thành thẻ kế hoạch (mức High giao việc ngầm cho worker). Phán quyết có thể gửi thẳng tới nguồn đã chọn.
-
-Thẻ kế hoạch có editor, lưu, duyệt, chạy từng việc/toàn bộ theo phụ thuộc, dừng/chạy tiếp, verify, review và các vòng sửa có giới hạn. Bộ nhớ trong thanh trên cùng theo thư mục chat, hỗ trợ active/archive, sửa nội dung, xác nhận lưu trữ/khôi phục/xoá và toast Hoàn tác cho sự kiện SSE archive. Giao diện `/` vẫn hoạt động độc lập.
-
-Kiểm tra không dùng AI: `node scripts/test-web.cjs`; `python scripts/screenshot-web-r2.py` chụp React export bằng Chrome headless đã cài, dữ liệu mock localhost, hai kích thước 1100px tối và 375px sáng. Ảnh và DOM nằm trong `target/codex/screenshots-r2/`. Script tự đóng máy chủ mock và các phiên Chrome của nó. Không cài gói hay dùng cấu hình người dùng.
+`/` chuyển sang `/app/`. `web/out` được nhúng nếu có lúc build Rust; cũng có thể phục vụ từ `<repo>/web/out` hoặc `<exe dir>/web/out`. Thiếu bản export không chặn backend khởi động, `/app/` hiển thị hướng dẫn build. Khi phát triển React: `npm.cmd run dev` trong `web`, cổng 7880, API được chuyển tới backend cổng 7878. Cấu trúc: [docs/FE_STRUCTURE.md](docs/FE_STRUCTURE.md).

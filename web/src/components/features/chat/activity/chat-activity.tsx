@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import { AlertTriangle, ChevronRight, FileEdit, FileText, Info, ShieldCheck, ShieldX, Shrink, Wrench, type LucideProps } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronRight, FileEdit, FileText, Info, ShieldCheck, ShieldX, Shrink, Wrench, type LucideProps } from "lucide-react";
 import { ActivityIcon } from "@/components/icons/activity-icon";
 import { CommandIcon } from "@/components/icons/command-icon";
 import { PlugIcon } from "@/components/icons/plug-icon";
@@ -14,6 +14,9 @@ const FAILURE = /^(?:MCP .* không dùng được|CodeGraph không dùng đượ
 
 const MCP = /^MCP (\S+) › (.+)$/;
 
+/** A log that reads a SKILL.md of MutiS's built-in or shared store (not a skill file of the project). */
+const SKILL = /(?:builtin-skills|(?:ai-hub|data)[\\/]+skills)[\\/]+([\w-]+)[\\/]+SKILL\.md/i;
+
 /** Picks the icon and one-line label for a log; first matching rule wins. */
 function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string } {
   const danger = FAILURE.test(text) || /^error/i.test(text);
@@ -22,7 +25,13 @@ function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: R
   let Icon: ComponentType<LucideProps> = Info;
   let label: ReactNode = text.split(/\r?\n/)[0];
 
+  const skill = SKILL.exec(text)?.[1];
+
   if (danger || /^Cảnh báo:/.test(text)) Icon = AlertTriangle;
+  else if (skill) {
+    Icon = BookOpen;
+    label = <>{chatText.usingSkill} <strong>{skill}</strong></>;
+  }
   else if (command !== undefined) {
     Icon = CommandIcon;
     label = <>{chatText.ranCommand} <code>{command || chatText.command}</code></>;
@@ -49,10 +58,12 @@ export function ChatActivity({ logs, running }: { logs: string[]; provider?: str
   // A failed MCP start or tool call opens the list by itself so the failure is not hidden.
   const failed = logs.some(text => FAILURE.test(text));
   const latest = running ? entries[entries.length - 1] : undefined;
+  const skills = [...new Set(logs.flatMap(text => SKILL.exec(text)?.[1] ?? []))];
   return <details className={styles.activity} open={failed || undefined} data-running={running || undefined}>
     <summary className={styles.activitySummary}>
       <ActivityIcon size={20} aria-hidden="true" className={styles.activityLogo} />
       <span>{`${chatText.activity} (${entries.length})`}</span>
+      {skills.length > 0 && <span className={styles.activityLabel}>· {chatText.usingSkill} <strong>{skills.join(", ")}</strong></span>}
       {latest && <span className={styles.activityCurrent}>
         <span aria-hidden="true">·</span>
         <latest.Icon size={16} aria-hidden="true" data-danger={latest.danger} />

@@ -4,8 +4,11 @@ import { EmptyState } from "@/components/empty-state/empty-state";
 import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
 import { parseChatQuestions } from "@/lib/chat-questions";
+import { chatApi } from "@/apis/chat.api";
+import { notify } from "@/components/toast/toast";
+import { chatText } from "@/text/chat";
 import { ChatMessage } from "./chat-message";
-import { useChatStore } from "./chat-store";
+import { chatStoreFor, useChatStore } from "./chat-store";
 import { TesterActivity } from "./activity/tester-activity";
 import { WebTestView } from "./web-test-view/web-test-view";
 import { DesktopGrantCard } from "./desktop-grant-card/desktop-grant-card";
@@ -34,6 +37,7 @@ const SCROLL_COMPONENTS = { Scroller, Footer };
 
 const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: { index: number; send: SendReply; taskBoardEnabled: boolean }) {
   const message = useChatStore(s => s.messages[index]);
+  const idle = useChatStore(s => !s.streaming);
   const id = useChatStore(s => s.id);
   const streaming = useChatStore(s => s.streaming && index === s.messages.length - 1);
   const latest = useChatStore(s => index === s.messages.length - 1);
@@ -47,7 +51,18 @@ const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: {
   const nextUserMessage = useChatStore(s => s.messages[index + 1]?.role === "user" ? s.messages[index + 1].content : undefined);
   const hideQuestion = latest && canReply && !approval && !(denied && askedText)
     && questions.length === 0 && desktopGrant.kind === "none" && chatChoices(message.content).length > 0;
-  return message ? <ChatMessage message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
+  const undo = async () => {
+    const after = message?.undo?.after;
+    if (!after) return;
+    try {
+      const report = await chatApi.undo(id, index, after);
+      chatStoreFor(id)?.setState(state => ({ messages: state.messages.map((item, at) => at === index ? { ...item, undo: null } : item) }));
+      notify(chatText.undone(report.restored.length, report.skipped));
+    } catch (error: unknown) {
+      notify(error instanceof Error ? error.message : chatText.requestError);
+    }
+  };
+  return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
     hideQuestion={hideQuestion}
     replies={message.role === "assistant" && approval ? <ApprovalCard key={approval.id} id={approval.id} command={approval.command} />
       : message.role === "assistant" && denied && askedText ? <PermissionRetry key={`${id}:${index}:denied`} need={denied} text={askedText} send={send} />

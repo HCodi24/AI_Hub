@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Undo2 } from "lucide-react";
+import { Button } from "@/components/button/button";
+import { Dialog } from "@/components/dialog/dialog";
 import type { ChatMessage } from "@/schema/chat.schema";
 import { chatText } from "@/text/chat";
 import { DiffPanel, parseDiff, registerDiffPanel } from "./diff-panel";
@@ -23,7 +25,15 @@ function SummaryCounts({ added, removed, className }: Pick<FileEntry, "added" | 
   </span>;
 }
 
-export function FileChanges({ files, diff }: { files: FileEntry[]; diff: string }) {
+export function FileChanges({ files, diff, onUndo }: { files: FileEntry[]; diff: string; onUndo?: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  async function undo() {
+    if (!onUndo) return;
+    setUndoing(true);
+    try { await onUndo(); setConfirming(false); }
+    finally { setUndoing(false); }
+  }
   const triggerRef = useRef<HTMLButtonElement>(null);
   const originRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -53,13 +63,21 @@ export function FileChanges({ files, diff }: { files: FileEntry[]; diff: string 
     if (open) return registerDiffPanel(close);
   }, [open, close]);
 
-  if (!files.length && !diff.trim()) return null;
+  if (!files.length && !diff.trim() && !onUndo) return null;
   /** Remembers which button opened the panel so focus can return to it. */
   const openFrom = (event: ReactMouseEvent<HTMLButtonElement>) => {
     originRef.current = event.currentTarget;
     setOpen(true);
   };
   return <>
+    {onUndo && <Button size="sm" className={styles.undo} onClick={() => setConfirming(true)}><Undo2 size={14} aria-hidden="true" />{chatText.undoChanges}</Button>}
+    {confirming && <Dialog title={chatText.undoChanges} iconClose close={() => { if (!undoing) setConfirming(false); }}>
+      <p>{chatText.undoConfirm}</p>
+      <div className={styles.undoActions}>
+        <Button size="sm" disabled={undoing} onClick={() => setConfirming(false)}>{chatText.cancelDelete}</Button>
+        <Button size="sm" variant="danger" disabled={undoing} onClick={() => void undo()}>{chatText.undoChanges}</Button>
+      </div>
+    </Dialog>}
     {files.length > 0
       ? <div className={styles.card}>
         <button type="button" className={styles.cardHeader} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
@@ -86,7 +104,7 @@ export function FileChanges({ files, diff }: { files: FileEntry[]; diff: string 
           </li>)}
         </ul>
       </div>
-      : <button ref={triggerRef} type="button" className={styles.summary} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
+      : diff.trim() !== "" && <button ref={triggerRef} type="button" className={styles.summary} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
         <span className={styles.summaryLabel}>{chatText.diff}</span>
         <SummaryCounts {...totals} className={styles.cardTotals} />
         <ChevronRight size={16} aria-hidden="true" className={styles.chevron} />

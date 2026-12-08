@@ -134,9 +134,13 @@ mod plan_task_chat_tests {
         for chat in [&normal, &task, &plan_only] {
             store.save(chat).unwrap();
         }
-        let ids: Vec<String> = store.list().unwrap().into_iter().map(|c| c.id).collect();
+        let ids: Vec<String> = store.search("").unwrap().into_iter().map(|c| c.id).collect();
         assert!(ids.contains(&normal.id) && ids.contains(&plan_only.id));
         assert!(!ids.contains(&task.id));
+        // Search looks into messages too, ignoring case, and still hides plan task chats.
+        let found = store.search("HI").unwrap();
+        assert!(found.iter().any(|c| c.id == normal.id) && !found.iter().any(|c| c.id == task.id));
+        assert!(store.search("không có chữ này").unwrap().is_empty());
         let _ = std::fs::remove_dir_all(directory);
     }
 }
@@ -191,6 +195,8 @@ mod message_model_tests {
             diff: String::new(),
             files: Vec::new(),
             tasks: None,
+            undo: None,
+            checks: None,
             provider: String::new(),
             model: String::new(),
             error: None,

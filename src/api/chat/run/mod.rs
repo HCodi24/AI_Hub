@@ -36,6 +36,7 @@ pub(super) struct Run {
     pub idle_timeout_minutes: u32,
     pub memory_config: MemoryConfig,
     pub files_before: Snapshot,
+    pub tree_before: Option<String>,
 }
 
 impl Run {
@@ -59,6 +60,7 @@ impl Run {
             idle_timeout_minutes,
             memory_config,
             files_before,
+            tree_before,
         } = self;
         let make_event = event_builder(&plan_id, &task_id, &event_provider_id);
         let _job_guard = job_guard;
@@ -188,6 +190,7 @@ impl Run {
             delegated,
             first_turn,
             &files_before,
+            tree_before,
             &memory_config,
             &chat_id,
             request_id,

@@ -33,6 +33,12 @@ pub struct ChatMessage {
     /// Optional MutiS task metadata archived with the assistant reply that completed the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tasks: Option<Vec<Value>>,
+    /// Set when this reply changed files and they can still be put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<crate::features::changes::undo::Undo>,
+    /// Result of the project checks run during this reply (`{ok, unverified, checks}`), for the board in the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Value>,
     /// Provider kind that wrote this assistant reply (e.g. `codex_cli`), for its avatar in the UI.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub provider: String,
@@ -56,6 +62,8 @@ impl ChatMessage {
             diff: String::new(),
             files: Vec::new(),
             tasks: None,
+            undo: None,
+            checks: None,
             provider: provider.into(),
             model,
             error: None,
@@ -73,6 +81,8 @@ impl ChatMessage {
             && self.diff.is_empty()
             && self.files.is_empty()
             && self.tasks.is_none()
+            && self.undo.is_none()
+            && self.checks.is_none()
             && self.error.is_none()
     }
 }

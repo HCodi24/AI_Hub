@@ -37,7 +37,7 @@ pub(super) fn worker_log(line: &str, label: &str) -> String {
 pub(super) fn message(role: &str, content: String) -> ChatMessage {
     ChatMessage {
         debate_id: None, plan_id: None, role: role.into(), content, attachments: Vec::new(), reasoning: String::new(),
-        logs: Vec::new(), diff: String::new(), files: Vec::new(), tasks: None, provider: String::new(), model: String::new(), error: None,
+        logs: Vec::new(), diff: String::new(), files: Vec::new(), tasks: None, undo: None, checks: None, provider: String::new(), model: String::new(), error: None,
     }
 }
 

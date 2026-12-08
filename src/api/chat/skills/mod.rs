@@ -47,7 +47,7 @@ pub(super) async fn expand_message(
         Some(_) => return Ok(None),
         None => inline_skill_names(content),
     };
-    let cli = matches!(provider_kind, "claude_cli" | "codex_cli");
+    let cli = matches!(provider_kind, "claude_cli" | "codex_cli" | "antigravity_cli");
     if names.is_empty() && !cli {
         return Ok(None);
     }

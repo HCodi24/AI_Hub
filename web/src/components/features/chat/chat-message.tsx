@@ -12,6 +12,7 @@ import { AttachmentCard } from "./attachment-card";
 import { ChatActivity } from "./activity/chat-activity";
 import { FileChanges } from "./file_changes/file-changes";
 import { TaskBoardView } from "./task_board/task-board";
+import { CheckBoard } from "./check_board/check-board";
 import { chatPetState } from "@/lib/chat-pet-state";
 import { modelDisplayLabel } from "@/lib/model-display-label";
 import { MessageIdentity } from "./message_ai/message-identity";
@@ -23,7 +24,7 @@ const mutisRoleLabels = new Map([
   ["worker", "Worker"],
   ["checker", "Checker"],
 ]);
-export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean }) {
+export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void }) {
   const user = message.role === "user";
   const knownSkills = useKnownSkills();
   /** Model identity comes only from this message: one chat can mix worker turns with different models. */
@@ -65,7 +66,8 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     </StreamStatus>}
     {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} />}
     {tokenLine && <div className={styles.tokens}>{tokenLine}</div>}
-    <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} /></div>
+    <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} onUndo={message.undo ? onUndo : undefined} /></div>
+    {message.checks && <CheckBoard result={message.checks} onFix={onFix} />}
     {taskBoardEnabled && !(streaming && latest) && message.tasks && <div className={styles.archivedTaskBoard}><TaskBoardView tasks={message.tasks} /></div>}
     {message.error && <div className={styles.error} role="alert">{message.error}</div>}
     {replies}

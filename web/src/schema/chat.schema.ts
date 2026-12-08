@@ -10,12 +10,15 @@ export const TaskRowSchema = z.object({
   checker: z.string().nullish(), checker_model: z.string().nullish(), checker_kind: z.string().nullish(),
   reason: z.string().nullish(),
 });
+export const UndoSchema = z.object({ before: z.string(), after: z.string() });
+export const ChecksSchema = z.object({ ok: z.boolean(), unverified: z.boolean().default(false), checks: z.array(z.object({ name: z.string(), ok: z.boolean(), detail: z.string().default("") })) });
 export const ChatMessageSchema = z.object({
   role: z.enum(["user", "assistant", "system"]), content: z.string(),
   reasoning: z.string().default(""), logs: z.array(z.string()).default([]), diff: z.string().default(""), files: z.array(FileChangeSchema).default([]),
   error: z.string().nullish(), debate_id: z.string().nullish(), plan_id: z.string().nullish(), provider: z.string().default(""),
   model: z.string().default(""),
   tasks: z.array(TaskRowSchema).optional(),
+  undo: UndoSchema.nullish(), checks: ChecksSchema.nullish(),
   attachments: z.array(z.object({ id: z.string(), mime: z.string(), path: z.string().default("") })).default([]),
 });
 export const ChatSummarySchema = z.object({ id: z.string().uuid(), title: z.string(), updated_at: z.number(), dev_chat: z.boolean().default(false), folder: z.string().default("") });
@@ -45,6 +48,7 @@ export const CheckerActivitySchema = z.object({
 export type CheckerActivity = z.infer<typeof CheckerActivitySchema>;
 export const StreamDataSchema = z.object({
   same_message: z.boolean().optional(),
+  undo: UndoSchema.optional(), ok: z.boolean().optional(), unverified: z.boolean().optional(), checks: ChecksSchema.shape.checks.optional(),
   tasks: z.array(TaskRowSchema).optional(),
   checker_activity: CheckerActivitySchema.optional(),
   text: z.string().optional(), message: z.string().optional(), provider_name: z.string().optional(), provider_kind: z.string().optional(), model: z.string().optional(),

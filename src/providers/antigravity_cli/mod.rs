@@ -72,6 +72,11 @@ impl Provider for AntigravityCliProvider {
                 prompt.push_str("Hãy dùng công cụ đọc tệp để xem ảnh trên.");
             }
         }
+        // The skill pointers in the message name folders outside the project.
+        let data = crate::core::paths::data_dir(&crate::config::config_file_path()?)?;
+        for directory in ["builtin-skills", "skills"].map(|name| data.join(name)).iter().filter(|path| path.is_dir()) {
+            args.extend([OsString::from("--add-dir"), directory.as_os_str().to_owned()]);
+        }
         let home = clean_home(&request.provider.id)?;
         if home.join(SIGNED_OUT_FILE).try_exists()? {
             bail!("Hãy đăng nhập lại Antigravity CLI trong MutiS");

@@ -32,6 +32,11 @@ const SWITCHES: { key: BoolKey; numbers?: { key: NumKey; min: number; max: numbe
   { key: "deepseek_agent", numbers: [{ key: "deepseek_max_file_lines", min: 50, max: 5000 }, { key: "deepseek_max_steps", min: 5, max: 40 }] },
   { key: "event_log" },
 ];
+/** One click instead of choosing each switch: how much checking a MutiS run does. */
+const PRESETS = [
+  { key: "presetFast", values: { verify_gate: false, delegate_checker: false } },
+  { key: "presetCareful", values: { verify_gate: true, delegate_checker: true } },
+] as const;
 const modelsOf = (providers: Provider[], id: string) => providers.find(p => p.id === id)?.models || [];
 /** Model options for a select: the provider's models, plus the saved value when it is not in that list so it is never lost. */
 const modelOptions = (models: string[], current: string) => {
@@ -145,6 +150,13 @@ export function MutisTab() {
         <p className={styles.roleNote}>{draft.delegate_checker ? t.mutis.checkerActiveNote : t.mutis.checkerDisabledNote}</p>
       </RoleRow>
     </div>
+    <fieldset className={styles.group}><legend>{t.mutis.preset}</legend>
+      <div className={styles.actions}>{PRESETS.map(preset => {
+        const active = Object.entries(preset.values).every(([key, value]) => draft[key as keyof typeof preset.values] === value);
+        return <Button key={preset.key} type="button" variant={active ? "primary" : undefined} aria-pressed={active} onClick={() => edit(preset.values, true)}>{t.mutis[preset.key]}</Button>;
+      })}</div>
+      <p className={styles.roleNote}>{t.mutis.presetHint}</p>
+    </fieldset>
     <h3>{t.mutis.sharedSettings}</h3>
     <fieldset className={styles.group}><legend>{t.mutis.switches}</legend>
       {SWITCHES.map(item => <div key={item.key} className={styles.switch}>

@@ -59,7 +59,10 @@ pub(crate) fn shared_skill_catalogue(config_path: &Path) -> String {
     let mut catalogue = String::new();
     for name in shared_skill_names(&skills_dir) {
         let file = skills_dir.join(&name).join("SKILL.md");
-        let line = format!("\n- {name}: {}", file.display());
+        let line = match fs::read_to_string(&file).ok().and_then(|text| description(&text)) {
+            Some(when) => format!("\n- {name} ({when}): {}", file.display()),
+            None => format!("\n- {name}: {}", file.display()),
+        };
         if catalogue.len() + line.len() > 8000 {
             break;
         }
@@ -68,7 +71,31 @@ pub(crate) fn shared_skill_catalogue(config_path: &Path) -> String {
     if catalogue.is_empty() {
         return catalogue;
     }
-    format!("Skill trong kho chung của MutiS. Khi cần dùng một skill, hãy đọc SKILL.md và tài nguyên trong cùng thư mục bằng công cụ mà phiên chat cho phép.{catalogue}")
+    format!("Skill trong kho chung của MutiS. Phần trong ngoặc cho biết khi nào dùng; khi yêu cầu khớp, hãy đọc SKILL.md và tài nguyên trong cùng thư mục bằng công cụ mà phiên chat cho phép.{catalogue}")
+}
+
+/// The `description` of a SKILL.md front matter (one line or a `>` / `|` block), cut to 200 characters.
+fn description(markdown: &str) -> Option<String> {
+    let mut lines = markdown.trim_start_matches('\u{feff}').lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    let mut lines = lines.take_while(|line| line.trim() != "---");
+    let first = lines.find_map(|line| line.strip_prefix("description:"))?.trim();
+    let text = if first.is_empty() || first.starts_with(['>', '|']) {
+        lines.take_while(|line| line.starts_with([' ', '\t'])).map(str::trim).collect::<Vec<_>>().join(" ")
+    } else {
+        first.trim_matches(['"', '\'']).to_owned()
+    };
+    (!text.is_empty()).then(|| text.chars().take(200).collect())
+}
+
+#[cfg(test)]
+#[test]
+fn descriptions_are_read_from_the_front_matter_only() {
+    assert_eq!(description("---\nname: a\ndescription: \"Dùng khi X\"\n---\nbody").as_deref(), Some("Dùng khi X"));
+    assert_eq!(description("---\ndescription: >\n  line one\n  line two\nname: a\n---").as_deref(), Some("line one line two"));
+    assert_eq!(description("# a\ndescription: not front matter"), None);
 }
 
 pub(crate) fn remove_shared_skill(config_path: &Path, name: &str) -> Result<()> {

@@ -57,6 +57,7 @@ const DELTA: &str = "delta";
 const REASONING: &str = "reasoning";
 const LOG: &str = "log";
 const DIFF: &str = "diff";
+const CHECKS: &str = "checks";
 const ERROR: &str = "error";
 
 pub(super) fn persist_event(
@@ -165,6 +166,10 @@ pub(super) fn persist_event(
         }
         self::DIFF => {
             message.diff = text.to_owned();
+            true
+        }
+        self::CHECKS => {
+            message.checks = Some(event.data.clone());
             true
         }
         self::ERROR => {

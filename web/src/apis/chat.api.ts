@@ -27,6 +27,8 @@ export type TokenHistorySample = z.output<typeof TokenHistorySchema>[number];
 
 export const chatApi = {
   async list(signal?: AbortSignal) { return parseResponse(z.array(ChatSummarySchema), await http.get("/chats", signal)); },
+  /** Chats whose title or messages contain `query`. */
+  async search(query: string, signal?: AbortSignal) { return parseResponse(z.array(ChatSummarySchema), await http.get(`/chats?q=${encodeURIComponent(query)}`, signal)); },
   async get(id: string, signal?: AbortSignal) { return parseResponse(ChatRecordSchema, await http.get(`/chats/${encodeURIComponent(id)}`, signal)); },
   /** Recorded token snapshots of one chat (latest 500). A malformed body throws instead of becoming []. */
   async tokenHistory(id: string, signal?: AbortSignal) {
@@ -34,6 +36,11 @@ export const chatApi = {
   },
   async approve(id: string, allow: boolean) { await http.request(`/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ allow }) }); },
   async stop(id: string) { await http.request(`/chat/${encodeURIComponent(id)}/stop`, { method: "POST" }); },
+  /** Puts back the files one reply changed; files edited since are reported in `skipped` and left alone. */
+  async undo(id: string, index: number, after: string) {
+    const response = await http.request(`/chats/${encodeURIComponent(id)}/undo`, { method: "POST", body: JSON.stringify({ index, after }) });
+    return parseResponse(z.object({ restored: z.array(z.string()), skipped: z.array(z.string()) }), await response.json());
+  },
   async delete(id: string) { await http.request(`/chats/${encodeURIComponent(id)}`, { method: "DELETE" }); },
   /** Compacts every Codex thread of the chat; `failed` holds the reason of each thread that could not be compacted. */
   async compact(id: string) {

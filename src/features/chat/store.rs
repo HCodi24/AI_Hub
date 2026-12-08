@@ -19,7 +19,10 @@ impl ChatStore {
         self.directory.join(format!("{id}.json"))
     }
 
-    pub fn list(&self) -> Result<Vec<ChatSummary>> {
+    /// Chats whose title or any message contains `query`, ignoring case; an empty query matches all.
+    /// shortcut: reads and scans every chat file per search, add an index if history grows to thousands of chats.
+    pub fn search(&self, query: &str) -> Result<Vec<ChatSummary>> {
+        let query = query.trim().to_lowercase();
         if !self.directory.exists() {
             return Ok(Vec::new());
         }
@@ -42,6 +45,10 @@ impl ChatStore {
             };
             if let Ok(chat) = serde_json::from_str::<ChatRecord>(&content) {
                 if chat.plan_task_of.is_some() {
+                    continue;
+                }
+                let hit = |text: &str| text.to_lowercase().contains(&query);
+                if !query.is_empty() && !hit(&chat.title) && !chat.messages.iter().any(|message| hit(&message.content)) {
                     continue;
                 }
                 chats.push(ChatSummary {

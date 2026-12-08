@@ -127,6 +127,8 @@ impl DelegateProvider {
         let _ = drain.await;
         let state = if report.unverified { "NOT VERIFIED (no check command for this project)" } else if report.ok { "OK" } else { "FAILED" };
         let _ = events.send(ProviderEvent::text("log", format!("Kiểm tra dự án: {state}"))).await;
+        let board = serde_json::json!({"ok": report.ok, "unverified": report.unverified, "checks": report.checks});
+        let _ = events.send(ProviderEvent { name: "checks", data: board }).await;
         Some(format!("Project checks, run once after all tasks of this round: {state}\n{}\n\n", report.summary_lines.join("\n")))
     }
 }

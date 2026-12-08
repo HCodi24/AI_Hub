@@ -60,6 +60,8 @@ pub(super) async fn run_turn(
             diff: String::new(),
             files: Vec::new(),
             tasks: None,
+            undo: None,
+            checks: None,
             provider: String::new(),
             model: String::new(),
             error: None,

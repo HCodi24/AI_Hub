@@ -62,6 +62,7 @@ pub(super) async fn start(
     mutis_config: MutisConfig,
     memory_config: MemoryConfig,
     files_before: Snapshot,
+    tree_before: Option<String>,
     rotated: Vec<(String, u64)>,
     token_budget: u64,
     chat_id: String,
@@ -157,6 +158,7 @@ pub(super) async fn start(
             idle_timeout_minutes,
             memory_config,
             files_before,
+            tree_before,
         }
         .run(),
     );

@@ -86,6 +86,8 @@ export const settingsText = {
   },
   mutis: {
     sharedSettings: "Cài đặt dùng chung",
+    preset: "Mức kiểm tra", presetFast: "Nhanh", presetCareful: "Cẩn thận",
+    presetHint: "Nhanh: worker làm xong là trả kết quả. Cẩn thận: chạy kiểm tra dự án và có người kiểm tra độc lập (chậm và tốn token hơn). Vẫn chỉnh được từng công tắc bên dưới.",
     taskBoard: "Hiện bảng tiến độ các task khi MutiS giao việc", enabled: "Bật MutiS", role: "Vai trò", checkerRole: "Checker",
     leadRole: "Lead", workerRole: "Worker", workerCount: "Số worker", permission: chatText.permission,
     permissions: { read: chatText.read, write: chatText.write, full: chatText.full },

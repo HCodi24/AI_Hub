@@ -177,6 +177,8 @@ pub async fn start_diagnosis(state: &AppState) -> Result<DiagnosisRun, Diagnosis
             diff: String::new(),
             files: Vec::new(),
             tasks: None,
+            undo: None,
+            checks: None,
             provider: String::new(),
             model: String::new(),
             error: None,

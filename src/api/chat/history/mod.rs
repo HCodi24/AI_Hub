@@ -145,10 +145,60 @@ pub(crate) async fn compact_chat(
     Ok(Json(CompactResponse { compacted, failed }))
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct ChatSearch {
+    #[serde(default)]
+    q: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct UndoRequest {
+    index: usize,
+    /// The `after` tree the user saw, so a chat changed in the meantime is not undone by position alone.
+    after: String,
+}
+
+/// The "Hoàn tác" button of one reply. Never while the chat is running.
+pub(crate) async fn undo_changes(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+    Json(input): Json<UndoRequest>,
+) -> ApiResult<Json<crate::features::changes::undo::Restored>> {
+    check_chat_id(&chat_id, "chat_id không hợp lệ")?;
+    // Held until the record is saved, so no run of this chat starts in between.
+    let running = state.running.lock().await;
+    if running.contains_key(&chat_id) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Chat đang chạy; đợi xong rồi hoàn tác"));
+    }
+    let unreadable = || ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không thể đọc lịch sử chat");
+    let mut record = state
+        .chats
+        .get(&chat_id)
+        .map_err(|_| unreadable())?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy chat"))?;
+    let folder = std::path::PathBuf::from(&record.folder);
+    let message = record
+        .messages
+        .get_mut(input.index)
+        .filter(|message| message.undo.as_ref().is_some_and(|undo| undo.after == input.after))
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "Lượt này không còn hoàn tác được; hãy mở lại chat"))?;
+    let undo = message.undo.take().ok_or_else(unreadable)?;
+    let report = crate::features::changes::undo::restore(&state.config_path, &folder, &undo)
+        .await
+        .map_err(|error| ApiError::new(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
+    state
+        .chats
+        .save(&record)
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không thể lưu lịch sử chat"))?;
+    drop(running);
+    Ok(Json(report))
+}
+
 pub(crate) async fn list_chats(
     State(state): State<AppState>,
+    axum::extract::Query(search): axum::extract::Query<ChatSearch>,
 ) -> ApiResult<Json<Vec<chat::ChatSummary>>> {
-    state.chats.list().map(Json).map_err(|_| {
+    state.chats.search(&search.q).map(Json).map_err(|_| {
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Không thể liệt kê lịch sử chat",

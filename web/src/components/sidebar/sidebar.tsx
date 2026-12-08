@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2 } from "lucide-react";
+import { chatApi } from "@/apis/chat.api";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
 import { useCardStore } from "@/components/features/chat/card-store";
@@ -97,9 +98,22 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const preferences = useRef<HTMLDetailsElement>(null);
   const history = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  // Titles filter at once; matches inside messages come from the server once typing pauses.
+  const [contentHits, setContentHits] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setContentHits(new Set());
+    const text = query.trim();
+    if (text.length < 2) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      // A failed search keeps the title matches.
+      chatApi.search(text, abort.signal).then(found => setContentHits(new Set(found.map(chat => chat.id)))).catch(() => {});
+    }, 250);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [query]);
   const savedChatIds = new Set(chats.map(chat => chat.id));
   const filteredChats = [...runningChats.filter(chat => !savedChatIds.has(chat.id)), ...chats]
-    .filter(chat => chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    .filter(chat => chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) || contentHits.has(chat.id));
   const menuChat = chatMenu && filteredChats.find(chat =>
     chat.id === chatMenu.chatId && (query.trim() || !closed.has(chat.folder)));
   const menuChatVisible = Boolean(menuChat);

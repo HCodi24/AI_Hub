@@ -22,6 +22,6 @@ fn plain_chats_use_separate_stable_runtime_folders_and_keep_empty_project() {
     let store = chat::ChatStore::new(root.join("chats"));
     store.save(&chat::new_record(&request)).unwrap();
     assert_eq!(store.get(&id).unwrap().unwrap().folder, "");
-    assert_eq!(store.list().unwrap()[0].folder, "");
+    assert_eq!(store.search("").unwrap()[0].folder, "");
     std::fs::remove_dir_all(root).unwrap();
 }

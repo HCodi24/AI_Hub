@@ -189,6 +189,8 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
     if (event === "memory") message.logs = [...message.logs, [data.scope, data.status, data.action].filter(Boolean).join(" · ")];
     if (event === "diff") message.diff = data.text || "";
     if (event === "files") message.files = data.files || [];
+    if (event === "undo") message.undo = data.undo;
+    if (event === "checks") message.checks = { ok: Boolean(data.ok), unverified: Boolean(data.unverified), checks: data.checks || [] };
     if (event === "error") message.error = data.text;
     messages[messages.length - 1] = message;
     return { messages };

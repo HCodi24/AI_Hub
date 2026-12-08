@@ -29,6 +29,7 @@ pub(super) async fn finish(
     delegated: bool,
     first_turn: usize,
     files_before: &Snapshot,
+    tree_before: Option<String>,
     memory_config: &MemoryConfig,
     chat_id: &str,
     request_id: Uuid,
@@ -57,6 +58,7 @@ pub(super) async fn finish(
         let _ = sse_sender.send(chat::sse_event("error", &event.data)).await;
     }
     let files = finish_files(record, sse_sender, files_before).await;
+    finish_undo(record, sse_sender, task_state, tree_before).await;
     finish_task_snapshot(record, sse_sender, task_snapshot).await;
     let memory_logs = apply_memory(
         record,
@@ -122,6 +124,23 @@ async fn finish_files(
         }
     }
     files
+}
+
+async fn finish_undo(
+    record: &mut ChatRecord,
+    sse_sender: &SseSender,
+    task_state: &AppState,
+    tree_before: Option<String>,
+) {
+    let Some(before) = tree_before else { return };
+    let folder = std::path::Path::new(&record.folder);
+    let after = crate::features::changes::undo::capture(&task_state.config_path, folder).await;
+    let Some(after) = after.filter(|after| *after != before) else { return };
+    if let Some(message) = record.messages.last_mut() {
+        let undo = crate::features::changes::undo::Undo { before, after };
+        let _ = sse_sender.send(chat::sse_event("undo", &json!({ "undo": undo }))).await;
+        message.undo = Some(undo);
+    }
 }
 
 async fn finish_task_snapshot(

@@ -115,6 +115,12 @@ pub(crate) async fn chat_handler(
     } else {
         crate::features::changes::snapshot(std::path::Path::new(&folder)).await
     };
+    let may_write = !plain_chat && agent.unwrap_or(request.permission) != crate::chat::Permission::Read;
+    let tree_before = if may_write {
+        crate::features::changes::undo::capture(&state.config_path, std::path::Path::new(&folder)).await
+    } else {
+        None
+    };
     let mut provider_request = ProviderRequest {
         provider: provider_config,
         model: request.model,
@@ -203,6 +209,7 @@ pub(crate) async fn chat_handler(
         mutis_config,
         memory_config,
         files_before,
+        tree_before,
         rotated,
         token_budget,
         request.chat_id,
