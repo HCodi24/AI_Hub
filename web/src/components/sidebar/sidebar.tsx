@@ -243,8 +243,9 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
             return <section key={folder} className={styles.group}>
               <button className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
                 onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
+                <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
                 {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span></button>
+              </button>
               {open && items.map((chat) => <div key={chat.id}>
                 <div className={styles.chatRow} data-active={chat.id === id || undefined} onContextMenu={event => {
                   event.preventDefault();

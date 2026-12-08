@@ -19,11 +19,11 @@
 .railButton.active { background: var(--sidebar-hover); color: var(--text); }
 .sidebar button:hover:enabled, .profile:hover { background: var(--sidebar-hover); }
 .content { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 20px 12px 12px; margin-top: var(--workspace-top, 12px); border-top: 1px solid var(--sidebar-line); border-left: 1px solid var(--sidebar-line); border-radius: 20px 0 0 0; background: var(--sidebar-panel); }
-.brand { display: flex; align-items: center; gap: 4px; margin-bottom: 20px; padding-left: 8px; }
+.brand { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; padding-left: 8px; }
 .brand strong { flex: 1; font-size: var(--font-20); font-weight: 600; letter-spacing: -.025em; }
 .brand button { color: var(--muted); }
-.newChat { justify-content: flex-start; gap: 12px; border: 0; background: transparent; min-height: 44px; text-align: left; padding: 10px 8px; font-size: var(--font-16); }
-.newChat > svg { flex-shrink: 0; transform: translateY(-6px); }
+.newChat { justify-content: flex-start; align-items: center; gap: 12px; border: 0; background: transparent; min-height: 44px; text-align: left; padding: 10px 8px; font-size: var(--font-16); }
+.newChat > svg { flex-shrink: 0; }
 .sidebar h2 { margin: 28px 8px 12px; color: var(--muted); font-size: var(--font-14); font-weight: 600; }
 .search { width: 100%; margin-top: 12px; background: var(--sidebar-rail); border-color: var(--sidebar-line); }
 .history { flex: 1; overflow-y: auto; min-height: 0; margin-right: -12px; padding-right: 12px; }
@@ -31,8 +31,11 @@
 .history p { color: var(--muted); padding: 0 8px; font-size: var(--font-14); }
 .history button { display: flex; justify-content: flex-start; width: 100%; min-height: 44px; border: 0; background: transparent; text-align: left; padding: 10px 8px; margin-bottom: 2px; border-radius: 8px; }
 .history button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.history .groupHead { min-height: 36px; gap: 6px; align-items: center; padding: 6px 8px; color: var(--muted); font-size: var(--font-14); font-weight: 550; }
-.history .chatItem { padding-left: 30px; }
+.history .groupHead { min-height: 36px; gap: 6px; align-items: center; padding: 6px 8px 6px 4px; color: var(--muted); font-size: var(--font-14); font-weight: 550; }
+.history .groupHead > span { min-width: 0; }
+.history .groupHead > svg { flex-shrink: 0; }
+.history .groupHead > svg:last-child { margin-inline-start: auto; }
+.history .chatItem { padding-left: 20px; }
 .history button[aria-current] { background: var(--sidebar-hover); font-weight: 550; }
 .chatRow { display: flex; align-items: center; border-radius: 8px; margin-bottom: 2px; }
 .chatRow[data-active], .chatRow:hover, .chatRow:focus-within { background: var(--sidebar-hover); }

@@ -16,7 +16,7 @@
   transform-origin: top left;
   animation: menuAppear 120ms ease-out;
 }
-.item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--radius-small); background: transparent; color: inherit; font-size: var(--font-14); text-align: left; cursor: pointer; }
+.item { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--radius-small); background: transparent; color: inherit; font-size: var(--font-14); text-align: left; cursor: pointer; }
 .item:enabled:hover, .item:focus-visible { background: var(--color-muted); }
 .item[data-danger] { color: var(--danger); }
 .item:disabled { opacity: .5; cursor: default; }
