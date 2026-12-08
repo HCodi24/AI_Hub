@@ -20,9 +20,9 @@ pub(crate) fn writes(command: &str) -> bool {
         "clear-content", "tee-object", "mkdir", "rmdir", "del ", "rm ", "mv ", "cp ", "touch ", "tee ", "sed -i", "git add", "git commit",
         "git checkout", "npm install", "pip install"];
     if c.contains('>') || WORDS.iter().any(|word| c.contains(word)) { return true; }
-    c.split(|ch| matches!(ch, ';' | '|' | '&' | '\n')).map(str::trim).filter(|step| !step.is_empty()).any(|step| {
-        let mut words = step.trim_start_matches(|ch| matches!(ch, '(' | '$' | '"' | '\'')).split_whitespace();
-        let first = words.next().unwrap_or("").trim_end_matches(|ch| matches!(ch, '"' | '\'' | ')'));
+    c.split([';', '|', '&', '\n']).map(str::trim).filter(|step| !step.is_empty()).any(|step| {
+        let mut words = step.trim_start_matches(['(', '$', '"', '\'']).split_whitespace();
+        let first = words.next().unwrap_or("").trim_end_matches(['"', '\'', ')']);
         let first = first.rsplit(['\\', '/']).next().unwrap_or(first);
         let first = first.strip_suffix(".exe").unwrap_or(first);
         !READ_ONLY.contains(&first) || (first == "git" && !words.next().is_some_and(|sub| READ_ONLY_GIT.contains(&sub)))

@@ -158,8 +158,7 @@ fn rejects_retry_attempts_outside_the_limit() {
 
 #[test]
 fn rejects_an_unknown_provider_id() {
-    let mut value = config::MutisConfig::default();
-    value.lead = role("missing", "model", "default");
+    let value = config::MutisConfig { lead: role("missing", "model", "default"), ..Default::default() };
     assert_eq!(validate(&value, &["known".into()]), Err("Nguồn AI không tồn tại"));
 }
 

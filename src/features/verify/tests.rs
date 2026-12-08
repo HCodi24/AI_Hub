@@ -7,8 +7,7 @@ use super::{
 use tokio::process::Command;
 #[test]
 fn saved_command_wins_over_global_and_blank_falls_back() {
-    let mut mutis = crate::config::MutisConfig::default();
-    mutis.verify_command = "global".into();
+    let mut mutis = crate::config::MutisConfig { verify_command: "global".into(), ..Default::default() };
     let folder = Path::new("C:/Work/App/");
     assert_eq!(command_for(&mutis, folder), "global");
     mutis.verify_commands.insert(folder_key(folder), "npm test".into());
@@ -50,6 +49,23 @@ fn auto_detect_cargo_commands_are_ordered() {
     let commands = detect(&root);
     assert_eq!(commands[0].1, "cargo build --offline");
     assert_eq!(commands[1].1, "cargo test --offline");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+#[test]
+fn auto_detect_includes_other_languages_in_subfolders() {
+    let root = std::env::temp_dir().join(format!("ai-hub-multi-verify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["web", "node_modules/dep", "member"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
+    std::fs::write(root.join("member/Cargo.toml"), "[package]").unwrap();
+    std::fs::write(root.join("web/package.json"), r#"{"scripts":{"lint":"x","dev":"y"}}"#).unwrap();
+    std::fs::write(root.join("node_modules/package.json"), r#"{"scripts":{"test":"x"}}"#).unwrap();
+    let commands: Vec<String> = detect(&root).into_iter().map(|(_, command)| command).collect();
+    assert_eq!(commands[0], "cargo build --offline");
+    assert!(commands.contains(&"cd \"web\" && npm run -s lint".to_owned()), "{commands:?}");
+    assert!(!commands.iter().any(|c| c.contains("member") || c.contains("node_modules") || c.contains(" dev")), "{commands:?}");
     std::fs::remove_dir_all(&root).unwrap();
 }
 #[test]

@@ -8,15 +8,16 @@ pub const NOTE: &str = concat!(
 );
 
 /// The prompt of one check. The working tree may already hold later tasks' edits, so the diff is the evidence.
+#[allow(clippy::too_many_arguments)]
 pub fn prompt(title: &str, files: &[String], acceptance: &[String], summary: &str, diff: &str, commands: &[String], app_rules: bool, own_rules: &str) -> String {
     let criteria = if acceptance.is_empty() { "- (none given: judge by the title)".to_owned() } else { acceptance.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n") };
-    // The worker cannot run commands, so running the tests is this checker's job.
+    // The worker only tries its own files, so running the project's tests is this checker's job.
     let testing = if !app_rules {
         String::new()
     } else if commands.is_empty() {
-        "The worker cannot run commands: you run the tests. Find the project's own test, type-check or build commands (package.json scripts, scripts/, Cargo.toml) and run the ones that cover this diff.".to_owned()
+        "The worker did not run the project's checks: you run the tests. Find the project's own test, type-check or build commands (package.json scripts, scripts/, Cargo.toml) and run the ones that cover this diff.".to_owned()
     } else {
-        format!("The worker cannot run commands: you run the tests. Run the project's check command(s) from the project folder:\n{}", commands.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n"))
+        format!("The worker did not run the project's checks: you run the tests. Run the project's check command(s) from the project folder:\n{}", commands.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n"))
     };
     let own = if own_rules.trim().is_empty() { String::new() } else { format!("Rules from the user for this check:\n{}\n\n", own_rules.trim()) };
     let prompt = format!(
@@ -24,7 +25,7 @@ pub fn prompt(title: &str, files: &[String], acceptance: &[String], summary: &st
             "You are an independent checker. Judge ONE finished task against its acceptance criteria, the diff below and the real test results.\n",
             "The working tree may already contain edits of later tasks: base your verdict on the diff; read files only for context. You cannot and must not edit any file: run only commands that check (tests, type checks, linters).\n",
             "{testing}\n",
-            "A failing check that this diff causes is a high issue. If a command cannot run (missing tool, no permission), say so in notes: that alone is not a FAIL.\n\n",
+            "A failing check that this diff causes is a high issue. A logic change with no test, in a project that has tests, is a medium issue. If a command cannot run (missing tool, no permission), say so in notes: that alone is not a FAIL.\n\n",
             "Task: {title}\nFiles: {files}\nAcceptance criteria:\n{criteria}\n\nWorker summary:\n{summary}\n\nDiff of this task:\n{diff}\n\n",
             "Reply with ONLY this JSON: {{\"verdict\":\"PASS\" or \"FAIL\",\"issues\":[{{\"severity\":\"high|medium|low\",\"file\":\"\",\"problem\":\"\",\"fix\":\"\"}}],\"notes\":\"\"}}. ",
             "Use high or medium only for a defect that makes the task fail its acceptance criteria; use low for style or optional improvements.\n",

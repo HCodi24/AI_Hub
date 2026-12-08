@@ -173,6 +173,7 @@ async fn spawn_child(
     Ok(Some(child))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn read_stdout(
     stdout: &mut Lines<BufReader<ChildStdout>>,
     child: &mut Child,

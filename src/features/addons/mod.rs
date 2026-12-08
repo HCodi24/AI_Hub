@@ -14,7 +14,7 @@ pub use paths::valid_name;
 pub(crate) use paths::{safe_component, valid_skill_name};
 pub use skills::{install_checkout_skill, SkillInstall};
 pub(crate) use skills::{
-    load_skill, remove_shared_skill, shared_skill_catalogue, shared_skills_dir,
+    builtin_skill_catalogue, load_skill, remove_shared_skill, shared_skill_catalogue, shared_skills_dir,
 };
 
 #[cfg(test)]

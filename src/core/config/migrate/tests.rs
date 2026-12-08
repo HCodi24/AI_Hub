@@ -146,3 +146,12 @@ fn legacy_agent_without_a_matching_parent_is_converted_in_place() {
     assert!(own.agent_capable);
     assert_eq!(own.api_key, "sk-own");
 }
+
+#[test]
+fn the_previous_default_worker_rules_gain_the_write_tests_rule() {
+    use crate::core::rule::{bounded_checks, keep_features, report_unfinished, utf8, write_tests};
+    let mut config = Config::seeded();
+    config.mutis.worker_rules = [utf8::RULE, keep_features::RULE, report_unfinished::RULE, bounded_checks::RULE].join("\n");
+    super::migrate_mutis(&mut config);
+    assert!(config.mutis.worker_rules.contains(write_tests::RULE));
+}

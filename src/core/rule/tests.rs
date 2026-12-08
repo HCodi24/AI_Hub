@@ -10,6 +10,7 @@ fn worker_defaults_lists_only_the_worker_rules_in_order() {
             keep_features::RULE,
             report_unfinished::RULE,
             bounded_checks::RULE,
+            write_tests::RULE,
         ]
     );
     assert!(!defaults.contains(english_rules::RULE));

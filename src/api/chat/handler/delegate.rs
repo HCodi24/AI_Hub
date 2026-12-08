@@ -90,6 +90,7 @@ fn role_permission(value: &str) -> chat::Permission {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn build_provider(
     state: &AppState,
     lead_kind: &str,

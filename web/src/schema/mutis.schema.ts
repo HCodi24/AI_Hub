@@ -23,7 +23,7 @@ export const MutisSchema = z.object({
     checker_rules: z.string().default(""),
     lead_app_rules: z.boolean().default(true),
     checker_app_rules: z.boolean().default(true),
-    verify_gate: z.boolean().default(false),
+    verify_gate: z.boolean().default(true),
     auto_review: z.boolean().default(false),
     auto_fix: z.boolean().default(false),
     fix_rounds_max: z.number().default(2),

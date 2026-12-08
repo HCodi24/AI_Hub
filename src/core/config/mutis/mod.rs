@@ -43,7 +43,7 @@ pub struct MutisConfig {
     /// Model for the judge (a SECOND, fresh Claude Code session). Empty = same model as the Claude debater.
     #[serde(default)]
     pub debate_judge_model: String,
-    #[serde(default)]
+    #[serde(default = "default_enabled")]
     pub verify_gate: bool,
     #[serde(default)]
     pub verify_command: String,
@@ -109,7 +109,7 @@ impl Default for MutisConfig {
             deepseek_max_steps: default_deepseek_max_steps(),
             debate_rounds: default_debate_rounds(),
             debate_judge_model: String::new(),
-            verify_gate: false,
+            verify_gate: default_enabled(),
             verify_command: String::new(),
             verify_commands: Default::default(),
             verify_ignore: default_verify_ignore(),

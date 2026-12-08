@@ -66,7 +66,7 @@ pub(crate) async fn frozen_now(provider: &ProviderConfig) -> Option<String> {
 /// Known windows, none spent. No windows (an API source, or a read that failed) proves nothing.
 fn has_room(windows: &[LimitWindow]) -> bool {
     windows.iter().any(|w| w.used_percent.is_some())
-        && windows.iter().all(|w| w.status != "rejected" && w.used_percent.map_or(true, |used| used < 100.0))
+        && windows.iter().all(|w| w.status != "rejected" && w.used_percent.is_none_or(|used| used < 100.0))
 }
 
 pub(crate) async fn read(provider: &ProviderConfig, ask_anthropic: bool) -> Limits {

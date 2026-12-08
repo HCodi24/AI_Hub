@@ -47,5 +47,10 @@ async fn cli_sources_expand_the_same_skill_and_pass_through_other_slash_commands
         .unwrap();
     assert!(catalogue.contains("SKILL.md"));
     assert!(!catalogue.contains(markdown));
+    // Built-in skills are offered without a `/name`: the message points at the index, and the files exist.
+    let index = catalogue.split(['«', '»']).find(|part| part.ends_with("index.md")).unwrap();
+    assert!(std::fs::read_to_string(index).unwrap().contains("api-test/SKILL.md"));
+    let skill = std::path::Path::new(index).with_file_name("api-test").join("SKILL.md");
+    assert!(std::fs::read_to_string(skill).unwrap().contains("# /api-test"));
     std::fs::remove_dir_all(root).unwrap();
 }

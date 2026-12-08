@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 type SseSender = mpsc::Sender<axum::response::sse::Event>;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn finish(
     record: &mut ChatRecord,
     sse_sender: &SseSender,
@@ -160,6 +161,7 @@ async fn finish_task_snapshot(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_memory(
     record: &mut ChatRecord,
     sse_sender: &SseSender,

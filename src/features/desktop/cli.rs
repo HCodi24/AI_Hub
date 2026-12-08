@@ -856,6 +856,7 @@ fn parse_type_args(args: &[String]) -> Result<CliCommand, String> {
 }
 
 /// One positional value plus an optional `--ref REF --snapshot ID` target (or `--find` for `type`), shared by `type` and `press`.
+#[allow(clippy::type_complexity)]
 fn parse_value_and_target(
     name: &str,
     args: &[String],

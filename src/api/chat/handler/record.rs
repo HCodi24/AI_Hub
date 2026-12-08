@@ -18,6 +18,7 @@ pub(super) fn avatar_source(provider: &crate::config::ProviderConfig, model: &st
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn save_and_register(
     state: &AppState,
     request: &ChatRequest,

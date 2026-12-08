@@ -124,3 +124,16 @@ fn edits_pass_and_other_requests_are_left_to_the_caller() {
     assert_eq!(decision(&Verdict::Allow)["decision"], "accept");
     assert_eq!(decision(&Verdict::Deny(vec![]))["decision"], "decline");
 }
+
+/// The built-in skill index is named in the app's message, so Codex may read it and the skills beside it, outside the project.
+#[test]
+fn the_skill_index_named_in_the_message_opens_its_folder_only() {
+    let g = gate(&[r"đọc mục lục«C:\Users\me\AppData\Roaming\ai-hub\builtin-skills\index.md» để biết skill"]);
+    for command in [
+        r"Get-Content C:\Users\me\AppData\Roaming\ai-hub\builtin-skills\index.md",
+        r"Get-Content 'C:\Users\me\AppData\Roaming\ai-hub\builtin-skills\api-test\SKILL.md'",
+    ] {
+        assert!(denied(&g, command).is_empty(), "{command}");
+    }
+    assert_eq!(denied(&g, r"Get-Content C:\Users\me\AppData\Roaming\ai-hub\config.json").len(), 1);
+}

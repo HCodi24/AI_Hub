@@ -104,6 +104,7 @@ fn append(path: &Path, snapshot: &TokenSnapshot, complete_len: u64) -> Result<()
     }
     let mut file = fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(path)

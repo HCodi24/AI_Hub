@@ -195,10 +195,11 @@ async fn two_independent_tasks_run_at_once_on_the_two_worker_slots() {
     let (fake, _, _) = run(Fake { worker_slots: 2, checker: true, ..Default::default() }, tasks()).await;
     assert_eq!(fake.peak.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(*fake.slots.lock().unwrap(), [("A".to_string(), Actor::Worker(0)), ("B".to_string(), Actor::Worker(1))]);
-    let boards = fake.boards.lock().unwrap();
-    let coding = boards.iter().flat_map(|rows| rows.iter()).find(|row| row.title == "B" && row.state == "coding").unwrap();
-    assert_eq!(coding.actor.as_deref(), Some("Worker 2"));
-    drop(boards);
+    {
+        let boards = fake.boards.lock().unwrap();
+        let coding = boards.iter().flat_map(|rows| rows.iter()).find(|row| row.title == "B" && row.state == "coding").unwrap();
+        assert_eq!(coding.actor.as_deref(), Some("Worker 2"));
+    }
     // No second slot: one after another.
     let (fake, _, _) = run(Fake { checker: true, ..Default::default() }, tasks()).await;
     assert_eq!(fake.peak.load(std::sync::atomic::Ordering::SeqCst), 1);

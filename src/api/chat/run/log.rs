@@ -1,5 +1,6 @@
 use crate::mutis::Event;
 
+#[allow(clippy::type_complexity)]
 pub(super) fn event_builder<'a>(
     plan_id: &'a Option<String>,
     task_id: &'a Option<String>,

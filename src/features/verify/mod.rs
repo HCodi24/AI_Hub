@@ -36,7 +36,7 @@ pub struct ResultReport {
     pub unverified: bool,
 }
 
-const UNVERIFIED: &str = "Không có lệnh kiểm tra cho thư mục này: chưa kiểm tra được (cần scripts/verify.ps1, Cargo.toml, package.json hoặc lệnh trong Cài đặt)";
+const UNVERIFIED: &str = "Không có lệnh kiểm tra cho thư mục này: chưa kiểm tra được (cần scripts/verify.ps1, tệp dự án như Cargo.toml, package.json, go.mod, pom.xml, hoặc lệnh trong Cài đặt)";
 
 pub async fn run(
     folder: &Path,

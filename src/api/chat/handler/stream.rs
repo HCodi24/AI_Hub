@@ -46,6 +46,7 @@ pub(super) fn status_role(
     .find_map(|(role, configured_id)| (configured_id == provider_id).then_some(role))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn start(
     state: AppState,
     provider: Box<dyn providers::Provider>,

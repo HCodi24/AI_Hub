@@ -95,10 +95,12 @@ pub(super) fn migrate_mutis(config: &mut Config) {
         "{previous_english_rules}\n{}",
         crate::core::rule::english_rules::RULE
     );
+    let previous_bounded_rules = format!("{previous_english_rules}\n{}", crate::core::rule::bounded_checks::RULE);
     let saved_rules = config.mutis.worker_rules.replace("\r\n", "\n");
     if saved_rules.trim() == LEGACY_WORKER_RULES
         || saved_rules.trim() == previous_english_rules
         || saved_rules.trim() == previous_global_english_rule
+        || saved_rules.trim() == previous_bounded_rules
     {
         config.mutis.worker_rules = crate::core::rule::worker_defaults();
     }

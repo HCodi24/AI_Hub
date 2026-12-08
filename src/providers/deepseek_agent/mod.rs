@@ -173,7 +173,7 @@ impl Provider for DeepSeekAgentProvider {
             let msg = &value["choices"][0]["message"];
             let finish_reason = value["choices"][0]["finish_reason"].as_str().unwrap_or("");
             // Reasoning tokens count toward the host's output cap: a long think can still end the reply with no content and no tool call.
-            let empty_reply = msg.is_null() || (msg["tool_calls"].as_array().map_or(true, Vec::is_empty) && strip_dsml(msg["content"].as_str().unwrap_or_default()).is_empty());
+            let empty_reply = msg.is_null() || (msg["tool_calls"].as_array().is_none_or(Vec::is_empty) && strip_dsml(msg["content"].as_str().unwrap_or_default()).is_empty());
             if empty_reply && finish_reason == "length" && !cut_off {
                 cut_off = true;
                 messages.push(json!({"role":"user","content":"Your last reply was cut off while thinking. Think briefly, then make the next tool call or answer."}));

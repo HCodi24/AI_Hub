@@ -99,6 +99,7 @@ pub(super) fn add_question_rules(request: &mut ProviderRequest) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_rules(
     provider_request: &mut ProviderRequest,
     provider_sender: &mpsc::Sender<ProviderEvent>,

@@ -25,12 +25,8 @@ pub fn import_cli_auth(destination: &Path) -> Result<()> {
 
 pub(super) fn filtered_auth(value: &serde_json::Value) -> Result<serde_json::Value> {
     let tokens = &value["tokens"];
-    if !tokens["access_token"]
-        .as_str()
-        .is_some_and(|s| !s.is_empty())
-        || !tokens["refresh_token"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty())
+    if tokens["access_token"].as_str().is_none_or(str::is_empty)
+        || tokens["refresh_token"].as_str().is_none_or(str::is_empty)
     {
         bail!("CLI chưa có đăng nhập ChatGPT có thể dùng lại; hãy đăng nhập qua web");
     }

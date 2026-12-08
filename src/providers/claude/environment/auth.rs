@@ -25,10 +25,8 @@ pub fn import_auth_file(source: &Path, destination: &Path) -> Result<()> {
 
 pub(super) fn filtered_auth(value: &Value) -> Result<Value> {
     let oauth = &value["claudeAiOauth"];
-    if !oauth["accessToken"].as_str().is_some_and(|s| !s.is_empty())
-        || !oauth["refreshToken"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty())
+    if oauth["accessToken"].as_str().is_none_or(str::is_empty)
+        || oauth["refreshToken"].as_str().is_none_or(str::is_empty)
     {
         bail!("Claude CLI chưa có đăng nhập có thể dùng lại; hãy đăng nhập qua web");
     }

@@ -44,10 +44,12 @@ struct Round<'a, B: Backend> {
 
 impl<B: Backend> Round<'_, B> {
     /// Updates one row of the board (rows are keyed by the task title) and shows the board.
+    #[allow(clippy::too_many_arguments)]
     async fn mark(&mut self, title: &str, state: &'static str, attempt: usize, check: Option<&'static str>, actor: Option<Actor>, model: Option<String>, checker: Option<Actor>, checker_model: Option<String>) {
         self.mark_reason(title, state, attempt, check, actor, model, checker, checker_model, None).await;
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn mark_reason(&mut self, title: &str, state: &'static str, attempt: usize, check: Option<&'static str>, actor: Option<Actor>, model: Option<String>, checker: Option<Actor>, checker_model: Option<String>, reason: Option<String>) {
         let wanted = key(title);
         if let Some(row) = self.rows.iter_mut().find(|row| key(&row.title) == wanted) {

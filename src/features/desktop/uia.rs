@@ -628,6 +628,7 @@ fn init_worker_context() -> DesktopResult<UiaWorkerContext> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_window_elements(
     ctx: &UiaWorkerContext,
     hwnd_raw: isize,

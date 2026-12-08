@@ -9,6 +9,7 @@ use std::path::Path;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn open(
     client: &mut Client,
     request: &mut ProviderRequest,

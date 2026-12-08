@@ -14,6 +14,7 @@ pub(super) use copy::copy_checkout_dir;
 pub use install::install_checkout_skill;
 pub(crate) use load::load_skill;
 pub(super) use shared::shared_skill_names;
+pub(crate) use builtin::builtin_skill_catalogue;
 pub(crate) use shared::{remove_shared_skill, shared_skill_catalogue, shared_skills_dir};
 pub(super) use swap::swap_into_place;
 

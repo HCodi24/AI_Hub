@@ -13,6 +13,7 @@ pub mod project_guides;
 pub mod report_unfinished;
 pub mod stay_in_folder;
 pub mod utf8;
+pub mod write_tests;
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub fn worker_defaults() -> String {
         keep_features::RULE,
         report_unfinished::RULE,
         bounded_checks::RULE,
+        write_tests::RULE,
     ]
     .join("\n")
 }

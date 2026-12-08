@@ -67,7 +67,10 @@ pub(super) async fn expand_message(
         if leading || !cli {
             return Ok(String::new());
         }
-        Ok(addons::shared_skill_catalogue(&config_path))
+        let catalogues = [addons::builtin_skill_catalogue(&config_path), addons::shared_skill_catalogue(&config_path)];
+        Ok(catalogues.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("
+
+"))
     })
     .await
     .map_err(|error| {
