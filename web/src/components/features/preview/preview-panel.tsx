@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { FlaskConical, Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
 import { z } from "zod";
+import { useStore } from "zustand";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { devApi } from "@/apis/dev.api";
 import { demoApi } from "@/apis/demo.api";
@@ -12,11 +13,10 @@ import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/we
 import { http, parseResponse } from "@/lib/http";
 import { previewText as t } from "@/text/preview";
 import { FilePane } from "./file-pane";
-import { usePreviewFileStore } from "./preview-file-store";
+import { previewStoreFor, safePreviewUrl } from "./preview-file-store";
 import { PreviewTabs } from "./preview-tabs";
 import styles from "./preview-panel.module.css";
 
-const OPEN_KEY = "ai-hub-preview-open";
 const WIDTH_KEY = "ai-hub-preview-width";
 const MIN_WIDTH = 320;
 const CHAT_MIN_WIDTH = 360;
@@ -24,9 +24,6 @@ const DEFAULT_WIDTH = 560;
 const KEY_STEP = 24;
 const ZOOM_KEY = "ai-hub-preview-zoom";
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
-const urlKey = (folder: string) => `ai-hub-preview-url:${folder}`;
-// The assistant ends a turn with a line `preview: <url>` to point the panel at the screen it just edited.
-const PREVIEW_LINE = /^preview:\s*(\S+)\s*$/im;
 
 const PickedSchema = z.object({ url: z.string(), selector: z.string(), text: z.string(), css: z.record(z.string(), z.string()), html: z.string() });
 const PreviewProxySchema = z.object({ port: z.number().int().min(1).max(65535) });
@@ -40,16 +37,6 @@ const RegionSchema = z.object({
 
 const read = (key: string) => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* storage unavailable: keep it in memory only */ } };
-
-/** An address the iframe may open: http(s) only, `host:port` and `/path` accepted as shorthand. */
-export function safePreviewUrl(value: string): string | null {
-  const text = value.trim();
-  if (!text) return null;
-  try {
-    const url = new URL(/^[\w.-]+:\d+/.test(text) ? `http://${text}` : text, window.location.origin);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch { return null; }
-}
 
 function demoSize(bytes: number) {
   const kb = bytes / 1024;
@@ -101,17 +88,15 @@ function ServerStatus({ address, folder, dev, onUp }: { address: URL | null; fol
 }
 
 /** Preview of the page being edited. */
-export function PreviewPanel() {
+export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
   const { data: devStatus } = useQuery({
     queryKey: ["dev-status"],
     queryFn: ({ signal }) => devApi.status(signal),
   });
   const dev = devStatus?.dev === true;
   const folder = useChatStore(s => s.settings.folder);
-  const reply = useChatStore(s => [...s.messages].reverse().find(m => m.role === "assistant")?.content ?? "");
-  const streaming = useChatStore(s => s.streaming);
-  const files = usePreviewFileStore(s => s.files);
-  const active = usePreviewFileStore(s => s.active);
+  const chatId = useChatStore(s => s.id);
+  const { files, active, open, url, setOpen, setUrl, setActive, closeFile } = useStore(previewStoreFor(standalone ? null : chatId));
   const client = useQueryClient();
   const { data: demoFiles } = useQuery({
     queryKey: ["demo-files", folder],
@@ -129,7 +114,7 @@ export function PreviewPanel() {
   }, [client, folder]);
   useEffect(() => useChatStore.subscribe((state, previous) => {
     const finishedFolder = previous.settings.folder;
-    if (previous.streaming && !state.streaming && finishedFolder) {
+    if (previous.id === state.id && previous.streaming && !state.streaming && finishedFolder) {
       void client.invalidateQueries({ queryKey: ["demo-files", finishedFolder], exact: true });
     }
   }), [client]);
@@ -144,10 +129,7 @@ export function PreviewPanel() {
     },
     onError: error => notify(error instanceof Error ? error.message : t.demoRemoveError),
   });
-  const ran = useRef(false);
-  const [open, setOpen] = useState(false);
-  const [url, setUrl] = useState("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(url);
   const [version, setVersion] = useState(0);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [availableWidth, setAvailableWidth] = useState(DEFAULT_WIDTH + CHAT_MIN_WIDTH);
@@ -171,23 +153,11 @@ export function PreviewPanel() {
   const maxWidth = Math.max(MIN_WIDTH, availableWidth - CHAT_MIN_WIDTH);
   const panelWidth = Math.max(MIN_WIDTH, Math.min(width, maxWidth));
   useEffect(() => {
-    setOpen(read(OPEN_KEY) === "1");
     const saved = Number(read(WIDTH_KEY));
     if (saved > 0) setWidth(saved);
     const savedZoom = Number(read(ZOOM_KEY));
     if (ZOOM_STEPS.includes(savedZoom)) setZoom(savedZoom);
   }, []);
-  useEffect(() => {
-    if (!active) return;
-    setOpen(true);
-    write(OPEN_KEY, "1");
-  }, [active]);
-  useEffect(() => usePreviewFileStore.subscribe((state, previous) => {
-    if (state.active && state.active === previous.active) {
-      setOpen(true);
-      write(OPEN_KEY, "1");
-    }
-  }), []);
   useEffect(() => {
     const aside = panel.current;
     const container = aside?.parentElement;
@@ -202,18 +172,7 @@ export function PreviewPanel() {
     measure();
     return () => observer.disconnect();
   }, [open]);
-  useEffect(() => { const saved = read(urlKey(folder)); setUrl(saved); setDraft(saved); }, [folder]);
-  // A reply that has just finished streaming and names a screen opens it. Replies loaded from history never do,
-  // so a reload keeps the address the user typed.
-  useEffect(() => {
-    if (streaming) { ran.current = true; return; }
-    if (!ran.current) return;
-    ran.current = false;
-    const target = PREVIEW_LINE.exec(reply)?.[1];
-    if (!target || !safePreviewUrl(target)) return;
-    setUrl(target); setDraft(target); setOpen(true); write(urlKey(folder), target); write(OPEN_KEY, "1");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the end of a run may move the panel
-  }, [streaming]);
+  useEffect(() => { setDraft(url); }, [url]);
   const safe = safePreviewUrl(url);
   const address = safe ? new URL(safe) : null;
   const targetPort = address && ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname)
@@ -263,10 +222,9 @@ export function PreviewPanel() {
   const toggle = (next: boolean) => {
     setOpen(next);
     if (!next) setPicking(false);
-    write(OPEN_KEY, next ? "1" : "0");
   };
   const resize = (next: number) => { const value = Math.max(MIN_WIDTH, Math.min(maxWidth, next)); setWidth(value); write(WIDTH_KEY, String(value)); };
-  const submit = (event: FormEvent) => { event.preventDefault(); setUrl(draft.trim()); write(urlKey(folder), draft.trim()); setVersion(v => v + 1); };
+  const submit = (event: FormEvent) => { event.preventDefault(); setUrl(draft.trim()); setVersion(v => v + 1); };
   return <>
     <IconButton data-glass="preview-toggle" className={styles.toggle} aria-label={open ? t.close : t.toggle} aria-expanded={open} onClick={() => toggle(!open)}><PanelRight size={20} /></IconButton>
     {open && <aside ref={panel} data-glass="preview-panel" className={styles.panel} aria-label={t.toggle} data-preview data-resizing={resizing || undefined}
@@ -287,7 +245,7 @@ export function PreviewPanel() {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      {files.length > 0 && <PreviewTabs />}
+      {files.length > 0 && <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} />}
       <div className={styles.page} hidden={active !== null}>
         <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
           <div className={styles.address}>

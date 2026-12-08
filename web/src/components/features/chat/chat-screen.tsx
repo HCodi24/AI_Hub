@@ -33,7 +33,7 @@ export function ChatScreen() {
   const frameRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const composerSlotRef = useRef<HTMLDivElement>(null);
-  const state = useChatStore(useShallow(s => ({ error: s.error, streaming: s.streaming, folder: s.settings.folder })));
+  const state = useChatStore(useShallow(s => ({ error: s.error, streaming: s.streaming, folder: s.settings.folder, selection: s.selection })));
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Local only: opening the large Dashboard dialog never touches chat state or the dashboard preference.
   const [dashboardOpen, setDashboardOpen] = useState(false);
@@ -78,7 +78,7 @@ export function ChatScreen() {
       observer.disconnect();
       cancelAnimationFrame(overflowFrame);
     };
-  }, []);
+  }, [state.selection]);
   // Restore the chat that was open before the page reload.
   useEffect(() => {
     let id: string | null = null;
@@ -131,13 +131,13 @@ export function ChatScreen() {
           <div ref={dockRef} data-glass="dock" className={styles.dock}>
             <div className={styles.dockBoard}><TaskBoard enabled={taskBoardEnabled} /></div>
             <div ref={composerSlotRef} className={styles.dockComposer}>
-              <Composer dropTarget={dropTarget} config={config.data} streaming={state.streaming} send={send} stop={stop} />
+              <Composer key={state.selection} dropTarget={dropTarget} config={config.data} streaming={state.streaming} send={send} stop={stop} />
             </div>
           </div>
         </div>
         <TerminalPanel />
       </main>
-      <PreviewPanel />
+      <PreviewPanel key={state.selection} />
     </div>{settingsOpen && <SettingsDialog folder={state.folder} close={() => setSettingsOpen(false)}
       dashboardEnabled={dashboardEnabled} onDashboardEnabledChange={setDashboardEnabled}
       taskBoardEnabled={taskBoardEnabled} onTaskBoardEnabledChange={setTaskBoardEnabled} />}

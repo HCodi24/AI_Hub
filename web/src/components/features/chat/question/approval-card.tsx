@@ -3,7 +3,7 @@ import { chatApi } from "@/apis/chat.api";
 import { Button } from "@/components/button/button";
 import { notify } from "@/components/toast/toast";
 import { chatText } from "@/text/chat";
-import { useChatStore } from "../chat-store";
+import { chatStoreFor, useChatStore } from "../chat-store";
 import styles from "../chat-message.module.css";
 import cardStyles from "./chat-questions.module.css";
 
@@ -16,10 +16,14 @@ export function ApprovalCard({ id, command }: { id: string; command: string }) {
   const isLongCommand = firstLineEnd !== -1 || command.length > LONG_COMMAND;
   const firstLine = firstLineEnd === -1 ? command : command.slice(0, firstLineEnd);
   async function answer(allow: boolean) {
+    const chatId = useChatStore.getState().id;
     setSending(true);
-    try { await chatApi.approve(id, allow); useChatStore.setState({ approval: null }); }
-    catch (error) { notify(error instanceof Error ? error.message : chatText.requestError); useChatStore.setState({ approval: null }); }
-    finally { setSending(false); }
+    try { await chatApi.approve(id, allow); }
+    catch (error) { notify(error instanceof Error ? error.message : chatText.requestError); }
+    finally {
+      chatStoreFor(chatId)?.setState(state => state.approval?.id === id ? { approval: null } : state);
+      setSending(false);
+    }
   }
   return <div className={`${cardStyles.card} ${styles.choices}`} style={{ marginTop: "var(--space-4)" }}
     role="group" aria-label={chatText.approveTitle} aria-busy={sending}>

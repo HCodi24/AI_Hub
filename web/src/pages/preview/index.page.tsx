@@ -68,6 +68,6 @@ export default function PreviewPage() {
   if (screen === "dashboard") return <DashboardDialog close={noop} />;
   if (screen === "chat") return <ChatScreen />;
   if (screen === "tasks") return <div style={{ padding: 16, maxWidth: 640 }}><TaskBoardView tasks={query.get("mock") === "empty" ? [] : query.get("mock") === "many" ? [...SAMPLE_TASKS, ...SAMPLE_TASKS.map(task => ({ ...task, title: `${task.title} b` }))] : SAMPLE_TASKS} /></div>;
-  if (screen === "preview") return <PreviewPanel />;
+  if (screen === "preview") return <PreviewPanel standalone />;
   return <p style={{ padding: 16 }}>Preview: c=settings | dashboard | chat | tasks | preview (&amp;mock=empty|many|error)</p>;
 }

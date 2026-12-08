@@ -3,6 +3,7 @@ import { Blocks, Boxes, Hammer, LayoutDashboard, Palette, PawPrint, Puzzle, Slid
 import { PetsSection } from "@/components/features/settings/pet/sprite/pets-section";
 import { Dialog } from "@/components/dialog/dialog";
 import { ScrollArea } from "@/components/scroll-area";
+import { useRamMeterPreference } from "@/components/sidebar/use-ram-meter-preference";
 import { Switch } from "@/components/button/switch";
 import { MutisSlider } from "@/components/slider/mutis-slider";
 import { useLiquidIndicator } from "@/components/features/settings/appearance/theme/glass/use-liquid-indicator";
@@ -40,6 +41,7 @@ export function SettingsDialog({ initialTab = "providers", folder, close, dashbo
   const [tab, setTab] = useState<TabId>(initialTab);
   const [soundEnabled, setSoundEnabled] = useState(chatSoundEnabled);
   const [volume, setVolume] = useState(chatSoundVolume);
+  const [ramMeterEnabled, setRamMeterEnabled] = useRamMeterPreference();
   const volumeId = useId();
   const preview = () => { void playChatSound("done"); };
   const tabsRef = useRef<HTMLElement>(null);
@@ -84,8 +86,16 @@ export function SettingsDialog({ initialTab = "providers", folder, close, dashbo
         </fieldset>
       </form>}
       {tab === "dashboard" && <form className={styles.form}>
-        <label className={styles.check}><Switch checked={dashboardEnabled}
-          onChange={event => onDashboardEnabledChange(event.target.checked)} /><span>{t.dashboard.enabled}</span></label>
+        <fieldset className={styles.group}><legend>{t.dashboard.title}</legend>
+          <label className={`${styles.check} ${styles.switchRow}`}>
+            <span>{t.dashboard.enabled}</span>
+            <Switch checked={dashboardEnabled} onChange={event => onDashboardEnabledChange(event.target.checked)} />
+          </label>
+          <label className={`${styles.check} ${styles.switchRow}`}>
+            <span>{t.dashboard.ramMeter}</span>
+            <Switch checked={ramMeterEnabled} onChange={event => setRamMeterEnabled(event.target.checked)} />
+          </label>
+        </fieldset>
       </form>}
     </ScrollArea>
     </div>

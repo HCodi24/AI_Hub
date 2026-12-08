@@ -4,7 +4,7 @@ import { Hammer, X } from "lucide-react";
 import { devApi } from "@/apis/dev.api";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
-import { useChatStore } from "@/components/features/chat/chat-store";
+import { hasRunningChat, useChatStore } from "@/components/features/chat/chat-store";
 import { settingsText as t } from "@/text/settings";
 import styles from "./dev-banner.module.css";
 export const RESUME_KEY = "ai-hub-resume-chat";
@@ -25,14 +25,14 @@ export function DevBanner() {
   useEffect(() => {
     if (!dev) return;
     function reloadWhenIdle() {
-      if (!useChatStore.getState().streaming) { reloadPage(); return; }
+      if (!hasRunningChat()) { reloadPage(); return; }
       setNotice({ text: t.dev.reloadPending });
       if (reloadTimer.current) return;
       reloadTimer.current = setInterval(() => {
-        if (useChatStore.getState().streaming) return;
+        if (hasRunningChat()) return;
         if (reloadTimer.current) clearInterval(reloadTimer.current);
         reloadTimer.current = null;
-        setTimeout(reloadPage, 800);
+        setTimeout(reloadWhenIdle, 800);
       }, 1000);
     }
     const source = new EventSource("/api/dev/events");

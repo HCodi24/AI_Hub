@@ -3,9 +3,10 @@ use std::{ffi::OsString, process::Stdio, time::Duration};
 
 /// One `codegraph` init/sync at a time; a second chat on the same folder waits and then finds nothing to do.
 static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-const SYNC_TIMEOUT: Duration = Duration::from_secs(25);
-/// The first index of a big project can take minutes.
-const INIT_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a chat waits for a sync before it goes on with the old index.
+const SYNC_WAIT: Duration = Duration::from_secs(25);
+/// The first index or a cold sync of a big project can take minutes.
+const RUN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Log lines starting with this text are failures: the chat opens its activity list by itself to show them.
 const FAILED: &str = "CodeGraph không dùng được";
 
@@ -26,6 +27,12 @@ async fn run_codegraph(path: &std::path::Path, folder: &std::path::Path, args: &
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => Err(format!("codegraph {name} chạy quá {} giây", limit.as_secs())),
         Err(error) => Err(format!("không chạy được codegraph {name}: {error}")),
     }
+}
+
+/// Waits `limit` for `task`. A slower task keeps running (killing a sync halfway makes the next one start over)
+/// and the caller gets None.
+async fn wait_or_detach<T: Send + 'static>(limit: Duration, task: impl std::future::Future<Output = T> + Send + 'static) -> Option<T> {
+    tokio::time::timeout(limit, tokio::spawn(task)).await.ok()?.ok()
 }
 
 /// What the app prepared for a session's first request.
@@ -50,20 +57,45 @@ pub async fn prepare(folder: &std::path::Path) -> Prepared {
         out.notes.push(format!("{FAILED}: chưa cài CLI codegraph (Cài đặt › Tiện ích)"));
         return out;
     };
-    {
+    if !database.is_file() {
         let _guard = SYNC_LOCK.lock().await;
+        // Another chat may have built it while this one waited for the lock.
         if !database.is_file() {
-            match run_codegraph(&path, folder, &["init", "-y"], INIT_TIMEOUT).await {
-                Ok(_) => { out.synced = true; out.notes.push("CodeGraph: đã lập chỉ mục dự án".into()); }
+            match run_codegraph(&path, folder, &["init", "-y"], RUN_TIMEOUT).await {
+                Ok(_) => out.notes.push("CodeGraph: đã lập chỉ mục dự án".into()),
                 Err(reason) => out.notes.push(format!("{FAILED}: không lập được chỉ mục ({reason})")),
             }
-        } else {
-            match run_codegraph(&path, folder, &["sync", "-q"], SYNC_TIMEOUT).await {
-                Ok(_) => out.synced = true,
-                Err(reason) => out.notes.push(format!("{FAILED}: không đồng bộ được chỉ mục, dùng bản cũ ({reason})")),
-            }
+        }
+        out.synced = database.is_file();
+    } else {
+        let folder = folder.to_path_buf();
+        let sync = async move {
+            let _guard = SYNC_LOCK.lock().await;
+            run_codegraph(&path, &folder, &["sync", "-q"], RUN_TIMEOUT).await
+        };
+        match wait_or_detach(SYNC_WAIT, sync).await {
+            Some(Ok(_)) => out.synced = true,
+            Some(Err(reason)) => out.notes.push(format!("{FAILED}: không đồng bộ được chỉ mục, dùng bản cũ ({reason})")),
+            None => out.notes.push(format!("CodeGraph: đồng bộ chưa xong sau {} giây, đang chạy tiếp ở nền; tạm dùng bản cũ", SYNC_WAIT.as_secs())),
         }
     }
     out.indexed = database.is_file();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn slow_task_finishes_after_the_wait_gives_up() {
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let slow = async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = done.send(());
+        };
+        assert!(wait_or_detach(Duration::from_millis(1), slow).await.is_none());
+        assert!(finished.await.is_ok());
+        assert_eq!(wait_or_detach(Duration::from_secs(1), async { 7 }).await, Some(7));
+    }
 }

@@ -1,5 +1,6 @@
-import { create } from "zustand";
-import { ChatMessageSchema, PermissionSchema, type ChatMessage, type ChatRecord, type ChatRequest, type CheckerActivity, type StreamData, type TaskRow } from "@/schema/chat.schema";
+import { create, createStore, type StateCreator, type StoreApi } from "zustand";
+import { ChatMessageSchema, PermissionSchema, type ChatMessage, type ChatRecord, type ChatRequest, type ChatSummary, type CheckerActivity, type StreamData, type TaskRow } from "@/schema/chat.schema";
+import { clearChatPreview, openReplyPreview, saveDraftPreview } from "../preview/preview-file-store";
 type Settings = Omit<ChatRequest, "chat_id" | "messages">;
 type ModelSelection = Pick<Settings, "provider_id" | "model"> & Partial<Pick<Settings, "permission">>;
 /** One live Tester card: a check that is running (or failed) beside the conversation, never inside a chat message. */
@@ -38,6 +39,8 @@ export type QueuedMessage = { text: string; attachments: { id: string; mime: str
 type ChatState = {
   id: string; messages: ChatMessage[]; settings: Settings; streaming: boolean; drawer: boolean;
   status: StreamData; error: string; initialized: boolean;
+  selection: number;
+  runningChats: ChatSummary[];
   /** Live task board of the current MutiS run. Archived snapshots live on assistant messages. */
   tasks: TaskRow[];
   /** Live Tester checks, keyed by the checker's own id and independent of messages, status and tasks. */
@@ -78,8 +81,10 @@ function rememberActiveChat(id: string) {
     else sessionStorage.removeItem(ACTIVE_CHAT_KEY);
   } catch { /* Storage unavailable. */ }
 }
-export const useChatStore = create<ChatState>((set, get) => ({
-  id: "", messages: [], settings: defaults, streaming: false, drawer: false, status: {}, error: "", initialized: false, tasks: [], checkers: [], queue: [], denied: null, approval: null,
+const parkedChats = new Map<string, StoreApi<ChatState>>();
+
+const createChatState: StateCreator<ChatState> = (set, get) => ({
+  id: "", messages: [], settings: defaults, streaming: false, drawer: false, status: {}, error: "", initialized: false, selection: 0, runningChats: [], tasks: [], checkers: [], queue: [], denied: null, approval: null,
   enqueue: (item) => set(state => ({ queue: [...state.queue, item] })),
   dequeue: () => { const [next, ...rest] = get().queue; if (next) set({ queue: rest }); return next; },
   unqueue: (index) => set(state => ({ queue: state.queue.filter((_, i) => i !== index) })),
@@ -111,7 +116,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         file_tools: chat.file_tools, dev_chat: chat.dev_chat,
       };
       saveModelSelection(chat.id, settings);
-      return { id: chat.id, messages: chat.messages, settings, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true };
+      return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1 };
     });
   },
   reset: () => {
@@ -119,12 +124,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => {
       const settings = { ...state.settings, dev_chat: false };
       saveModelSelection(DRAFT_ID, settings);
-      return { id: "", messages: [], status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings };
+      return { id: "", messages: [], streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings, selection: state.selection + 1 };
     });
   },
   begin: (text, attachments = [], initialProvider = "", initialModel = "") => set((state) => {
     const id = state.id || crypto.randomUUID();
-    rememberActiveChat(id);
     if (!state.id) saveModelSelection(id, state.settings);
     return { id, streaming: true, status: {}, tasks: [], checkers: [], denied: null, approval: null, error: "",
       messages: [...state.messages, ChatMessageSchema.parse({ role: "user", content: text, attachments }),
@@ -199,4 +203,61 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }) };
   }),
   setDrawer: (drawer) => set({ drawer }),
-}));
+});
+
+export const useChatStore = create(createChatState);
+
+// Save the live view before switching away. Each parked store has its own actions and receives
+// subsequent stream events even when another chat is visible.
+useChatStore.subscribe((state, previous) => {
+  if (state.id !== previous.id) parkedChats.get(previous.id)?.setState(chatSnapshot(previous));
+  if (state.selection !== previous.selection) clearChatPreview("");
+  else if (state.id && !previous.id) saveDraftPreview(state.id);
+  syncReplyPreview(state, previous);
+});
+
+function syncReplyPreview(state: ChatState, previous: ChatState) {
+  if (!state.id || state.id !== previous.id || !previous.streaming || state.streaming) return;
+  const reply = state.messages.findLast(message => message.role === "assistant");
+  if (reply) openReplyPreview(state.id, reply.content);
+}
+
+function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval }: ChatState) {
+  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval };
+}
+
+export function trackRunningChat(id: string) {
+  rememberActiveChat(id);
+  const parked = createStore(createChatState);
+  parked.subscribe(syncReplyPreview);
+  parkedChats.set(id, parked);
+  useChatStore.setState(state => ({
+    runningChats: [{
+      id, title: state.messages.find(message => message.role === "user")?.content.trim().slice(0, 80) ?? "",
+      folder: state.settings.folder, dev_chat: state.settings.dev_chat, updated_at: Date.now() / 1000,
+    }, ...state.runningChats],
+  }));
+}
+
+export function releaseRunningChat(id: string) {
+  parkedChats.delete(id);
+  useChatStore.setState(state => ({ runningChats: state.runningChats.filter(chat => chat.id !== id) }));
+}
+
+export function hasRunningChat(id?: string) {
+  return id === undefined ? parkedChats.size > 0 : parkedChats.has(id);
+}
+
+export function chatStoreFor(id: string) {
+  return useChatStore.getState().id === id ? useChatStore : parkedChats.get(id);
+}
+
+export function restoreRunningChat(id: string) {
+  const store = chatStoreFor(id);
+  if (!store || !hasRunningChat(id)) return false;
+  rememberActiveChat(id);
+  useChatStore.setState(state => ({
+    ...chatSnapshot(store.getState()), drawer: false, initialized: true, selection: state.selection + 1,
+  }));
+  return true;
+}

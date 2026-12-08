@@ -60,10 +60,13 @@ const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: {
 export const MessageList = memo(function MessageList({ send, taskBoardEnabled }: { send: SendReply; taskBoardEnabled: boolean }) {
   const count = useChatStore(s => s.messages.length);
   const id = useChatStore(s => s.id);
-  const [visible, setVisible] = useState({ id, index: count - 1 });
-  if (visible.id !== id) setVisible({ id, index: count - 1 });
-  const activeIndex = visible.id === id ? visible.index : count - 1;
-  const { virtuosoRef, scrollerRef, pauseFollow } = useChatScrollFollow(id, count);
+  const selection = useChatStore(s => s.selection);
+  return count ? <SessionMessageList key={`${id}:${selection}`} count={count} send={send} taskBoardEnabled={taskBoardEnabled} /> : <EmptyState />;
+});
+
+function SessionMessageList({ count, send, taskBoardEnabled }: { count: number; send: SendReply; taskBoardEnabled: boolean }) {
+  const [activeIndex, setActiveIndex] = useState(count - 1);
+  const { virtuosoRef, scrollerRef, pauseFollow, itemsRendered } = useChatScrollFollow(count);
   const selectTurn = useCallback((index: number) => {
     const virtuoso = virtuosoRef.current;
     if (!virtuoso) return;
@@ -71,15 +74,14 @@ export const MessageList = memo(function MessageList({ send, taskBoardEnabled }:
     virtuoso.scrollToIndex({ index, align: "start", behavior: "smooth" });
   }, [pauseFollow, virtuosoRef]);
   // Keep Virtuoso's size-change auto-follow disabled so reader intent controls every follow action.
-  return count ? <>
-    <Virtuoso key={id} ref={virtuosoRef} scrollerRef={scrollerRef} className={styles.scroller}
-      totalCount={count} followOutput={false} initialTopMostItemIndex={{ index: count - 1, align: "end" }}
-      components={SCROLL_COMPONENTS}
+  return <>
+    <Virtuoso ref={virtuosoRef} scrollerRef={scrollerRef} className={styles.scroller}
+      totalCount={count} followOutput={false} initialTopMostItemIndex={{ index: "LAST", align: "end" }}
+      components={SCROLL_COMPONENTS} itemsRendered={itemsRendered}
       rangeChanged={({ startIndex, endIndex }) => {
-        const index = endIndex === count - 1 ? count - 1 : startIndex;
-        setVisible(previous => previous.id !== id || previous.index === index ? previous : { id, index });
+        setActiveIndex(endIndex === count - 1 ? count - 1 : startIndex);
       }}
       itemContent={index => <MessageRow index={index} send={send} taskBoardEnabled={taskBoardEnabled} />} />
-    <TurnNavigator key={id} activeIndex={activeIndex} onSelect={selectTurn} />
-  </> : <EmptyState />;
-});
+    <TurnNavigator activeIndex={activeIndex} onSelect={selectTurn} />
+  </>;
+}

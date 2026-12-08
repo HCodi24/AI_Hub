@@ -249,7 +249,7 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
   async function submit() {
     if (pending.current || importing.current || Boolean(running) || !canSend) return;
     pending.current = true;
-    const origin = useChatStore.getState().id;
+    const { id: origin, selection: originSelection } = useChatStore.getState();
     const draft = value, sent = attached.current, picked = recalled; setValue(""); updateAttachments([]); setRecalled([]);
     const sentSelections = previewSelections;
     setPreviewSelections([]);
@@ -263,14 +263,16 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
     }
     const svgs = sent.flatMap(file => file.kind === "svg" ? [file.content] : []);
     const text = [prompt, ...svgs, previewSelectionText(sentSelections), importedFileText(sent.filter((file): file is Extract<Attachment, { kind: "text" }> => file.kind === "text"))].filter(Boolean).join("\n\n");
-    const restore = () => { if (useChatStore.getState().id === origin) {
+    const restore = () => { if (useChatStore.getState().id === origin && useChatStore.getState().selection === originSelection) {
       setValue(draft); updateAttachments(sent); setRecalled(picked);
       setPreviewSelections(current => [...sentSelections, ...current]);
     } };
     try {
       if (await send(text, false, sent.filter((file): file is Extract<Attachment, { kind: "image" }> => file.kind === "image").map(({ id, mime }) => ({ id, mime })))) {
-        setCompanionMode(null);
-        companionReact("sent");
+        if (useChatStore.getState().selection === originSelection) {
+          setCompanionMode(null);
+          companionReact("sent");
+        }
       } else restore();
     }
     catch (error) { restore(); notify(error instanceof Error ? error.message : t.error); }

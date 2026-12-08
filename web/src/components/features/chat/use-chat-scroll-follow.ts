@@ -1,32 +1,30 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
-import type { VirtuosoHandle } from "react-virtuoso";
+import type { ListItem, VirtuosoHandle } from "react-virtuoso";
 
 const BOTTOM_THRESHOLD = 4;
 
 /** Keeps a chat pinned through content and viewport resizes, unless the reader scrolls away. */
-export function useChatScrollFollow(chatId: string, totalCount: number) {
+export function useChatScrollFollow(totalCount: number) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const scheduleFollowRef = useRef<(() => void) | null>(null);
   const frameRef = useRef<number | null>(null);
   const followingRef = useRef(true);
-  const lastChatIdRef = useRef(chatId);
-  const activeChatIdRef = useRef(chatId);
-  const previousListRef = useRef({ chatId, totalCount });
+  const measuredRef = useRef(false);
+  const previousCountRef = useRef(totalCount);
 
-  activeChatIdRef.current = chatId;
-  if (lastChatIdRef.current !== chatId) {
-    lastChatIdRef.current = chatId;
-    followingRef.current = true;
-  }
+  const itemsRendered = useCallback((items: ListItem<unknown>[]) => {
+    // The initial probe has size zero. Measured rows appear after Virtuoso's initial scroll.
+    if (measuredRef.current || !items.some(item => item.size > 0)) return;
+    measuredRef.current = true;
+    scheduleFollowRef.current?.();
+  }, []);
 
   useLayoutEffect(() => {
-    const previous = previousListRef.current;
-    previousListRef.current = { chatId, totalCount };
-    if (previous.chatId === chatId && totalCount > previous.totalCount && followingRef.current) {
-      scheduleFollowRef.current?.();
-    }
-  }, [chatId, totalCount]);
+    const previousCount = previousCountRef.current;
+    previousCountRef.current = totalCount;
+    if (totalCount > previousCount) scheduleFollowRef.current?.();
+  }, [totalCount]);
 
   const cancelFrame = useCallback(() => {
     if (frameRef.current !== null) {
@@ -46,7 +44,6 @@ export function useChatScrollFollow(chatId: string, totalCount: number) {
     if (element !== null && !(element instanceof HTMLElement)) return;
     if (!element) return;
 
-    const mountedChatId = chatId;
     let userScrollPending = false;
     let userIntentTimer: number | undefined;
     let scrollbarPointerId: number | null = null;
@@ -55,10 +52,10 @@ export function useChatScrollFollow(chatId: string, totalCount: number) {
     let mutationObserver: MutationObserver | undefined;
 
     const scheduleFollow = () => {
-      if (!followingRef.current || activeChatIdRef.current !== mountedChatId || frameRef.current !== null) return;
+      if (!measuredRef.current || !followingRef.current || frameRef.current !== null) return;
       frameRef.current = requestAnimationFrame(() => {
         frameRef.current = null;
-        if (followingRef.current && activeChatIdRef.current === mountedChatId) {
+        if (followingRef.current) {
           // Use the measured scroll extent, including the footer. Unlike autoscrollToBottom,
           // this API works with followOutput=false and does not arm a later resize-triggered scroll.
           const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
@@ -85,7 +82,7 @@ export function useChatScrollFollow(chatId: string, totalCount: number) {
     };
 
     const onScroll = () => {
-      if ((!userScrollPending && scrollbarPointerId === null) || activeChatIdRef.current !== mountedChatId) return;
+      if (!userScrollPending && scrollbarPointerId === null) return;
       // Keep the gesture alive through touch inertia and held-key scrolling.
       markUserIntent();
       followingRef.current = atBottom();
@@ -193,7 +190,6 @@ export function useChatScrollFollow(chatId: string, totalCount: number) {
       mutationObserver.observe(element, { childList: true, subtree: true });
     }
 
-    scheduleFollow();
     cleanupRef.current = () => {
       element.removeEventListener("scroll", onScroll);
       element.removeEventListener("wheel", onWheel);
@@ -211,7 +207,7 @@ export function useChatScrollFollow(chatId: string, totalCount: number) {
       cancelFrame();
       if (scheduleFollowRef.current === scheduleFollow) scheduleFollowRef.current = null;
     };
-  }, [cancelFrame, chatId]);
+  }, [cancelFrame]);
 
-  return { virtuosoRef, scrollerRef: setScroller, pauseFollow };
+  return { virtuosoRef, scrollerRef: setScroller, pauseFollow, itemsRendered };
 }

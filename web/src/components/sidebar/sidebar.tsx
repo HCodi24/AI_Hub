@@ -16,6 +16,8 @@ import type { ChatSummary } from "@/schema/chat.schema";
 import { chatText } from "@/text/chat";
 import { settingsText } from "@/text/settings";
 import { cn, folderName } from "@/lib/utils";
+import { ContextMenu } from "./context-menu";
+import { RamMeter } from "./ram-meter";
 import styles from "./sidebar.module.css";
 // Served from web/public/brand; the app lives under basePath "/app" (next.config.js).
 // Chats arrive newest first, so groups keep first-seen order: the most recently used project is on top.
@@ -65,8 +67,11 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   // so the initial defaults can never overwrite them (also under StrictMode double effects).
   const [restored, setRestored] = useState(false);
   const running = useCardStore(s => s.running);
+  const runningChats = useChatStore(s => s.runningChats);
+  const runningChatIds = new Set(runningChats.map(chat => chat.id));
   const settingsFolder = useChatStore(s => s.settings.folder);
   const [treeOpen, setTreeOpen] = useState(false);
+  const [chatMenu, setChatMenu] = useState<{ chatId: string; x: number; y: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const deletePending = useRef(false);
@@ -92,7 +97,17 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const preferences = useRef<HTMLDetailsElement>(null);
   const history = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const filteredChats = chats.filter(chat => chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const savedChatIds = new Set(chats.map(chat => chat.id));
+  const filteredChats = [...runningChats.filter(chat => !savedChatIds.has(chat.id)), ...chats]
+    .filter(chat => chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const menuChat = chatMenu && filteredChats.find(chat =>
+    chat.id === chatMenu.chatId && (query.trim() || !closed.has(chat.folder)));
+  const menuChatVisible = Boolean(menuChat);
+  const deleteDisabled = (chatId: string) => streaming || runningChatIds.has(chatId) || Boolean(running) || deleting;
+
+  useEffect(() => { setChatMenu(null); }, [id, collapsed, drawer, treeOpen, confirmDelete]);
+  useEffect(() => { if (!menuChatVisible) setChatMenu(null); }, [menuChatVisible]);
+
   // Restore saved preferences after mount: the server and the first client render keep the defaults,
   // so hydration matches and no browser API runs during render.
   useEffect(() => {
@@ -172,12 +187,12 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     <aside ref={panel} data-glass="sidebar" className={cn(styles.sidebar, drawer && styles.open, collapsed && styles.collapsed)}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties} data-resizing={resizing || undefined}
       role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} aria-label={treeOpen ? chatText.projectTree : chatText.history}>
-      <div data-glass="menu-labels" className={styles.menuLabels}><span>File</span><span>Edit</span><span>View</span></div>
+      <div data-glass="menu-labels" className={styles.menuLabels}><span>File</span><span>Edit</span><span>View</span><RamMeter /></div>
       <WindowControls />
       <div data-glass="rail" className={styles.rail}>
         <div className={styles.collapse}><IconButton className={styles.collapseButton} aria-label={collapsed ? chatText.expandSidebar : chatText.collapseSidebar} aria-expanded={!collapsed} aria-controls="sidebar-content" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={23} /> : <PanelLeftClose size={23} />}</IconButton></div>
         <nav className={styles.railNav} aria-label={chatText.navigation}>
-          <IconButton className={cn(styles.railButton, !id && !devChat && styles.active)} aria-label={chatText.home} disabled={streaming} onClick={reset}><Home size={23} /></IconButton>
+          <IconButton className={cn(styles.railButton, !id && !devChat && styles.active)} aria-label={chatText.home} onClick={reset}><Home size={23} /></IconButton>
           <IconButton className={cn(styles.railButton, !treeOpen && styles.active)} aria-label={chatText.history} aria-pressed={!treeOpen} aria-controls="sidebar-history" onClick={() => { setTreeOpen(false); setCollapsed(false); requestAnimationFrame(() => history.current?.focus()); }}><History size={23} /></IconButton>
           <IconButton className={cn(styles.railButton, treeOpen && styles.active)} aria-label={chatText.projectTree} aria-pressed={treeOpen} aria-controls="sidebar-files" onClick={() => { setTreeOpen(true); setCollapsed(false); requestAnimationFrame(() => document.getElementById("sidebar-files")?.focus()); }}><Folder size={23} /></IconButton>
           {openDevChat && <IconButton className={cn(styles.railButton, devChat && styles.active)} aria-label={settingsText.dev.devChat} aria-pressed={devChat} disabled={streaming} onClick={() => { setDrawer(false); openDevChat(); }}><Hammer size={23} /></IconButton>}
@@ -200,7 +215,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           {!treeOpen && <IconButton aria-label={chatText.searchChats} aria-expanded={searching} aria-controls="sidebar-search" onClick={() => { setSearching(!searching); setQuery(""); }}><Search size={20} /></IconButton>}
           <div className={styles.close}><IconButton aria-label={chatText.close} onClick={() => setDrawer(false)}><X size={20} /></IconButton></div>
         </div>
-        <button className={styles.newChat} disabled={streaming} onClick={() => { reset(); companionReact("newChat"); }}><PenSquare size={18} aria-hidden="true" />{chatText.newChat}</button>
+        <button className={styles.newChat} onClick={() => { reset(); companionReact("newChat"); }}><PenSquare size={18} aria-hidden="true" />{chatText.newChat}</button>
         {treeOpen ? <section id="sidebar-files" tabIndex={-1} className={styles.files} aria-label={chatText.projectTree}>
           {settingsFolder ? <FolderTree key={settingsFolder} folder={settingsFolder} />
             : <><h2>{chatText.projectTree}</h2><p>{chatText.treeNoFolder}</p></>}
@@ -217,11 +232,18 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
                 {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
                 <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span></button>
               {open && items.map((chat) => <div key={chat.id}>
-                <div className={styles.chatRow} data-active={chat.id === id || undefined}>
-                  <button className={styles.chatItem} disabled={streaming || deleting} aria-current={chat.id === id ? "page" : undefined} title={chat.title || chatText.newChat}
+                <div className={styles.chatRow} data-active={chat.id === id || undefined} onContextMenu={event => {
+                  event.preventDefault();
+                  const fromKeyboard = (event.detail === 0 && event.button !== 2) || (event.clientX === 0 && event.clientY === 0);
+                  const row = event.currentTarget;
+                  const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
+                  setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
+                }}>
+                  <button className={styles.chatItem} disabled={deleting} aria-busy={runningChatIds.has(chat.id)} aria-current={chat.id === id ? "page" : undefined} title={chat.title || chatText.newChat}
                     onClick={() => void load(chat.id)}><span>{chat.title || chatText.newChat}</span></button>
-                  <IconButton className={styles.deleteChat} aria-label={`${chatText.deleteChat}: ${chat.title || chatText.newChat}`} disabled={streaming || Boolean(running) || deleting}
-                    aria-haspopup="dialog" onClick={() => setConfirmDelete(chat.id)}><Trash2 size={16} /></IconButton>
+                  <div className={styles.chatStatus}>
+                    {runningChatIds.has(chat.id) && <span className={styles.chatRunning} role="img" aria-label={chatText.chatRunning} />}
+                  </div>
                 </div>
               </div>)}
             </section>;
@@ -261,13 +283,23 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           setWidth(event.key === "Home" ? minWidth : event.key === "End" ? maxWidth : Math.max(minWidth, Math.min(maxWidth, sidebarWidth + (event.key === "ArrowRight" ? 16 : -16))));
         }} />
     </aside>
+    {chatMenu && menuChat && !treeOpen && confirmDelete === null && <ContextMenu key={menuChat.id}
+      x={chatMenu.x} y={chatMenu.y} label={chatText.chatMenu} onClose={() => setChatMenu(null)}
+      items={[{
+        id: "delete",
+        label: chatText.deleteChat,
+        icon: <Trash2 size={16} />,
+        danger: true,
+        disabled: deleteDisabled(menuChat.id),
+        onSelect: () => setConfirmDelete(menuChat.id),
+      }]} />}
     {confirmDelete !== null && <Dialog title={chatText.deleteChat} iconClose className={styles.deleteDialog}
       close={() => { if (!deletePending.current) setConfirmDelete(null); }}>
       <p>{chatText.deleteConfirm}</p>
       <p>{chatText.keepMemory}</p>
       <div className={styles.deleteActions}>
         <Button size="sm" disabled={deleting} onClick={() => { if (!deletePending.current) setConfirmDelete(null); }}>{chatText.cancelDelete}</Button>
-        <Button size="sm" variant="danger" disabled={streaming || Boolean(running) || deleting}
+        <Button size="sm" variant="danger" disabled={streaming || (confirmDelete !== null && runningChatIds.has(confirmDelete)) || Boolean(running) || deleting}
           onClick={() => void deleteChat(confirmDelete)}>{deleting ? chatText.deletingChat : chatText.deleteChat}</Button>
       </div>
     </Dialog>}

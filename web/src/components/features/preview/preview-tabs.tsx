@@ -3,14 +3,10 @@
 import { useRef, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { previewText as t } from "@/text/preview";
-import { usePreviewFileStore } from "./preview-file-store";
+import type { PreviewState } from "./preview-file-store";
 import styles from "./preview-tabs.module.css";
 
-export function PreviewTabs() {
-  const files = usePreviewFileStore((s) => s.files);
-  const active = usePreviewFileStore((s) => s.active);
-  const setActive = usePreviewFileStore((s) => s.setActive);
-  const closeFile = usePreviewFileStore((s) => s.closeFile);
+export function PreviewTabs({ files, active, setActive, closeFile }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile">) {
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
 
   const tabIds: (string | null)[] = [null, ...files.map((f) => f.path)];

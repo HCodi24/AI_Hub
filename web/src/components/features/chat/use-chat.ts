@@ -7,7 +7,8 @@ import { desktopAttention } from "@/lib/desktop-attention";
 import { useRef } from "react";
 import { chatApi } from "@/apis/chat.api";
 import { configApi } from "@/apis/config.api";
-import { useChatStore } from "./chat-store";
+import { chatStoreFor, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
+import { clearChatPreview } from "../preview/preview-file-store";
 import { chatText } from "@/text/chat";
 import { mutisApi } from "@/apis/mutis.api";
 import { startDebate, cancelActiveCard } from "./card-actions";
@@ -16,10 +17,11 @@ import { companionReact, setCompanionMode, useCompanion } from "@/components/fea
 const WORKING_EVENTS = new Set(["log", "diff", "files", "tasks", "task_snapshot", "checker_activity"]);
 const DONE_QUICK_MAX_MS = 8_000;
 const DONE_LONG_MIN_MS = 60_000;
-let activeChatAbort: AbortController | null = null;
+const controllers = new Map<string, AbortController>();
 export function useChat() {
   const client = useQueryClient();
   const deleting = useRef(false);
+  const loadRequest = useRef(0);
   const config = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => configApi.get(signal) });
   const chats = useQuery({ queryKey: ["chats"], queryFn: ({ signal }) => chatApi.list(signal) });
   async function send(text: string, direct = false, attachments: { id: string; mime: string }[] = []) {
@@ -30,36 +32,52 @@ export function useChat() {
     let debate = false;
     try { debate = ["1", "true"].includes(localStorage.getItem("debateMode") || ""); } catch { /* Storage unavailable. */ }
     if (state.settings.folder.trim() && !direct && !attachments.length && debate) {
-      await startDebate(text); await client.invalidateQueries({ queryKey: ["chats"] }); return true;
+      const refreshHistory = () => { void client.invalidateQueries({ queryKey: ["chats"] }); };
+      await startDebate(text, refreshHistory);
+      refreshHistory();
+      return true;
     }
-    // Only the MutiS source needs its settings before the message is shown.
-    const mutis = state.settings.provider_id === "mutis" ? await mutisApi.get() : undefined;
+    return sendMessage(text, attachments);
+  }
+  async function sendMessage(text: string, attachments: { id: string; mime: string }[], queuedChatId?: string) {
+    const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
+    if (!store) return false;
+    const state = store.getState();
     const settings = state.settings;
+    const mutis = settings.provider_id === "mutis";
     if (!mutis && (!settings.provider_id || !settings.model.trim())) {
-      useChatStore.setState({ error: chatText.selectRequired }); companionReact("error"); return false;
+      if (queuedChatId) releaseRunningChat(queuedChatId);
+      store.setState({ error: chatText.selectRequired }); companionReact("error"); return false;
     }
-    // MutiS shows its lead first; a single model shows itself. The identity (and so the pet) is on screen at once,
-    // before the server says anything; backend events may replace this prediction.
-    const lead = mutis?.lead;
-    const initialSource = config.data?.providers.find(item => item.id === (lead ? lead.provider_id : settings.provider_id));
-    const initialModel = (lead ? lead.model || initialSource?.models[0] || "" : settings.model).trim();
-    // The message goes on screen at once; everything that waits for the server happens after it, while "streaming" blocks other actions.
-    state.begin(text, attachments, initialSource?.kind || "", initialModel);
-    setCompanionMode("thinking");
-    const current = useChatStore.getState();
-    const controller = new AbortController(); activeChatAbort = controller;
+    const source = config.data?.providers.find(item => item.id === settings.provider_id);
+    state.begin(text, attachments, source?.kind || "", settings.model.trim());
+    const current = store.getState();
+    const id = current.id;
+    if (!queuedChatId) trackRunningChat(id);
+    const controller = new AbortController();
+    controllers.set(id, controller);
+    const isVisible = () => useChatStore.getState().id === id;
+    if (isVisible()) setCompanionMode("thinking");
     const startedAt = Date.now();
     let usedTools = false;
+    let refreshHistory = !state.id;
     try {
-      // The server takes the MutiS effort from the configured lead.
-      const source = config.data?.providers.find(item => item.id === settings.provider_id);
+      if (mutis) {
+        const { lead } = await mutisApi.get(controller.signal);
+        const leadSource = config.data?.providers.find(item => item.id === lead.provider_id);
+        chatStoreFor(id)?.getState().event("status", { provider_kind: leadSource?.kind, model: (lead.model || leadSource?.models[0] || "").trim() });
+      }
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
-        chat_id: current.id, messages: current.messages.slice(0, -1) }, controller.signal, (event, data) => {
-        current.event(event, data);
+        chat_id: id, messages: current.messages.slice(0, -1) }, controller.signal, (event, data) => {
+        chatStoreFor(id)?.getState().event(event, data);
+        if (refreshHistory) {
+          refreshHistory = false;
+          void client.invalidateQueries({ queryKey: ["chats"] });
+        }
         if (WORKING_EVENTS.has(event)) {
           usedTools = true;
-          if (useCompanion.getState().mode !== "working") setCompanionMode("working");
-        } else if (event === "delta" && useCompanion.getState().mode === "working") {
+          if (isVisible() && useCompanion.getState().mode !== "working") setCompanionMode("working");
+        } else if (event === "delta" && isVisible() && useCompanion.getState().mode === "working") {
           setCompanionMode("thinking");
         }
         if (event === "permission_request" && data.id) {
@@ -71,14 +89,15 @@ export function useChat() {
           companionReact("remembered");
         }
       });
-      current.finish();
+      chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {
-      current.finish(controller.signal.aborted ? chatText.stopped : error instanceof Error ? error.message : chatText.requestError);
+      chatStoreFor(id)?.getState().finish(controller.signal.aborted ? chatText.stopped : error instanceof Error ? error.message : chatText.requestError);
     } finally {
-      activeChatAbort = null;
-      setCompanionMode(null);
+      controllers.delete(id);
+      if (isVisible()) setCompanionMode(null);
       if (!controller.signal.aborted) {
-        const last = useChatStore.getState().messages.at(-1);
+        const finished = chatStoreFor(id)?.getState();
+        const last = finished?.messages.at(-1);
         const hasQuestions = last?.role === "assistant" && (
           parseChatQuestions(last.content).questions.length > 0 ||
           parseDesktopGrant(last.content).kind !== "none"
@@ -86,7 +105,7 @@ export function useChat() {
         const kind = hasQuestions ? "question" : "done";
         void playChatSound(kind);
         desktopAttention(kind);
-        if (useChatStore.getState().error) companionReact("error");
+        if (finished?.error) companionReact("error");
         else if (kind === "question") companionReact("question");
         else {
           const elapsed = Date.now() - startedAt;
@@ -95,34 +114,55 @@ export function useChat() {
           else companionReact("done");
         }
       }
-      await client.invalidateQueries({ queryKey: ["chats"] });
+      void client.invalidateQueries({ queryKey: ["chats"] });
+      if (!isVisible() && settings.folder) void client.invalidateQueries({ queryKey: ["demo-files", settings.folder], exact: true });
     }
     // Next waiting message, unless the run failed or was stopped (stop empties the line).
-    const next = useChatStore.getState().error ? undefined : useChatStore.getState().dequeue();
-    if (next) await send(next.text, false, next.attachments);
+    const finished = chatStoreFor(id)?.getState();
+    const next = finished?.error ? undefined : finished?.dequeue();
+    if (next) await sendMessage(next.text, next.attachments, id);
+    else releaseRunningChat(id);
     return true;
   }
   async function stop() {
-    if (cancelActiveCard()) { companionReact("stopped"); return; }
-    useChatStore.getState().clearQueue();
-    try { await chatApi.stop(useChatStore.getState().id); activeChatAbort?.abort(); setCompanionMode(null); companionReact("stopped"); }
-    catch (error: unknown) { useChatStore.setState({ error: error instanceof Error ? error.message : chatText.requestError }); }
+    const state = useChatStore.getState();
+    const { id } = state;
+    if (cancelActiveCard(id)) { companionReact("stopped"); return; }
+    state.clearQueue();
+    const controller = controllers.get(id);
+    try {
+      await chatApi.stop(id);
+      controller?.abort();
+      if (useChatStore.getState().id === id) { setCompanionMode(null); companionReact("stopped"); }
+    } catch (error: unknown) {
+      chatStoreFor(id)?.setState({ error: error instanceof Error ? error.message : chatText.requestError });
+    }
   }
   async function load(id: string) {
-    if (deleting.current || useChatStore.getState().streaming) return;
+    if (deleting.current) return;
+    const request = ++loadRequest.current;
+    if (useChatStore.getState().id === id) return;
+    const selection = useChatStore.getState().selection;
+    const current = () => !deleting.current && request === loadRequest.current && selection === useChatStore.getState().selection;
+    if (restoreRunningChat(id)) { companionReact("switchChat"); return; }
     useChatStore.setState({ error: "" });
     try {
       const record = await client.fetchQuery({ queryKey: ["chat", id], queryFn: ({ signal }) => chatApi.get(id, signal), staleTime: 0 });
-      if (!deleting.current && !useChatStore.getState().streaming) { useChatStore.getState().load(record); companionReact("switchChat"); }
-    } catch (error: unknown) { useChatStore.setState({ error: error instanceof Error ? error.message : chatText.requestError }); }
+      if (!current()) return;
+      if (!restoreRunningChat(id)) useChatStore.getState().load(record);
+      companionReact("switchChat");
+    } catch (error: unknown) {
+      if (current()) useChatStore.setState({ error: error instanceof Error ? error.message : chatText.requestError });
+    }
   }
   async function remove(id: string) {
-    if (deleting.current || useChatStore.getState().streaming || useCardStore.getState().running) return false;
+    if (deleting.current || hasRunningChat(id) || useChatStore.getState().streaming || useCardStore.getState().running) return false;
     deleting.current = true;
     try {
       await client.cancelQueries({ queryKey: ["chat", id] });
       await chatApi.delete(id);
       if (useChatStore.getState().id === id) useChatStore.getState().reset();
+      clearChatPreview(id);
       companionReact("deleted");
       client.removeQueries({ queryKey: ["chat", id] });
       client.setQueryData<NonNullable<typeof chats.data>>(["chats"], current => current?.filter(chat => chat.id !== id));

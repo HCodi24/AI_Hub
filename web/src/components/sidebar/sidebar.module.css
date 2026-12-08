@@ -12,6 +12,8 @@
 .railBottom { margin-top: auto; padding-top: 16px; }
 .collapse { margin-bottom: 12px; }
 .menuLabels { position: absolute; top: 0; left: 84px; height: var(--titlebar-height); display: flex; align-items: center; gap: 24px; color: var(--muted); font-size: var(--font-14); }
+.ramMeter { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ramMeter[data-high] { color: var(--danger); }
 .collapseButton { width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--muted); }
 .railButton { width: 44px; height: 44px; padding: 0; border-radius: 12px; color: var(--muted); }
 .railButton.active { background: var(--sidebar-hover); color: var(--text); }
@@ -35,8 +37,12 @@
 .chatRow { display: flex; align-items: center; border-radius: 8px; margin-bottom: 2px; }
 .chatRow[data-active], .chatRow:hover, .chatRow:focus-within { background: var(--sidebar-hover); }
 .history .chatRow .chatItem { flex: 1; min-width: 0; margin-bottom: 0; }
-.history .deleteChat { flex: 0 0 36px; width: 36px; padding: 0; margin: 0 4px 0 0; align-items: center; justify-content: center; color: var(--muted); }
-.history .deleteChat:hover:enabled { color: var(--danger); }
+.chatStatus { display: flex; flex: 0 0 8px; margin-inline-end: 12px; }
+.chatRunning { width: 8px; height: 8px; border-radius: 50%; background: var(--green); animation: chatRunningPulse 2s ease-in-out infinite; }
+@keyframes chatRunningPulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .chatRunning { animation: none; }
+}
 .deleteDialog { width: min(440px, calc(100vw - 32px)); }
 .deleteDialog p { margin: 0 0 8px; white-space: normal; overflow-wrap: anywhere; }
 .deleteActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }

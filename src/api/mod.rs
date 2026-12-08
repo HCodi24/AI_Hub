@@ -15,6 +15,7 @@ pub mod mutis;
 pub mod pets;
 pub mod providers;
 pub mod static_ui;
+pub mod system;
 pub mod terminal;
 pub mod verify;
 pub mod webtest;

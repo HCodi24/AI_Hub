@@ -23,6 +23,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/webtest/frame", get(crate::api::webtest::frame))
         .route("/api/dev/status", get(crate::api::dev::dev_status))
+        .route("/api/system/memory", get(crate::api::system::memory))
         .route("/api/dev/repo", get(crate::api::dev::dev_repo_info))
         .route("/api/dev/git/diff", get(crate::api::dev::dev_git_diff))
         .route(

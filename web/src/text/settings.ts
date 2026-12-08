@@ -8,7 +8,7 @@ export const settingsText = {
     sound: "Âm thanh", mutis: "MutiS", addons: "Plugin & Skill", extensions: "Tiện ích", pets: "Pet", dev: "Phát triển", dashboard: "Dashboard",
   },
   save: "Lưu", saved: "Đã lưu", delete: "Xoá", cancel: "Hủy", loading: "Đang tải…", error: "Có lỗi xảy ra",
-  dashboard: { enabled: "Hiển thị Dashboard" },
+  dashboard: { title: "Dashboard", enabled: "Hiển thị Dashboard", ramMeter: "Hiển thị RAM máy trên thanh tiêu đề" },
   appearance: {
     style: "Phong cách", theme: "Chế độ",
     transparency: "Độ trong suốt",
