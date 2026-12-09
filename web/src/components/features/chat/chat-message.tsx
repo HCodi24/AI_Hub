@@ -1,7 +1,8 @@
-import { memo, useMemo, type ReactNode } from "react";
-import { ChevronRight, MousePointerClick } from "lucide-react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Check, ChevronRight, Copy, MousePointerClick } from "lucide-react";
 import type { ChatMessage as Message, StreamData } from "@/schema/chat.schema";
 import { MarkdownView } from "@/components/markdown-view/markdown-view";
+import { IconButton } from "@/components/icon-button/icon-button";
 import { chatText } from "@/text/chat";
 import { DebateCard } from "@/components/features/debate/debate-card";
 import { splitImportedFileText } from "@/lib/import-file";
@@ -24,6 +25,54 @@ const mutisRoleLabels = new Map([
   ["worker", "Worker"],
   ["checker", "Checker"],
 ]);
+
+async function copyMessageText(text: string) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back when the browser denies clipboard access.
+  }
+
+  const focused = document.activeElement;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+  try {
+    document.body.append(textarea);
+    textarea.select();
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  }
+}
+
+function CopyMessageButton({ text }: { text: string }) {
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (copiedAt === null) return;
+    const timeout = window.setTimeout(() => setCopiedAt(null), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [copiedAt]);
+
+  const copied = copiedAt !== null;
+  const label = copied ? chatText.copiedMessage : chatText.copyMessage;
+  const Icon = copied ? Check : Copy;
+  return <div className={styles.messageActions}>
+    <IconButton variant="ghost" size="sm" aria-label={label} title={label} onClick={async () => {
+      if (await copyMessageText(text)) setCopiedAt(performance.now());
+    }}>
+      <Icon size={16} aria-hidden="true" />
+    </IconButton>
+  </div>;
+}
+
 export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void }) {
   const user = message.role === "user";
   const knownSkills = useKnownSkills();
@@ -55,6 +104,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {imported.files.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}
       </section>}
+      {imported.text.trim() && <CopyMessageButton text={imported.text} />}
     </> : <AiMessageText content={message.content} streaming={streaming} hideQuestion={hideQuestion} />}
     {message.attachments.map((attachment) => <a key={attachment.id} href={`/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]}`)}`} target="_blank" rel="noreferrer"><img className={styles.thumb} alt={chatText.attachments} src={`/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]}`)}`} /></a>)}
     {message.reasoning && <details><summary>{chatText.reasoning}</summary><MarkdownView source={message.reasoning} /></details>}

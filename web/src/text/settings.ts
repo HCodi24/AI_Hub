@@ -82,7 +82,7 @@ export const settingsText = {
     available: (version: string) => `Có bản mới ${version}`, notes: "Có gì mới",
     install: "Cài và khởi động lại", installing: "Đang tải và cài… ứng dụng sẽ tự mở lại.",
     busy: "Đang có cuộc trò chuyện chạy. Hãy chờ xong rồi cài, vì việc cài sẽ tắt máy chủ và các tiến trình Codex, Claude.",
-    error: "Không cập nhật được", toast: (version: string) => `Có bản mới ${version}. Vào Cài đặt › Phát triển để cập nhật.`,
+    error: "Không cập nhật được", toast: (version: string) => `Có bản MutiS mới v${version}. Bấm nút cập nhật ở góc dưới thanh bên để cài.`,
   },
   mutis: {
     sharedSettings: "Cài đặt dùng chung",

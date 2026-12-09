@@ -66,6 +66,23 @@
 .message[data-user=true] { margin-left: auto; }
 .message[data-user=true] > div:nth-child(2) { background: var(--color-muted); padding: var(--space-3) var(--space-4); border-radius: var(--radius); width: fit-content; max-width: 90%; margin-left: auto; }
 .message[data-user=true] .identity { justify-content: flex-end; }
+.messageActions { display: flex; justify-content: flex-end; margin-top: var(--space-1, 4px); }
+.message .messageActions button {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 6px;
+  border-width: 0;
+  box-sizing: border-box;
+  margin-right: -4px;
+}
+.messageActions button { color: var(--muted); opacity: 0; }
+@media (hover: none) { .messageActions button { opacity: .75; } }
+.message[data-user=true]:hover .messageActions button,
+.message[data-user=true]:focus-within .messageActions button,
+.messageActions button:focus-visible { opacity: 1; }
+.messageActions button:hover { color: var(--text); background: var(--color-muted); }
 .choices { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 .choices button { min-width: 88px; min-height: 44px; }
 .choices > p, .choices > pre { flex-basis: 100%; }

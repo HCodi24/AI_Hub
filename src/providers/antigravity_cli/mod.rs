@@ -133,6 +133,11 @@ impl Provider for AntigravityCliProvider {
                 events.clone(),
                 cancel.clone(),
                 |line| {
+                    // Debug aid: set AIHUB_AGY_RAW=<file> to keep agy's raw stream when a reply comes back empty.
+                    if let Some(path) = std::env::var_os("AIHUB_AGY_RAW") {
+                        use std::io::Write;
+                        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) { let _ = writeln!(file, "{line}"); }
+                    }
                     let mut parsed = parser.lock().expect("Antigravity parser mutex poisoned").parse(line);
                     for event in &mut parsed {
                         if event.name == "session" {
@@ -163,7 +168,7 @@ impl Provider for AntigravityCliProvider {
             let mut granted = Vec::new();
             for (rule, shown) in denied {
                 let Some(yes) = super::approvals::confirm(&events, &cancel, shown.clone()).await else { return Ok(()) };
-                let note = if yes { "Bạn đã cho phép bước này một lần." } else { "Bạn đã từ chối bước này." };
+                let note = if yes { format!("Bạn đã cho phép bước này một lần: {shown}") } else { format!("Bạn đã từ chối bước này: {shown}") };
                 let _ = events.send(ProviderEvent::text("log", note.to_owned())).await;
                 if yes { granted.push((rule, shown)); } else {
                     let need = if request.permission == Permission::Read { "write" } else { "full" };

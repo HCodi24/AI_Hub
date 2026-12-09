@@ -70,7 +70,12 @@ impl Parser {
             "tool" if step["state"] == "ERROR" => {
                 let refused = step["tool_info"]["error"]["message"].as_str().is_some_and(|message| message.contains("permission"));
                 if refused && step["tool_info"]["parameters"]["Path"].is_string() { self.write_blocked = true; }
-                if let (true, Some(target)) = (refused, tool_target(step)) {
+                // A refused file write outside Read: ask the user too (Read offers the permission upgrade instead).
+                let path_target = step["tool_info"]["parameters"]["Path"].as_str().filter(|_| self.permission != Permission::Read).map(|path| {
+                    let tool = step["tool_name"].as_str().unwrap_or("write_file");
+                    (format!("{tool}({path})"), format!("{tool}: {path}"))
+                });
+                if let (true, Some(target)) = (refused, tool_target(step).or(path_target)) {
                     if !self.denied.contains(&target) { self.denied.push(target); }
                 }
                 Vec::new()

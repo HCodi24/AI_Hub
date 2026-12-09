@@ -17,6 +17,12 @@
 .collapseButton { width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--muted); }
 .railButton { width: 44px; height: 44px; padding: 0; border-radius: 12px; color: var(--muted); }
 .railButton.active { background: var(--sidebar-hover); color: var(--text); }
+.updateButton { position: relative; }
+.updateButton::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+@keyframes updateSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .updateSpinner { animation: updateSpin 1s linear infinite; }
+}
 .sidebar button:hover:enabled, .profile:hover { background: var(--sidebar-hover); }
 .content { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 20px 12px 12px; margin-top: var(--workspace-top, 12px); border-top: 1px solid var(--sidebar-line); border-left: 1px solid var(--sidebar-line); border-radius: 20px 0 0 0; background: var(--sidebar-panel); }
 .brand { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; padding-left: 8px; }

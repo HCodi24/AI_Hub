@@ -1,11 +1,12 @@
+import { create } from "zustand";
 import { notify } from "@/components/toast/toast";
 import { settingsText } from "@/text/settings";
 
 export type AppUpdate = { version: string; notes: string };
 type Tauri = { core: { invoke<T>(command: string): Promise<T> } };
 const tauri = () => (window as unknown as { __TAURI__?: Tauri }).__TAURI__;
-const CHECKED_KEY = "ai-hub-update-checked";
-const DAY = 24 * 60 * 60 * 1000;
+const SESSION_CHECKED_KEY = "mutis-update-checked-session";
+let checkedThisLaunch = false;
 
 /** Updates exist only in the desktop window; in a plain browser the commands are missing. */
 export const canUpdate = () => Boolean(tauri());
@@ -16,13 +17,48 @@ export const updateApi = {
   install: () => tauri()!.core.invoke<void>("update_install"),
 };
 
-/** At most once a day, silently: a toast only when a newer version exists. Errors (offline, no release yet) stay quiet. */
+export const useUpdateStore = create<{
+  update: AppUpdate | null;
+  installing: boolean;
+  setUpdate(update: AppUpdate | null): void;
+  install(): Promise<void>;
+}>((set, get) => ({
+  update: null,
+  installing: false,
+  setUpdate: update => set({ update }),
+  async install() {
+    if (get().installing) return;
+    set({ installing: true });
+    notify(settingsText.update.installing);
+    try {
+      await updateApi.install();
+    } catch (error) {
+      set({ installing: false });
+      notify(`${settingsText.update.error}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  },
+}));
+
+/** Check once per desktop window and allow another attempt after a failed check. */
 export async function notifyIfUpdate() {
-  if (!canUpdate()) return;
+  if (!canUpdate() || checkedThisLaunch) return;
+  checkedThisLaunch = true;
   try {
-    if (Date.now() - Number(localStorage.getItem(CHECKED_KEY) ?? 0) < DAY) return;
-    localStorage.setItem(CHECKED_KEY, String(Date.now()));
-  } catch { /* storage unavailable: check on every start */ }
-  const update = await updateApi.check().catch(() => null);
-  if (update) notify(settingsText.update.toast(update.version));
+    if (sessionStorage.getItem(SESSION_CHECKED_KEY) === "1") return;
+    sessionStorage.setItem(SESSION_CHECKED_KEY, "1");
+  } catch { /* Storage unavailable: use the module guard. */ }
+
+  let update: AppUpdate | null;
+  try {
+    update = await updateApi.check();
+  } catch {
+    checkedThisLaunch = false;
+    try { sessionStorage.removeItem(SESSION_CHECKED_KEY); }
+    catch { /* Storage unavailable. */ }
+    return;
+  }
+  if (update) {
+    useUpdateStore.getState().setUpdate(update);
+    notify(settingsText.update.toast(update.version));
+  }
 }

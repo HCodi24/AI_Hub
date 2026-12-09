@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2 } from "lucide-react";
+import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2, Download, Loader2 } from "lucide-react";
 import { chatApi } from "@/apis/chat.api";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
@@ -16,6 +16,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { ChatSummary } from "@/schema/chat.schema";
 import { chatText } from "@/text/chat";
 import { settingsText } from "@/text/settings";
+import { canUpdate, useUpdateStore } from "@/lib/desktop-update";
 import { cn, folderName } from "@/lib/utils";
 import { ContextMenu } from "./context-menu";
 import { RamMeter } from "./ram-meter";
@@ -69,6 +70,12 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const [restored, setRestored] = useState(false);
   const running = useCardStore(s => s.running);
   const runningChats = useChatStore(s => s.runningChats);
+  const update = useUpdateStore(s => s.update);
+  const installing = useUpdateStore(s => s.installing);
+  const updateBusy = streaming || Boolean(running) || runningChats.length > 0;
+  const updateLabel = update && canUpdate()
+    ? installing ? chatText.updatingApp : updateBusy ? settingsText.update.busy : chatText.updateApp(update.version)
+    : null;
   const runningChatIds = new Set(runningChats.map(chat => chat.id));
   const settingsFolder = useChatStore(s => s.settings.folder);
   const [treeOpen, setTreeOpen] = useState(false);
@@ -212,6 +219,10 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           {openDevChat && <IconButton className={cn(styles.railButton, devChat && styles.active)} aria-label={settingsText.dev.devChat} aria-pressed={devChat} disabled={streaming} onClick={() => { setDrawer(false); openDevChat(); }}><Hammer size={23} /></IconButton>}
         </nav>
         <div className={styles.railBottom}>
+          {updateLabel && <IconButton className={cn(styles.railButton, styles.updateButton)} aria-label={updateLabel}
+            disabled={installing || updateBusy} onClick={() => { void useUpdateStore.getState().install(); }}>
+            {installing ? <Loader2 size={23} className={styles.updateSpinner} /> : <Download size={23} />}
+          </IconButton>}
           <details ref={preferences} data-glass="preferences" className={styles.preferences}>
             <summary className={styles.profile} aria-label={chatText.workspaceMenu} title={chatText.workspaceMenu}><img className={styles.avatar} src={LOGO_DARK} alt="" aria-hidden="true" /></summary>
             <div data-glass="preferences-panel" className={styles.preferencesPanel}>

@@ -139,3 +139,14 @@ fn permissions_map_to_agy_modes() {
     assert_eq!(mode(Permission::Write), "accept-edits");
     assert_eq!(mode(Permission::Full), "auto");
 }
+
+#[test]
+fn refused_file_write_is_put_to_the_user_outside_read() {
+    let line = r#"{"event":"step_update","step_update":{"step_type":"tool","state":"ERROR","tool_name":"write_file","tool_info":{"parameters":{"Path":"C:/a.txt"},"error":{"message":"permission check failed for write_file"}}}}"#;
+    let mut full = Parser { permission: Permission::Full, ..Default::default() };
+    full.parse(line);
+    assert_eq!(full.denied, [("write_file(C:/a.txt)".to_owned(), "write_file: C:/a.txt".to_owned())]);
+    let mut read = Parser { permission: Permission::Read, ..Default::default() };
+    read.parse(line);
+    assert!(read.denied.is_empty());
+}
