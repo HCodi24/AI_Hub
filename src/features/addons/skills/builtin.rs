@@ -6,11 +6,12 @@ const BUILTIN: &[(&str, &str)] = &[
     ("desktop-test", include_str!("builtin/desktop-test/SKILL.md")),
     ("fix-bug", include_str!("builtin/fix-bug/SKILL.md")),
     ("review-code", include_str!("builtin/review-code/SKILL.md")),
+    ("run-tests", include_str!("builtin/run-tests/SKILL.md")),
     ("web-test", include_str!("builtin/web-test/SKILL.md")),
 ];
 
 /// Built-ins the AI may pick by itself. `web-test` and `desktop-test` are the user's to start: typed command only.
-const AUTO: &[&str] = &["api-test", "demo", "fix-bug", "review-code"];
+const AUTO: &[&str] = &["api-test", "demo", "fix-bug", "review-code", "run-tests"];
 /// Says when to use each AUTO skill, so the AI reads this one file instead of every skill. A test keeps it complete.
 const INDEX: &str = include_str!("builtin/index.md");
 
