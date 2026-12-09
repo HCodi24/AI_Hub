@@ -45,6 +45,10 @@ impl Provider for AntigravityCliProvider {
         if !request.model.is_empty() {
             args.extend([OsString::from("--model"), OsString::from(&request.model)]);
         }
+        // Full = agy's Turbo: `auto` still asks before MCP tools it does not know, and headless nobody can answer.
+        if request.permission == Permission::Full {
+            args.push(OsString::from("--dangerously-skip-permissions"));
+        }
         if let Some(id) = native.as_deref() {
             if !cli_support::safe_session_id(id) {
                 bail!("Antigravity conversation id không hợp lệ");

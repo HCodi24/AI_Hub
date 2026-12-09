@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "ai-hub-desktop"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "open",
  "serde",
