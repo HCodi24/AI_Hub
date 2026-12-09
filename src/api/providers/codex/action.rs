@@ -9,7 +9,7 @@ use crate::{
     app::AppState,
     features::providers::{
         cli::codex::update_config,
-        sandbox::codex::reset_sandbox_state,
+        sandbox::codex::adopt_desktop_sandbox_state,
         login_cli::codex::connect_machine_account, login_web::codex::start_web_login,
         logout::codex::logout,
     },
@@ -53,16 +53,18 @@ pub(crate) async fn codex_action(
         let mut client = new_client(&state, &provider).await?;
         let mut outcome = setup_sandbox(&mut client).await;
         client.close().await;
-        // Codex reports only this code; the reason (accounts left by another Codex version) is in its sandbox log. Setting the old setup files aside is undoable, so retry once.
-        if outcome.as_ref().is_err_and(|e| {
-            let text = format!("{e:#}");
-            text.contains("orchestrator_helper_exit_nonzero")
-        }) {
+        // Codex reports only this code. With the Codex desktop app installed, its own service must create the accounts, so a setup run
+        // from here is refused every time: adopt the files that app made, and tell the user to set it up there when it made none.
+        if outcome.as_ref().is_err_and(|e| format!("{e:#}").contains("orchestrator_helper_exit_nonzero")) {
+            let desktop_home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).or_else(|| dirs::home_dir().map(|home| home.join(".codex")));
             let root = crate::core::paths::data_dir(&state.config_path).map(|dir| dir.join("codex"));
-            if root.and_then(|root| Ok(reset_sandbox_state(&root)?)).is_ok() {
-                let mut client = new_client(&state, &provider).await?;
-                outcome = setup_sandbox(&mut client).await;
-                client.close().await;
+            match (root, desktop_home) {
+                (Ok(root), Some(home)) if adopt_desktop_sandbox_state(&root, &home).unwrap_or(false) => {
+                    let mut client = new_client(&state, &provider).await?;
+                    outcome = setup_sandbox(&mut client).await;
+                    client.close().await;
+                }
+                _ => outcome = outcome.map_err(|e| e.context("Máy này có ứng dụng Codex/ChatGPT quản lý sandbox: hãy bật sandbox trong ứng dụng đó trước, rồi bấm lại")),
             }
         }
         state.provider_status.lock().await.remove(&id);

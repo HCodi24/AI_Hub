@@ -4,12 +4,12 @@ use std::path::Path;
 pub(crate) fn share_sandbox_state(_: &Path, _: &Path) {}
 
 #[cfg(not(windows))]
-pub(crate) fn reset_sandbox_state(_: &Path) -> std::io::Result<()> {
-    Ok(())
+pub(crate) fn adopt_desktop_sandbox_state(_: &Path, _: &Path) -> std::io::Result<bool> {
+    Ok(false)
 }
 
 #[cfg(windows)]
-pub(crate) use windows::{reset_sandbox_state, share_sandbox_state};
+pub(crate) use windows::{adopt_desktop_sandbox_state, share_sandbox_state};
 
 #[cfg(windows)]
 mod windows {
@@ -61,15 +61,32 @@ mod windows {
         }
     }
 
-    /// Sets the shared setup files aside (never deletes them) and leaves empty folders, so Codex provisions the sandbox from scratch.
-    /// Homes keep pointing at the same folders. Used when Codex refuses setup over leftovers from another Codex version.
-    pub(crate) fn reset_sandbox_state(codex_root: &Path) -> io::Result<()> {
+    /// When the Codex desktop app is installed, only its own service may create the sandbox accounts, so a setup run from here is refused.
+    /// Copies the setup files that app made (`<codex home>/.sandbox*`) into the shared folders, after setting ours aside. False when it made none.
+    pub(crate) fn adopt_desktop_sandbox_state(codex_root: &Path, desktop_home: &Path) -> io::Result<bool> {
+        if !desktop_home.join(MARKER).try_exists()? {
+            return Ok(false);
+        }
         let _guard = MIGRATION.lock().unwrap_or_else(|e| e.into_inner());
         let shared = codex_root.join(".shared-sandbox");
         for name in NAMES {
             let target = shared.join(name);
             backup(&target, &mut Vec::new())?;
-            fs::create_dir_all(&target)?;
+            copy_dir(&desktop_home.join(name), &target)?;
+        }
+        Ok(true)
+    }
+
+    fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let target = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_dir(&entry.path(), &target)?;
+            } else {
+                fs::copy(entry.path(), target)?;
+            }
         }
         Ok(())
     }
@@ -190,7 +207,7 @@ mod windows {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::{reset_sandbox_state, share_sandbox_state};
+    use super::{adopt_desktop_sandbox_state, share_sandbox_state};
     use std::{
         fs, io,
         os::windows::fs::MetadataExt,
@@ -304,17 +321,20 @@ mod tests {
     }
 
     #[test]
-    fn reset_sets_shared_state_aside_and_keeps_homes_linked() {
+    fn adopts_desktop_state_by_copy_and_sets_ours_aside() {
         let root = TempRoot(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
-        let a = root.0.join("a");
-        write_home(&a, "a");
+        let (a, desktop) = (root.0.join("a"), root.0.join("desktop"));
+        write_home(&a, "ours");
         share_sandbox_state(&root.0, &a);
 
-        reset_sandbox_state(&root.0).unwrap();
+        assert!(!adopt_desktop_sandbox_state(&root.0, &desktop).unwrap(), "no desktop state, nothing changes");
+        write_home(&desktop, "desktop");
+        assert!(adopt_desktop_sandbox_state(&root.0, &desktop).unwrap());
 
         let shared = root.0.join(".shared-sandbox");
         for (directory, file) in STATE_FILES {
-            assert!(!shared.join(directory).join(file).exists());
+            assert_eq!(fs::read_to_string(shared.join(directory).join(file)).unwrap(), "desktop");
+            assert_eq!(fs::read_to_string(desktop.join(directory).join(file)).unwrap(), "desktop", "the desktop app keeps its own copy");
             assert_eq!(fs::canonicalize(a.join(directory)).unwrap(), fs::canonicalize(shared.join(directory)).unwrap());
             assert_eq!(backups(&shared).iter().filter(|name| name.starts_with(&format!("{directory}.bak-"))).count(), 1);
         }
