@@ -62,7 +62,7 @@ function parseClosedGroups(value: unknown): string[] | undefined {
   return value.filter((item): item is string => typeof item === "string");
 }
 export function Sidebar({ chats, loading, load, remove, openSettings, openDevChat }: { chats: ChatSummary[]; loading: boolean; load: (id: string) => Promise<void>; remove: (id: string) => Promise<boolean>; openSettings: () => void; openDevChat?: () => void }) {
-  const { id, devChat, drawer, streaming, reset, setDrawer } = useChatStore(useShallow(s => ({ id: s.id, devChat: s.settings.dev_chat, drawer: s.drawer, streaming: s.streaming, reset: s.reset, setDrawer: s.setDrawer })));
+  const { id, devChat, drawer, streaming, reset, configure, setDrawer } = useChatStore(useShallow(s => ({ id: s.id, devChat: s.settings.dev_chat, drawer: s.drawer, streaming: s.streaming, reset: s.reset, configure: s.configure, setDrawer: s.setDrawer })));
   const [collapsed, setCollapsed] = useState(false);
   // Persistence stays off until the mount effect has restored the saved preferences,
   // so the initial defaults can never overwrite them (also under StrictMode double effects).
@@ -241,11 +241,17 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           {groupByFolder(filteredChats).map(([folder, items]) => {
             const open = Boolean(query.trim()) || !closed.has(folder);
             return <section key={folder} className={styles.group}>
-              <button className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
-                onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
-                <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
-                {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-              </button>
+              <div className={styles.groupRow}>
+                <button className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
+                  onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
+                  <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
+                  {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                </button>
+                {folder && <IconButton className={styles.groupNewChat} aria-label={chatText.newChatInFolder} title={chatText.newChatInFolder}
+                  disabled={deleting} onClick={() => { reset(); configure({ folder }); companionReact("newChat"); setDrawer(false); }}>
+                  <PenSquare size={16} aria-hidden="true" />
+                </IconButton>}
+              </div>
               {open && items.map((chat) => <div key={chat.id}>
                 <div className={styles.chatRow} data-active={chat.id === id || undefined} onContextMenu={event => {
                   event.preventDefault();

@@ -3,8 +3,13 @@ use std::path::Path;
 #[cfg(not(windows))]
 pub(crate) fn share_sandbox_state(_: &Path, _: &Path) {}
 
+#[cfg(not(windows))]
+pub(crate) fn reset_sandbox_state(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(windows)]
-pub(crate) use windows::share_sandbox_state;
+pub(crate) use windows::{reset_sandbox_state, share_sandbox_state};
 
 #[cfg(windows)]
 mod windows {
@@ -54,6 +59,19 @@ mod windows {
                 }
             }
         }
+    }
+
+    /// Sets the shared setup files aside (never deletes them) and leaves empty folders, so Codex provisions the sandbox from scratch.
+    /// Homes keep pointing at the same folders. Used when Codex refuses setup over leftovers from another Codex version.
+    pub(crate) fn reset_sandbox_state(codex_root: &Path) -> io::Result<()> {
+        let _guard = MIGRATION.lock().unwrap_or_else(|e| e.into_inner());
+        let shared = codex_root.join(".shared-sandbox");
+        for name in NAMES {
+            let target = shared.join(name);
+            backup(&target, &mut Vec::new())?;
+            fs::create_dir_all(&target)?;
+        }
+        Ok(())
     }
 
     fn migrate(
@@ -172,7 +190,7 @@ mod windows {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::share_sandbox_state;
+    use super::{reset_sandbox_state, share_sandbox_state};
     use std::{
         fs, io,
         os::windows::fs::MetadataExt,
@@ -282,6 +300,24 @@ mod tests {
         share_sandbox_state(&root.0, &a);
         assert_eq!(backups(&a), original_backups);
 
+        root.cleanup().unwrap();
+    }
+
+    #[test]
+    fn reset_sets_shared_state_aside_and_keeps_homes_linked() {
+        let root = TempRoot(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let a = root.0.join("a");
+        write_home(&a, "a");
+        share_sandbox_state(&root.0, &a);
+
+        reset_sandbox_state(&root.0).unwrap();
+
+        let shared = root.0.join(".shared-sandbox");
+        for (directory, file) in STATE_FILES {
+            assert!(!shared.join(directory).join(file).exists());
+            assert_eq!(fs::canonicalize(a.join(directory)).unwrap(), fs::canonicalize(shared.join(directory)).unwrap());
+            assert_eq!(backups(&shared).iter().filter(|name| name.starts_with(&format!("{directory}.bak-"))).count(), 1);
+        }
         root.cleanup().unwrap();
     }
 }

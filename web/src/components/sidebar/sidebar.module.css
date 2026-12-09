@@ -35,6 +35,13 @@
 .history .groupHead > span { min-width: 0; }
 .history .groupHead > svg { flex-shrink: 0; }
 .history .groupHead > svg:last-child { margin-inline-start: auto; }
+.groupRow { display: flex; align-items: center; }
+.history .groupHead { flex: 1; min-width: 0; }
+.history .groupNewChat { flex-shrink: 0; justify-content: center; align-items: center; width: 32px; min-height: 32px; padding: 0; color: var(--muted); opacity: 0; }
+.groupRow:hover .groupNewChat, .groupRow:focus-within .groupNewChat, .groupNewChat:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .history .groupNewChat { opacity: 1; }
+}
 .history .chatItem { padding-left: 20px; }
 .history button[aria-current] { background: var(--sidebar-hover); font-weight: 550; }
 .chatRow { display: flex; align-items: center; border-radius: 8px; margin-bottom: 2px; }

@@ -9,6 +9,7 @@ use crate::{
     app::AppState,
     features::providers::{
         cli::codex::update_config,
+        sandbox::codex::reset_sandbox_state,
         login_cli::codex::connect_machine_account, login_web::codex::start_web_login,
         logout::codex::logout,
     },
@@ -50,8 +51,20 @@ pub(crate) async fn codex_action(
     if input.action == "sandbox" {
         // Outside the connections lock: waiting for the administrator prompt can take minutes.
         let mut client = new_client(&state, &provider).await?;
-        let outcome = setup_sandbox(&mut client).await;
+        let mut outcome = setup_sandbox(&mut client).await;
         client.close().await;
+        // Leftover accounts from another Codex version make setup fail every time: set the old setup files aside once and retry.
+        if outcome.as_ref().is_err_and(|e| {
+            let text = format!("{e:#}");
+            text.contains("owns these sandbox accounts") || text.contains("incompatible with marker")
+        }) {
+            let root = crate::core::paths::data_dir(&state.config_path).map(|dir| dir.join("codex"));
+            if root.and_then(|root| Ok(reset_sandbox_state(&root)?)).is_ok() {
+                let mut client = new_client(&state, &provider).await?;
+                outcome = setup_sandbox(&mut client).await;
+                client.close().await;
+            }
+        }
         state.provider_status.lock().await.remove(&id);
         outcome.map_err(error)?;
         return codex_status(State(state), Path(id)).await;

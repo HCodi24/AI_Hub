@@ -27,9 +27,10 @@ pub(crate) fn interaction(permission: Permission) -> cli_support::Interact {
         let tool = value["request"]["tool_name"].as_str().unwrap_or("");
         let input = value["request"]["input"].clone();
         // The desktop server enforces the user's own grant card, scope and Pause/Break stop on every call;
-        // CodeGraph only reads its index. Asking again per call would interrupt every test step.
+        // CodeGraph only reads its index, and docsift only reads and renders documents (its tools are all `readOnlyHint`).
+        // Asking again per call would interrupt every test step.
         if LOOK_ONLY.contains(&tool) || tool.starts_with("mcp__desktop__") || tool.starts_with("mcp__codegraph__")
-            || tool.starts_with("mcp__playwright__")
+            || tool.starts_with("mcp__playwright__") || tool.starts_with("mcp__docsift__")
         {
             return Some(cli_support::Reaction::Reply(permission_reply(&id, true, &input)));
         }

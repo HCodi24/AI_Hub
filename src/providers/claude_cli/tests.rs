@@ -58,6 +58,7 @@ mod provider_tests {
         }
         assert!(matches!(ask(&request("Read")), Some(Reaction::Reply(text)) if text.contains("allow")));
         assert!(matches!(ask(&request("mcp__desktop__click")), Some(Reaction::Reply(text)) if text.contains("allow")));
+        assert!(matches!(ask(&request("mcp__docsift__render")), Some(Reaction::Reply(text)) if text.contains("allow")));
         assert!(matches!(ask(&request("mcp__other__write")), Some(Reaction::Ask { .. })));
         assert!(matches!(ask(&request("AskUserQuestion")), Some(Reaction::Reply(text)) if text.contains("deny")));
         assert!(matches!(super::super::permission::interaction(Permission::Write)(&request("Bash")), Some(Reaction::Ask { need: "full", .. })));

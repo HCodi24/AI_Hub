@@ -68,7 +68,7 @@ export const chatText = {
   undone: (restored: number, skipped: string[]) => `Đã hoàn tác ${restored} file.${skipped.length ? ` Giữ nguyên vì đã đổi sau đó: ${skipped.join(", ")}` : ""}`,
   checksTitle: "Kiểm tra dự án", checksPassed: "Đạt", checksFailed: "Lỗi", checksUnverified: "Chưa kiểm tra được", fixChecks: "Sửa lỗi này",
   fixChecksPrompt: (failures: string) => `Kiểm tra dự án bị lỗi. Hãy sửa nguyên nhân rồi chạy lại để xác nhận.\n\n${failures}`,
-  brand: "MutiS", beta: "Bản thử nghiệm", newChat: "New chat", history: "Lịch sử trò chuyện",
+  brand: "MutiS", beta: "Bản thử nghiệm", newChat: "New chat", newChatInFolder: "Chat mới trong thư mục này", history: "Lịch sử trò chuyện",
   local: "Không gian làm việc của bạn", source: "Nguồn AI",
   model: "Model", permission: "Quyền", effort: "Reasoning effort", folder: "Thư mục làm việc",
   read: "Chỉ đọc", write: "Được sửa file", full: "Toàn quyền (chạy lệnh)",
