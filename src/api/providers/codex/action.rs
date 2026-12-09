@@ -53,10 +53,10 @@ pub(crate) async fn codex_action(
         let mut client = new_client(&state, &provider).await?;
         let mut outcome = setup_sandbox(&mut client).await;
         client.close().await;
-        // Leftover accounts from another Codex version make setup fail every time: set the old setup files aside once and retry.
+        // Codex reports only this code; the reason (accounts left by another Codex version) is in its sandbox log. Setting the old setup files aside is undoable, so retry once.
         if outcome.as_ref().is_err_and(|e| {
             let text = format!("{e:#}");
-            text.contains("owns these sandbox accounts") || text.contains("incompatible with marker")
+            text.contains("orchestrator_helper_exit_nonzero")
         }) {
             let root = crate::core::paths::data_dir(&state.config_path).map(|dir| dir.join("codex"));
             if root.and_then(|root| Ok(reset_sandbox_state(&root)?)).is_ok() {
