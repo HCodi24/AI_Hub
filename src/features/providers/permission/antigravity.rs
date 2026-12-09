@@ -16,6 +16,8 @@ pub(crate) fn mode(permission: Permission) -> &'static str {
 /// lets `dir . > a.txt` through, and agy already lets its own read-only tools and commands (list_dir, view_file, git status) pass.
 pub(crate) fn permission_rules(permission: Permission, extra: &[String]) -> Value {
     let mut allow = vec!["mcp(codegraph/codegraph_explore)".to_owned()];
+    // `auto` is missing on some accounts and agy falls back to its default mode, which refuses headless writes: allow them by rule.
+    if permission != Permission::Read { allow.push("write_file(*)".to_owned()); }
     allow.extend(extra.iter().cloned());
     let deny: &[&str] = if permission == Permission::Read { &["write_file(*)"] } else { &[] };
     json!({"permissions": {"allow": allow, "deny": deny}})
