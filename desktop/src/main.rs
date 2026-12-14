@@ -15,6 +15,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
+    webview::NewWindowResponse,
     Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_updater::UpdaterExt;
@@ -271,6 +272,13 @@ fn main() {
                         let _ = open::that(url.as_str());
                     }
                     local
+                })
+                // `target="_blank"` links (in chat replies) ask for a new window, which the webview drops: use the browser.
+                .on_new_window(|url, _| {
+                    if matches!(url.scheme(), "http" | "https") {
+                        let _ = open::that(url.as_str());
+                    }
+                    NewWindowResponse::Deny
                 })
                 .build()?;
             let open_item = MenuItem::with_id(app, "open", "Mở MutiS", true, None::<&str>)?;

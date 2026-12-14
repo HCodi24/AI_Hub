@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
-import { markdownHtml, highlight, LOCAL_IMAGE_API } from "@/lib/markdown";
+import { markdownHtml, highlight, LOCAL_IMAGE_API, LOCAL_FILE_LINK } from "@/lib/markdown";
 import { skillHighlightParts } from "@/lib/skill-tokens";
 import { chatText } from "@/text/chat";
 import styles from "./markdown-view.module.css";
-export function MarkdownView({ source, skills, imageBase }: { source: string; skills?: ReadonlySet<string>; imageBase?: string }) {
+export function MarkdownView({ source, skills, imageBase, onOpenFile }: { source: string; skills?: ReadonlySet<string>; imageBase?: string; onOpenFile?: (path: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!root.current) return;
@@ -34,7 +34,7 @@ export function MarkdownView({ source, skills, imageBase }: { source: string; sk
       }
     }
     for (const link of root.current.querySelectorAll("a")) {
-      link.target = "_blank"; link.rel = "noopener noreferrer";
+      if (!link.getAttribute("href")?.startsWith(LOCAL_FILE_LINK)) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
       // A link to a local image also shows the picture; a file that cannot be read leaves just the link.
       const href = link.getAttribute("href");
       if (href?.startsWith(LOCAL_IMAGE_API) && !link.querySelector("img")) {
@@ -58,5 +58,10 @@ export function MarkdownView({ source, skills, imageBase }: { source: string; sk
       header.append(label, button); code.parentElement?.before(header);
     }
   }, [source, skills, imageBase]);
-  return <div ref={root} className={styles.markdown} />;
+  return <div ref={root} className={styles.markdown} onClick={(event) => {
+    const href = (event.target as Element).closest("a")?.getAttribute("href");
+    if (!href?.startsWith(LOCAL_FILE_LINK)) return;
+    event.preventDefault();
+    onOpenFile?.(decodeURIComponent(href.slice(LOCAL_FILE_LINK.length)));
+  }} />;
 }
