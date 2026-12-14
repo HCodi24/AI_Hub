@@ -5,7 +5,7 @@ mod upload;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use image::encode_base64;
+pub(crate) use image::{encode_base64, image_type};
 pub(crate) use resolve::resolve_message_attachments;
 pub(crate) use serve::serve;
 pub(crate) use upload::upload;

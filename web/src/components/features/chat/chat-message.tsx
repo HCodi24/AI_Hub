@@ -105,7 +105,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}
       </section>}
       {imported.text.trim() && <CopyMessageButton text={imported.text} />}
-    </> : <AiMessageText content={message.content} streaming={streaming} hideQuestion={hideQuestion} />}
+    </> : <AiMessageText chatId={chatId} content={message.content} streaming={streaming} hideQuestion={hideQuestion} />}
     {message.attachments.map((attachment) => <a key={attachment.id} href={`/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]}`)}`} target="_blank" rel="noreferrer"><img className={styles.thumb} alt={chatText.attachments} src={`/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]}`)}`} /></a>)}
     {message.reasoning && <details><summary>{chatText.reasoning}</summary><MarkdownView source={message.reasoning} /></details>}
     {!user && streaming && <StreamStatus>

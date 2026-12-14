@@ -19,7 +19,7 @@ pub(super) fn mime_for_ext(ext: &str) -> Option<&'static str> {
         .find_map(|&(mime, known_ext)| (ext == known_ext).then_some(mime))
 }
 
-pub(super) fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+pub(crate) fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(("image/png", "png"))
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {

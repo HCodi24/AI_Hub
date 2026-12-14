@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
-import { markdownHtml, highlight } from "@/lib/markdown";
+import { markdownHtml, highlight, LOCAL_IMAGE_API } from "@/lib/markdown";
 import { skillHighlightParts } from "@/lib/skill-tokens";
 import { chatText } from "@/text/chat";
 import styles from "./markdown-view.module.css";
-export function MarkdownView({ source, skills }: { source: string; skills?: ReadonlySet<string> }) {
+export function MarkdownView({ source, skills, imageBase }: { source: string; skills?: ReadonlySet<string>; imageBase?: string }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!root.current) return;
-    root.current.innerHTML = markdownHtml(source);
+    root.current.innerHTML = markdownHtml(source, imageBase);
     if (skills?.size) {
       const walker = document.createTreeWalker(root.current, NodeFilter.SHOW_TEXT, {
         acceptNode: (node) => node.parentElement?.closest("pre, code, a")
@@ -35,6 +35,14 @@ export function MarkdownView({ source, skills }: { source: string; skills?: Read
     }
     for (const link of root.current.querySelectorAll("a")) {
       link.target = "_blank"; link.rel = "noopener noreferrer";
+      // A link to a local image also shows the picture; a file that cannot be read leaves just the link.
+      const href = link.getAttribute("href");
+      if (href?.startsWith(LOCAL_IMAGE_API) && !link.querySelector("img")) {
+        const image = document.createElement("img");
+        image.src = href; image.alt = link.textContent || ""; image.className = styles.linkedImage;
+        image.addEventListener("error", () => image.remove());
+        link.append(image);
+      }
     }
     for (const code of root.current.querySelectorAll("pre > code")) {
       const language = [...code.classList].find((name) => name.startsWith("language-"))?.slice(9) || "";
@@ -49,6 +57,6 @@ export function MarkdownView({ source, skills }: { source: string; skills?: Read
       });
       header.append(label, button); code.parentElement?.before(header);
     }
-  }, [source, skills]);
+  }, [source, skills, imageBase]);
   return <div ref={root} className={styles.markdown} />;
 }

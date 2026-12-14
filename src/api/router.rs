@@ -175,6 +175,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{chat_id}/undo", post(crate::api::chat::undo_changes))
         .route("/api/folder-tree", get(crate::api::folder::list_dir))
         .route("/api/folder-file", get(crate::api::folder::read_file))
+        .route("/api/folder-image", get(crate::api::folder::read_image))
         .route(
             "/api/demo",
             get(crate::api::demo::list).delete(crate::api::demo::delete),
