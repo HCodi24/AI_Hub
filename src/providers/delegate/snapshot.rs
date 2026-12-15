@@ -161,7 +161,7 @@ fn walk(root: &Path, dir: &str, visit: &mut impl FnMut(String) -> bool) -> bool 
     true
 }
 
-fn section(diff: &mut String, path: &str, old: Option<&[u8]>, new: Option<&[u8]>) {
+pub(in crate::providers) fn section(diff: &mut String, path: &str, old: Option<&[u8]>, new: Option<&[u8]>) {
     use std::fmt::Write;
 
     let (old_bytes, new_bytes) = (old.unwrap_or_default(), new.unwrap_or_default());

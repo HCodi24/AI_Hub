@@ -18,8 +18,21 @@ pub fn environment_names_to_remove(names: &[String]) -> Vec<String> {
 /// home (`.gemini/antigravity-cli/antigravity-oauth-token`) instead of the OS keyring every agy on the machine shares.
 pub fn agy_environment(command: &mut Command, home: &Path) {
     command.env("USERPROFILE", home).env("HOME", home);
+    keep_rust_homes(command);
     if auth_origin(home).as_deref() == Some("web") {
         command.env("SSH_CONNECTION", "127.0.0.1 1 127.0.0.1 22");
+    }
+}
+
+/// A CLI given its own HOME would look for Rust there and report "no installed toolchains": keep the user's.
+/// Call while this process still has its own USERPROFILE/HOME, as it always does.
+pub fn keep_rust_homes(command: &mut Command) {
+    let Some(user) = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")) else { return };
+    for (name, dir) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+        let path = env::var_os(name).map_or_else(|| Path::new(&user).join(dir), Into::into);
+        if path.is_dir() {
+            command.env(name, path);
+        }
     }
 }
 

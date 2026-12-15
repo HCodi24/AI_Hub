@@ -18,7 +18,7 @@ pub fn retry_delay(base_ms: u64, retry_index: u32, jitter_ms: u64) -> std::time:
 }
 
 /// `a: b: c` from an error and its sources (reqwest's own text stops at "error sending request").
-fn error_chain(error: &dyn std::error::Error) -> String {
+pub(super) fn error_chain(error: &dyn std::error::Error) -> String {
     let (mut text, mut source) = (error.to_string(), error.source());
     while let Some(cause) = source {
         text.push_str(&format!(": {cause}"));

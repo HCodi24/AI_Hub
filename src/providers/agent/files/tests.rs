@@ -56,3 +56,14 @@ fn valid_tool_name(name: &str) -> bool {
             character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
         })
 }
+
+#[test]
+fn diff_of_a_long_file_shows_only_the_changed_lines() {
+    let dir = std::env::temp_dir().join(format!("ai-hub-make-diff-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let before: String = (0..2000).map(|n| format!("dòng {n}\r\n")).collect();
+    std::fs::write(dir.join("a.txt"), before.replace("dòng 1500\r", "đã sửa\r")).unwrap();
+    let diff = super::diff::make_diff(&dir, &std::collections::BTreeMap::from([("a.txt".to_owned(), Some(before))]));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(diff.contains("+đã sửa") && diff.contains("-dòng 1500") && diff.len() < 500, "{diff}");
+}

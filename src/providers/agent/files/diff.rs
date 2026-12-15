@@ -21,26 +21,22 @@ pub(in crate::providers::agent) fn line_counts(before: &str, after: &str) -> (us
     (added, removed)
 }
 
+/// Unified diff of the files this run touched: the coordinator only reads the first few thousand characters,
+/// so unchanged lines must not be in it.
 pub(in crate::providers::agent) fn make_diff(root: &Path, snapshots: &BTreeMap<String, Option<String>>) -> String {
     let mut out = String::new();
     for (path, before) in snapshots {
-        let after = fs::read_to_string(root.join(path)).unwrap_or_default();
-        out.push_str(&format!("--- a/{path}\n+++ b/{path}\n"));
-        let old = before.as_deref().unwrap_or("").lines().collect::<Vec<_>>();
-        let new = after.lines().collect::<Vec<_>>();
-        out.push_str(&format!("@@ -1,{} +1,{} @@\n", old.len(), new.len()));
-        for line in &old {
-            out.push('-');
-            out.push_str(line);
-            out.push('\n');
+        let after = fs::read_to_string(root.join(path)).ok();
+        if *before == after {
+            continue;
         }
-        for line in &new {
-            out.push('+');
-            out.push_str(line);
-            out.push('\n');
-        }
+        crate::providers::delegate::diff_section(&mut out, path, before.as_deref().map(str::as_bytes), after.as_deref().map(str::as_bytes));
         if out.len() > 20 * 1024 {
-            out.truncate(20 * 1024);
+            let mut end = 20 * 1024;
+            while !out.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.truncate(end);
             out.push_str("\n...[diff truncated at 20 KB]\n");
             break;
         }

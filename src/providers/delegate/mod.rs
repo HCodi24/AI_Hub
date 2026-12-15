@@ -23,6 +23,7 @@ use events::{message, turn};
 use live::Live;
 pub use parse::{check_files, extract};
 pub(super) use report::{auto_retry_reason, report, WorkerResult};
+pub(super) use snapshot::section as diff_section;
 use report::REVIEW_INSTRUCTION;
 
 pub const MAX_ATTEMPTS: usize = 4;
@@ -45,6 +46,9 @@ pub struct Delegation {
     /// The coordinator marks a tiny low-risk change (a few lines of styling or text): Tester does not check it, the coordinator reads the diff.
     #[serde(default)]
     pub trivial: bool,
+    /// A review or investigation: ending without an edit is a valid result, not a failed run.
+    #[serde(default)]
+    pub review: bool,
 }
 
 pub struct DelegateProvider {

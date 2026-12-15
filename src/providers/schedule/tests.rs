@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 fn task(title: &str, deps: &[&str]) -> Delegation {
-    Delegation { title: title.into(), files: vec!["a.rs".into()], instructions: "do it".into(), acceptance: vec![], depends_on: deps.iter().map(|d| d.to_string()).collect(), trivial: false }
+    Delegation { title: title.into(), files: vec!["a.rs".into()], instructions: "do it".into(), acceptance: vec![], depends_on: deps.iter().map(|d| d.to_string()).collect(), trivial: false, review: false }
 }
 fn fail_high() -> CheckResult {
     CheckResult { verdict: Verdict::Fail, issues: vec![Issue { severity: "high".into(), file: "a.rs".into(), problem: "wrong".into(), fix: "right".into() }], notes: String::new(), error: None }

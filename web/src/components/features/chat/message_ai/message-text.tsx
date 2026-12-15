@@ -7,7 +7,7 @@ import { previewStoreFor } from "../../preview/preview-file-store";
 import { hideStreamingDesktopGrant, parseDesktopGrant } from "../desktop-grant-card/parse-desktop-grant";
 
 /** MutiS: the app reads Codex's `mutis-delegate` blocks itself and shows the worker's result, so the raw JSON stays hidden. */
-const hideDelegation = (text: string) => text.replace(/```mutis-delegate[\s\S]*?(?:```|$)/g, "").trim();
+const hideDelegation = (text: string) => text.replace(/```mutis-delegate[\s\S]*?(?:\n```|$)/g, "").trim();
 
 export function AiMessageText({ content, streaming, hideQuestion = false, chatId }: { content: string; streaming: boolean; hideQuestion?: boolean; chatId: string }) {
   const folder = useChatStore((state) => state.settings.folder);

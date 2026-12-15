@@ -34,7 +34,11 @@ pub(super) fn worker_prompt(mutis: &MutisConfig, task: &Delegation, preloaded: &
     if let Some(why) = feedback {
         parts.push(format!("The previous attempt failed: {why}. Do not investigate again: make the edit now, only in the listed files."));
     }
-    parts.push("Make the edits yourself with the file tools; investigating without editing is a failed task. End with the files you changed and anything left undone.".into());
+    parts.push(if task.review {
+        "This is a review: edit only for a real problem you can name; finding none is a valid result. End with what you checked, what you found and the files you changed, if any."
+    } else {
+        "Make the edits yourself with the file tools; investigating without editing is a failed task. End with the files you changed and anything left undone."
+    }.into());
     parts.join("\n")
 }
 

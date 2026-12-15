@@ -34,8 +34,17 @@ fn extracts_valid_blocks_and_reports_broken_ones() {
 }
 
 #[test]
+fn backticks_inside_the_instructions_do_not_cut_the_block() {
+    let text = "```mutis-delegate\n{\"title\":\"A\",\"instructions\":\"keep the ``` fence\",\"review\":true}\n```\n```mutis-delegate\n{\"title\":\"B\",\"instructions\":\"b\"}\n```";
+    let (tasks, errors) = extract(text);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks[0].instructions.contains("```") && tasks[0].review && !tasks[1].review);
+}
+
+#[test]
 fn report_flags_a_worker_that_changed_nothing() {
-    let task = Delegation { title: "A".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false };
+    let task = Delegation { title: "A".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false, review: false };
     let idle = WorkerResult { summary: "I only read files".into(), diff: String::new(), error: None, refused: Vec::new() };
     let text = report(&task, "Worker", 2, 4, 1, &idle);
     assert!(text.contains("lần 2/4") && text.contains("KHÔNG") && text.contains("còn 2 lần"));
@@ -46,7 +55,7 @@ fn report_flags_a_worker_that_changed_nothing() {
 
 #[test]
 fn report_headings_are_vietnamese_and_keep_the_evidence() {
-    let task = Delegation { title: "Sửa đăng nhập".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false };
+    let task = Delegation { title: "Sửa đăng nhập".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false, review: false };
     let edited = WorkerResult { summary: "đã sửa".into(), diff: "+ let a = 1;".into(), error: None, refused: Vec::new() };
     let text = report(&task, "Worker 2", 1, 3, 2, &edited);
     // App-generated headings are Vietnamese.
@@ -133,7 +142,7 @@ fn only_cli_roles_get_the_codegraph_tool_and_only_when_the_lead_has_it() {
 
 #[test]
 fn worker_prompt_carries_the_task_files_and_criteria() {
-    let task = Delegation { title: "T".into(), files: vec!["a.rs".into(), "b.rs".into()], instructions: "change x".into(), acceptance: vec!["builds".into()], depends_on: vec![], trivial: false };
+    let task = Delegation { title: "T".into(), files: vec!["a.rs".into(), "b.rs".into()], instructions: "change x".into(), acceptance: vec!["builds".into()], depends_on: vec![], trivial: false, review: false };
     let prompt = worker_prompt(&MutisConfig::default(), &task, "FILE: a.rs\nfn a() {}\n```\n", None);
     assert!(prompt.contains("Task: T") && prompt.contains("Files: a.rs, b.rs") && prompt.contains("- builds"));
     assert!(prompt.contains("FILE: a.rs") && !worker_prompt(&MutisConfig::default(), &task, "", Some("it changed no file")).contains("already read"));
@@ -149,6 +158,7 @@ fn worker_prompt_requires_vietnamese_prose_even_with_english_instructions() {
         acceptance: vec![],
         depends_on: vec![],
         trivial: false,
+        review: false,
     };
     let prompt = worker_prompt(&MutisConfig::default(), &task, "", None);
     // Applied at runtime, so a saved configuration without the rule still receives it.
@@ -174,7 +184,7 @@ fn preload_keeps_small_plain_files_only() {
 
 #[test]
 fn a_check_keeps_one_identity_from_start_to_verdict() {
-    let task = Delegation { title: " Fix Login ".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false };
+    let task = Delegation { title: " Fix Login ".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false, review: false };
     // The same check keeps its id in `check` and `announce_check`; a retry and another task never collide.
     assert_eq!(check_id(&task, 1), "fix login#1");
     assert_eq!(check_id(&task, 1), check_id(&task, 1));
@@ -185,7 +195,7 @@ fn a_check_keeps_one_identity_from_start_to_verdict() {
 
 #[test]
 fn checker_activity_carries_tester_identity_and_never_a_chat_turn() {
-    let task = Delegation { title: "A".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false };
+    let task = Delegation { title: "A".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false, review: false };
     let event = checker_activity("a#1", "start", &task, 1, "gpt-5-codex", "");
     assert_eq!(event.name, "checker_activity");
     assert!(event.data.get("id").is_none());

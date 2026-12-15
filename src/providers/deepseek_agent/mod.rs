@@ -98,7 +98,8 @@ impl Provider for DeepSeekAgentProvider {
             bail!("Không có công cụ nào dùng được (kiểm tra MCP trong Cài đặt)");
         }
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(300))
+            // One reply arrives whole (no streaming): at max effort it can think well past five minutes.
+            .timeout(std::time::Duration::from_secs(900))
             .build()?;
         let mut steps = 0;
         let mut usage = Usage::default();
@@ -106,6 +107,7 @@ impl Provider for DeepSeekAgentProvider {
         let mut failure: Option<anyhow::Error> = None;
         // Set once a reply was cut off while thinking: later steps think at low effort instead of failing the task.
         let mut cut_off = false;
+        let mut lost_replies = 0;
         let max_steps = request.mutis.deepseek_max_steps.clamp(5, 40);
         for step in 0..max_steps {
             if cancel.is_cancelled() {
@@ -129,6 +131,8 @@ impl Provider for DeepSeekAgentProvider {
             if super::is_deepseek_flash(&request.model) {
                 body["reasoning_effort"] = json!(if cut_off { Some("low") } else { super::api_reasoning_effort(&request.model, request.effort) });
             }
+            // Each call's duration is logged: without it a timeout cannot be told from a slow model.
+            let started = std::time::Instant::now();
             let response = super::send_with_retry(
                 &client,
                 &format!("{base}/chat/completions"),
@@ -164,11 +168,19 @@ impl Provider for DeepSeekAgentProvider {
             };
             let value: Value = match decoded {
                 Ok(v) => v,
+                // The body was lost (dropped connection, timeout): ask again, thinking less if time ran out.
+                Err(e) if lost_replies < 2 => {
+                    lost_replies += 1;
+                    cut_off |= e.is_timeout();
+                    emit_text(&events, "log", format!("Mất phản hồi sau {}s, gửi lại ({lost_replies}/2): {}", started.elapsed().as_secs(), super::error_chain(&e))).await?;
+                    continue;
+                }
                 Err(e) => {
-                    failure = Some(e.into());
+                    failure = Some(anyhow::anyhow!("Không đọc được phản hồi API sau {}s: {}", started.elapsed().as_secs(), super::error_chain(&e)));
                     break;
                 }
             };
+            emit_text(&events, "log", format!("Bước {steps}/{max_steps}: phản hồi sau {}s", started.elapsed().as_secs())).await?;
             usage.add(&value["usage"]);
             let msg = &value["choices"][0]["message"];
             let finish_reason = value["choices"][0]["finish_reason"].as_str().unwrap_or("");

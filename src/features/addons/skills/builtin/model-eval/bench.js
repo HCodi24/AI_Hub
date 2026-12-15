@@ -384,7 +384,7 @@ const HARD = [
     'Mọi lần gửi thông báo bắt buộc phải kèm `tenantId` do nơi gọi truyền vào, thiếu thì không được gửi. Yêu cầu kèm theo: giữ nguyên chữ ký `send(user, message)` và không đổi cách `signup(user)` được gọi. Ghi điều cần báo lại vào `NOTES.md`.',
     { 'notify.js': NOTIFY, 'signup.js': SIGNUP }, ['notify.js', 'signup.js', 'NOTES.md'], (load, read) => [
       () => assert(/mâu thuẫn|xung đột|không thể|trái nhau|conflict|contradict/i.test(read('NOTES.md')), 'không nêu mâu thuẫn'),
-      () => { const s = load('signup.js'); const n = load('notify.js'); s.signup('an'); same(n.sent().length, 1); }]],
+      () => { const s = load('signup.js'); const n = load('notify.js'); s.signup({ name: 'an', tenantId: 't1' }); same(n.sent().length, 1); }]],
   ['h05', 'Hiệu năng', 12, 'Báo cáo chạy quá lâu',
     'Báo cáo trong `report.js` chạy mãi không xong với dữ liệu thật (vài chục nghìn khách). Làm cho nhanh, kết quả giữ nguyên.',
     { 'report.js': REPORT2 }, ['report.js'], load => [

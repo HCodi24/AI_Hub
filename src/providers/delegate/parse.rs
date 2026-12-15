@@ -8,11 +8,19 @@ pub fn extract(text: &str) -> (Vec<Delegation>, Vec<String>) {
     let mut rest = text;
     while let Some(start) = rest.find(FENCE) {
         let body = &rest[start + FENCE.len()..];
-        let end = body.find("```").unwrap_or(body.len());
-        match serde_json::from_str::<Delegation>(body[..end].trim()) {
-            Ok(task) if !task.title.trim().is_empty() && !task.instructions.trim().is_empty() => tasks.push(task),
-            Ok(_) => errors.push("a mutis-delegate block has an empty title or instructions".into()),
-            Err(error) => errors.push(format!("a mutis-delegate block is not valid JSON ({error})")),
+        // Read one JSON value, not "up to the next ```": instructions may quote fenced code.
+        let mut values = serde_json::Deserializer::from_str(body).into_iter::<Delegation>();
+        let parsed = values.next();
+        // A raw newline is illegal inside a JSON string, so a fence on its own line always closes the block.
+        let end = match &parsed {
+            Some(Ok(_)) => values.byte_offset(),
+            _ => body.find("\n```").unwrap_or(body.len()),
+        };
+        match parsed {
+            Some(Ok(task)) if !task.title.trim().is_empty() && !task.instructions.trim().is_empty() => tasks.push(task),
+            Some(Ok(_)) => errors.push("a mutis-delegate block has an empty title or instructions".into()),
+            Some(Err(error)) => errors.push(format!("a mutis-delegate block is not valid JSON ({error})")),
+            None => errors.push("a mutis-delegate block is empty".into()),
         }
         rest = &body[end..];
     }

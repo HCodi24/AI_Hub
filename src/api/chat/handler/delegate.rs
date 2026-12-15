@@ -34,7 +34,9 @@ pub(super) async fn select_delegate(
         .await
         .is_ok_and(|test| test.status == "not_configured");
     if signed_out {
-        return (None, None, None);
+        // Said in the chat: otherwise the lead just has no protocol and improvises with its own subagents.
+        let note = format!("MutiS không giao việc được: worker {} chưa đăng nhập. Đăng nhập lại hoặc chọn worker khác trong cài đặt MutiS.", worker.0.name);
+        return (None, None, Some(note));
     }
 
     let (delegate_checker, checker_note) = if mutis_config.delegate_checker {

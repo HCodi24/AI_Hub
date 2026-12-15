@@ -14,7 +14,7 @@ pub use auth::{auth_origin, connected_message, parse_auth_account, set_auth_orig
 pub use command::{command_for, searched_locations};
 pub(crate) use command::terminate_child_tree;
 pub use env::{
-    agy_environment, ai_hub_claude_config_dir, claude_config_dir, clean_claude_environment,
+    agy_environment, keep_rust_homes, ai_hub_claude_config_dir, claude_config_dir, clean_claude_environment,
     environment_names_to_remove,
 };
 pub use jsonl::{run_jsonl, Interact, JsonlCommand, Reaction};

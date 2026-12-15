@@ -232,6 +232,7 @@ fn configure_environment(command: &mut tokio::process::Command, home: &Path, pro
         .env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENAI_BASE_URL");
+    super::super::cli_support::keep_rust_homes(command);
 }
 
 #[cfg(test)]

@@ -194,6 +194,10 @@ pub(crate) async fn chat_handler(
         delegate_checker.is_some(),
     )
     .await;
+    // With a worker the delegate provider says its note itself.
+    if let (None, Some(note)) = (&delegate_worker, &checker_note) {
+        let _ = provider_sender.send(ProviderEvent::text("log", note.clone())).await;
+    }
     Ok(start(
         state,
         provider,

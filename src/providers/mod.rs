@@ -24,6 +24,7 @@ pub(crate) use images::{
     api_images_with_limit, image_block, latest_chat_attachment_dir, latest_image_paths,
 };
 pub use retry::{retry_delay, retryable_status, send_with_retry};
+use retry::error_chain;
 
 #[cfg(test)]
 mod tests;
