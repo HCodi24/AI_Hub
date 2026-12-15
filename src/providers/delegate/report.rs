@@ -37,7 +37,7 @@ pub(super) fn worker_prompt(mutis: &MutisConfig, task: &Delegation, preloaded: &
     parts.push(if task.review {
         "This is a review: edit only for a real problem you can name; finding none is a valid result. End with what you checked, what you found and the files you changed, if any."
     } else {
-        "Make the edits yourself with the file tools; investigating without editing is a failed task. End with the files you changed and anything left undone."
+        "Make the edits yourself with the file tools; investigating without editing is a failed task. Before you finish, run the project's build or tests for what you changed if you can run commands, and say which command you ran and its result; say plainly what you could not run. End with the files you changed and anything left undone."
     }.into());
     parts.join("\n")
 }

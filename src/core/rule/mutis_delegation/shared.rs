@@ -35,6 +35,7 @@ macro_rules! review_delegate_result {
     () => {
         concat!(
             "- Add \"trivial\":true to a block for a tiny low-risk change (a few lines of styling or text, a label, a rename, one field: nothing with logic, state, data or security, and nothing other code depends on). The app then skips the checker's check and you read the diff yourself. When unsure, leave it out.\n",
+            "- When the user gives a sample file or real data (a drawing, a spreadsheet, a log), put its path in the task and make \"acceptance\" require a test that reads that real data with the expected result. A test the worker builds only from its own assumptions can pass and still fail on the real file.\n",
             "- Add \"review\":true to a block whose job is to review or investigate, where changing no file is a valid result.\n",
             "- Review the report against your acceptance criteria and the diff. If it passes, say so and continue. If it fails or changed nothing, answer with another block with the SAME title and concrete corrections.\n",
         )

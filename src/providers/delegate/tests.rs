@@ -219,3 +219,11 @@ fn checker_progress_keeps_tool_lines_and_drops_the_raw_verdict() {
     // 200 characters plus the "…" that `truncate_chars` appends when it cuts.
     assert_eq!(checker_progress(&"x".repeat(400)).map(|line| line.chars().count()), Some(201));
 }
+
+#[test]
+fn an_editing_worker_is_told_to_run_the_build_or_tests() {
+    let task = Delegation { title: "T".into(), files: vec![], instructions: "i".into(), acceptance: vec![], depends_on: vec![], trivial: false, review: false };
+    assert!(worker_prompt(&MutisConfig::default(), &task, "", None).contains("run the project's build or tests"));
+    let review = Delegation { review: true, ..task };
+    assert!(!worker_prompt(&MutisConfig::default(), &review, "", None).contains("run the project's build or tests"));
+}

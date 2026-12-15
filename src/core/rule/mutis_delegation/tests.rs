@@ -20,6 +20,7 @@ fn protocol_keeps_the_split_and_delegate_block_contract() {
         "\"depends_on\"",
         "\"trivial\":true",
         "does not need line ranges",
+        "test that reads that real data",
     ] {
         assert!(protocol::RULE.contains(required), "{required}");
     }
