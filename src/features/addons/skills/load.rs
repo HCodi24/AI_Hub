@@ -1,5 +1,5 @@
 use super::super::paths::{check_directories, valid_skill_name};
-use super::{builtin::builtin_skill, shared::skill_file, shared_skills_dir, skill_install_lock};
+use super::{builtin::{builtin_skill, builtin_skill_dir}, shared::skill_file, shared_skills_dir, skill_install_lock};
 use anyhow::{bail, Context, Result};
 use std::{
     fs,
@@ -44,7 +44,7 @@ pub(crate) fn load_skill(
     }
     if let Some(content) = builtin_skill(name) {
         return Ok(Some(LoadedSkill {
-            directory: None,
+            directory: builtin_skill_dir(config_path, name)?,
             content: content.to_owned(),
         }));
     }

@@ -10,5 +10,6 @@ If no row fits, read nothing and answer normally. A skill with the same name in 
 | review-code | The user asks to review or check a change, diff, commit or pull request. | The user asks to fix or write code, or to explain it. | review-code/SKILL.md |
 | run-tests | You changed code (backend or frontend, any language), or the user asks to run, check or verify the tests. | Calling a running API by hand (api-test), or testing screens in a browser. | run-tests/SKILL.md |
 | demo | The user wants to see one UI component or screen of their project on its own, with sample data. | Testing a whole flow, or backend work. | demo/SKILL.md |
+| model-eval | The user asks to evaluate, grade or compare an AI model (run as the MutiS worker, graded by the lead). | The user only wants the work done, with no judgement of the model. | model-eval/SKILL.md |
 
 Browser testing (`/web-test`) and desktop testing (`/desktop-test`) are started only by the user. If one would help, suggest the command; do not do it yourself.

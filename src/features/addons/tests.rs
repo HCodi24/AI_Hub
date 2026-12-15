@@ -492,12 +492,12 @@ fn overview_lists_builtin_skills_separately() {
     let dir = temp("builtin-overview");
     let shared = shared_skills_dir(&dir.join("config.json")).unwrap();
     let overview = overview(&dir.join("claude-config"), &shared);
-    assert_eq!(overview.builtin_skills, ["api-test", "demo", "desktop-test", "fix-bug", "review-code", "run-tests", "web-test"]);
+    assert_eq!(overview.builtin_skills, ["api-test", "demo", "desktop-test", "fix-bug", "model-eval", "review-code", "run-tests", "web-test"]);
     assert!(overview.shared_skills.is_empty());
     let json = serde_json::to_value(&overview).unwrap();
     assert_eq!(
         json["builtin_skills"],
-        serde_json::json!(["api-test", "demo", "desktop-test", "fix-bug", "review-code", "run-tests", "web-test"])
+        serde_json::json!(["api-test", "demo", "desktop-test", "fix-bug", "model-eval", "review-code", "run-tests", "web-test"])
     );
     assert_eq!(json["shared_skills"], serde_json::json!([]));
     fs::remove_dir_all(dir).unwrap();
@@ -596,4 +596,12 @@ fn skills_are_copied_replaced_and_removed() {
     for dir in [personal, hub] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[test]
+fn model_eval_ships_its_benchmark_next_to_the_skill() {
+    let dir = temp("model-eval");
+    let skill = load_skill(&dir.join("config.json"), &[], "model-eval").unwrap().unwrap();
+    assert!(skill.directory.unwrap().join("bench.js").is_file());
+    fs::remove_dir_all(dir).unwrap();
 }
