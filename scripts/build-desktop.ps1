@@ -87,11 +87,13 @@ $pdfium = Join-Path $docsift 'target\release\pdfium.dll'
 foreach ($need in @((Join-Path $docsift 'Cargo.toml'), $pdfium)) {
   if (-not (Test-Path $need)) { throw "Thiếu $need (đặt MUTIS_DOCSIFT trỏ tới thư mục docsift_mcp)" }
 }
+# Own target folder: a running AI keeps docsift\target\release\docsift.exe open, and Windows cannot replace it.
+$docsiftOut = Join-Path $docsift 'target\bundle'
 $oldFlags = $env:RUSTFLAGS
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
-try { Invoke-Step 'docsift (cargo build --release)' $docsift { cargo build --release } }
+try { Invoke-Step 'docsift (cargo build --release)' $docsift { cargo build --release --target-dir $docsiftOut } }
 finally { $env:RUSTFLAGS = $oldFlags }
-$extras = @((Join-Path $docsift 'target\release\docsift.exe'), $pdfium)
+$extras = @((Join-Path $docsiftOut 'release\docsift.exe'), $pdfium)
 Copy-Item $extras (Join-Path $repo 'target\release') -Force
 if (-not (Test-Path (Join-Path $desktop 'node_modules\@tauri-apps\cli'))) {
   Invoke-Step 'Tauri CLI (npm install)' $desktop { npm install --no-audit --no-fund }
