@@ -97,6 +97,7 @@ export const chatText = {
   rootFolder: "Thư mục gốc",
   debate: "Tranh luận — mở trong giao diện cũ", plan: "Kế hoạch — mở trong giao diện cũ",
   copy: "Sao chép", copied: "Đã chép", copyError: "Không thể sao chép", code: "Mã nguồn",
+  runCommand: "Chạy", runCommandTitle: "Chạy trực tiếp trong Terminal", ranInTerminal: "Đã gửi",
   copyMessage: "Sao chép", copiedMessage: "Đã sao chép",
   taskBoard: { title: "Tiến độ các task", collapse: "Thu nhỏ", expand: "Mở rộng", progress: (done: number, total: number) => `${done}/${total} xong`, attempt: (n: number) => roman(n), model: "Model", checkerModel: "Model kiểm tra", check: "Kiểm tra",
     showReason: "Xem nguyên nhân", hideReason: "Ẩn nguyên nhân", reasonTitle: "Nguyên nhân",

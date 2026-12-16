@@ -25,7 +25,7 @@ import { DevBanner, RESUME_KEY } from "@/components/features/dev/dev-banner";
 import { openDevChat } from "@/components/features/dev/dev-chat";
 import { useQuery } from "@tanstack/react-query";
 import { devApi } from "@/apis/dev.api";
-import { notifyIfUpdate } from "@/lib/desktop-update";
+import { watchUpdates } from "@/lib/desktop-update";
 // Descendants that own their own behaviour: clicks inside them never open the large Dashboard dialog.
 const INTERACTIVE = "a, button, input, select, textarea, summary, details, label, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 export function ChatScreen() {
@@ -43,7 +43,7 @@ export function ChatScreen() {
   const [taskBoardEnabled, setTaskBoardEnabled] = useTaskBoardPreference();
   const petSize = useChatPetSize(state => state.size);
   const { config, chats, send, stop, load, remove } = useChat();
-  useEffect(() => { void notifyIfUpdate(); }, []);
+  useEffect(() => watchUpdates(), []);
   const dev = useQuery({ queryKey: ["dev-status"], queryFn: ({ signal }) => devApi.status(signal) });
   useLayoutEffect(() => {
     const frame = frameRef.current;

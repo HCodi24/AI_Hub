@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { MarkdownView } from "@/components/markdown-view/markdown-view";
 import { stripChatChoiceQuestion } from "@/lib/chat-choices";
 import { parseChatQuestions } from "@/lib/chat-questions";
 import { useChatStore } from "../chat-store";
 import { previewStoreFor } from "../../preview/preview-file-store";
+import { useTerminalStore } from "../../terminal/terminal-store";
 import { hideStreamingDesktopGrant, parseDesktopGrant } from "../desktop-grant-card/parse-desktop-grant";
 
 /** MutiS: the app reads Codex's `mutis-delegate` blocks itself and shows the worker's result, so the raw JSON stays hidden. */
@@ -25,5 +26,8 @@ export function AiMessageText({ content, streaming, hideQuestion = false, chatId
     const full = /^([a-z]:|[\\/])/i.test(path) || !folder ? path : `${folder.replace(/[\\/]+$/, "")}/${path.replace(/^\.[\\/]/, "")}`;
     previewStoreFor(chatId).getState().openFile({ path: full, name: full.split(/[\\/]/).pop() || full });
   };
-  return text ? <MarkdownView onOpenFile={openFile} source={text} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} /> : null;
+  const runCommand = useCallback((command: string) => {
+    useTerminalStore.getState().runCommand(command);
+  }, []);
+  return text ? <MarkdownView onOpenFile={openFile} onRunCommand={streaming ? undefined : runCommand} source={text} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} /> : null;
 }

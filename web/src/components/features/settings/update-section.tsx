@@ -5,7 +5,7 @@ import { Button } from "@/components/button/button";
 import { useCardStore } from "@/components/features/chat/card-store";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { notify } from "@/components/toast/toast";
-import { canUpdate, updateApi, useUpdateStore } from "@/lib/desktop-update";
+import { canUpdate, recordManualUpdateCheck, updateApi, useUpdateStore } from "@/lib/desktop-update";
 import { settingsText } from "@/text/settings";
 import styles from "./settings.module.css";
 
@@ -26,6 +26,7 @@ export function UpdateSection() {
     try {
       const found = await updateApi.check();
       useUpdateStore.getState().setUpdate(found);
+      recordManualUpdateCheck(found);
       setChecked(true);
     } catch (error) {
       notify(`${t.error}: ${error instanceof Error ? error.message : String(error)}`);
