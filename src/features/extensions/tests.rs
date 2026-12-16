@@ -42,3 +42,17 @@ fn catalog_strings_do_not_contain_mojibake() {
         }
     }
 }
+
+#[test]
+fn the_docsift_card_follows_the_app_mcp_entry() {
+    let missing = super::docsift_card(None);
+    assert!(!missing.installed && missing.enabled.is_none());
+    let program = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    let mut server = crate::config::McpServerConfig { name: "docsift".into(), command: program, args: vec![], env: Default::default(), enabled: false };
+    let off = super::docsift_card(Some(&server));
+    assert!(off.installed && off.enabled == Some(false) && !off.codex);
+    server.enabled = true;
+    assert!(super::docsift_card(Some(&server)).claude);
+    server.command = "Z:/nowhere/docsift.exe".into();
+    assert!(!super::docsift_card(Some(&server)).installed);
+}

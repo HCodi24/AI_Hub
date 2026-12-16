@@ -3,7 +3,7 @@ use crate::{
     api::{ApiError, ApiResult},
     app::AppState,
     chat::{self, ChatRequest},
-    config::ProviderConfig,
+    config::{McpServerConfig, ProviderConfig, DOCS_SERVER},
 };
 use axum::http::StatusCode;
 
@@ -24,6 +24,7 @@ pub(super) struct Resolved {
     pub(super) provider_config: ProviderConfig,
     pub(super) file_tools: chat::FileTools,
     pub(super) agent: Option<chat::Permission>,
+    pub(super) mcp: Vec<McpServerConfig>,
 }
 
 pub(super) async fn resolve_request(
@@ -75,13 +76,40 @@ pub(super) async fn resolve_request(
         }
     }
     let effort = request::check_request(request)?;
-    let mut provider_config = {
+    let (mut provider_config, mut mcp) = {
         let config = state.config.read().await;
         // Old chats may still point at the removed "DeepSeek làm việc" source: resolve it to the Deploy source.
-        crate::config::resolve_provider_id(&config.providers, &request.provider_id)
+        let provider = crate::config::resolve_provider_id(&config.providers, &request.provider_id)
             .cloned()
-            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy nhà cung cấp"))?
+            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy nhà cung cấp"))?;
+        let mcp = config.mcp_servers.iter().filter(|server| server.enabled).cloned().collect::<Vec<_>>();
+        (provider, mcp)
     };
+    let latest = request.messages.last().expect("validated user message");
+    if latest.attachments.iter().any(chat::ChatAttachment::is_pdf)
+        && !mcp.iter().any(|server| server.name == DOCS_SERVER)
+    {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, crate::api::attachments::DOCSIFT_DISABLED));
+    }
+    for message in &mut request.messages {
+        message.attachments = crate::api::attachments::resolve_message_attachments(
+            state, &request.chat_id, &message.attachments,
+        )?;
+    }
+    let pdfs: Vec<_> = request.messages.iter().filter(|message| message.role == "user")
+        .flat_map(|message| &message.attachments).filter(|file| file.is_pdf()).collect();
+    let mut has_docs = false;
+    if let Some(mut docs) = crate::config::docs_server(&mcp, &folder).filter(|_| !pdfs.is_empty()) {
+        // Each attached file is allowed by itself, so a linked PDF does not open the folder around it.
+        for file in &pdfs {
+            crate::config::add_docs_root(&mut docs, std::path::Path::new(&file.path)).map_err(|_| {
+                ApiError::new(StatusCode::BAD_REQUEST, "Không thể cho docsift đọc file PDF đính kèm")
+            })?;
+        }
+        mcp.retain(|server| server.name != DOCS_SERVER);
+        mcp.push(docs);
+        has_docs = true;
+    }
     // File tools = agent mode of the SAME source; Full also grants API-key sources run_command.
     let file_tools = if plain_chat {
         chat::FileTools::None
@@ -96,20 +124,13 @@ pub(super) async fn resolve_request(
     } else if agent.is_some() {
         provider_config.kind = "deepseek_agent".into();
     } else if provider_config.kind == "openai_compat"
-        && request
-            .messages
-            .last()
-            .is_none_or(|message| message.attachments.is_empty())
-        && state
-            .config
-            .read()
-            .await
-            .mcp_servers
-            .iter()
-            .any(|server| server.enabled)
+        && !mcp.is_empty()
+        && (has_docs || request.messages.last().is_none_or(|message| {
+            !message.attachments.iter().any(chat::ChatAttachment::is_image)
+        }))
     {
         // MCP servers enabled in the app: this key-based source runs the tool loop (MCP tools only, no file tools).
-        // A message with images stays a plain chat: the tool loop sends text only.
+        // Images alone keep the plain chat path. PDFs need the tool loop, including on follow-up turns.
         provider_config.kind = "mcp_agent".into();
     }
     Ok(Resolved {
@@ -122,5 +143,6 @@ pub(super) async fn resolve_request(
         provider_config,
         file_tools,
         agent,
+        mcp,
     })
 }

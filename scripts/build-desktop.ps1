@@ -81,6 +81,18 @@ Invoke-Step 'Giao diện (npm run build)' (Join-Path $repo 'web') { npm run buil
 # The installer bundles target\release\ai-hub.exe, so the server is always built into the default target folder.
 Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
 Invoke-Step 'Server (cargo build --release)' $repo { cargo build --release }
+# docsift (PDF reader for the AI) ships beside the server, so every installed machine has it. Static CRT: no VC++ runtime needed there.
+$docsift = if ($env:MUTIS_DOCSIFT) { $env:MUTIS_DOCSIFT } else { Join-Path (Split-Path -Parent $repo) 'docsift_mcp' }
+$pdfium = Join-Path $docsift 'target\release\pdfium.dll'
+foreach ($need in @((Join-Path $docsift 'Cargo.toml'), $pdfium)) {
+  if (-not (Test-Path $need)) { throw "Thiếu $need (đặt MUTIS_DOCSIFT trỏ tới thư mục docsift_mcp)" }
+}
+$oldFlags = $env:RUSTFLAGS
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+try { Invoke-Step 'docsift (cargo build --release)' $docsift { cargo build --release } }
+finally { $env:RUSTFLAGS = $oldFlags }
+$extras = @((Join-Path $docsift 'target\release\docsift.exe'), $pdfium)
+Copy-Item $extras (Join-Path $repo 'target\release') -Force
 if (-not (Test-Path (Join-Path $desktop 'node_modules\@tauri-apps\cli'))) {
   Invoke-Step 'Tauri CLI (npm install)' $desktop { npm install --no-audit --no-fund }
 }
@@ -97,6 +109,7 @@ if (-not $setup) { throw 'Missing installer in desktop\target\release\bundle\nsi
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $server (Join-Path $out 'ai-hub.exe') -Force
 Copy-Item $window (Join-Path $out 'MutiS.exe') -Force
+Copy-Item $extras $out -Force
 Copy-Item $setup.FullName (Join-Path $dist $setup.Name) -Force
 $sig = "$($setup.FullName).sig"
 if ($signing -and (Test-Path $sig)) {

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 pub(crate) async fn pick_folder() -> ApiResult<Json<Value>> {
     #[cfg(windows)]
     {
-        let path = tokio::task::spawn_blocking(pick_folder_windows)
+        let path = tokio::task::spawn_blocking(|| pick_windows(false))
             .await
             .map_err(|_| folder_dialog_error())?
             .map_err(|_| folder_dialog_error())?;
@@ -29,7 +29,7 @@ fn folder_dialog_error() -> ApiError {
 }
 
 #[cfg(windows)]
-fn pick_folder_windows() -> Result<Option<String>, ()> {
+pub(crate) fn pick_windows(pdf: bool) -> Result<Option<String>, ()> {
     use std::{ffi::c_void, ptr};
     use windows_sys::{
         core::GUID,
@@ -64,6 +64,7 @@ fn pick_folder_windows() -> Result<Option<String>, ()> {
     const HRESULT_CANCELLED: i32 = 0x8007_04c7u32 as i32;
     // IFileDialog inherits IModalWindow; these are its stable COM vtable slots.
     const SHOW: usize = 3;
+    const SET_FILE_TYPES: usize = 4;
     const SET_OPTIONS: usize = 9;
     const GET_OPTIONS: usize = 10;
     const GET_RESULT: usize = 20;
@@ -179,8 +180,22 @@ fn pick_folder_windows() -> Result<Option<String>, ()> {
         }
         let set_options: unsafe extern "system" fn(*mut c_void, u32) -> i32 =
             method(dialog.0, SET_OPTIONS);
-        if set_options(dialog.0, options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM) < 0 {
+        let mode = if pdf { 0 } else { FOS_PICKFOLDERS };
+        if set_options(dialog.0, options | mode | FOS_FORCEFILESYSTEM) < 0 {
             return Err(());
+        }
+        if pdf {
+            // COMDLG_FILTERSPEC: a label and a pattern, both NUL-terminated UTF-16.
+            #[repr(C)]
+            struct Filter(*const u16, *const u16);
+            let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+            let (label, pattern) = (wide("PDF"), wide("*.pdf"));
+            let filter = Filter(label.as_ptr(), pattern.as_ptr());
+            let set_file_types: unsafe extern "system" fn(*mut c_void, u32, *const Filter) -> i32 =
+                method(dialog.0, SET_FILE_TYPES);
+            if set_file_types(dialog.0, 1, &filter) < 0 {
+                return Err(());
+            }
         }
         let show: unsafe extern "system" fn(
             *mut c_void,

@@ -5,7 +5,7 @@ import { MarkdownView } from "@/components/markdown-view/markdown-view";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { chatText } from "@/text/chat";
 import { DebateCard } from "@/components/features/debate/debate-card";
-import { splitImportedFileText } from "@/lib/import-file";
+import { PDF_MIME, splitImportedFileText } from "@/lib/import-file";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { stripDevChatPreamble } from "@/lib/dev-chat-preamble";
 import { useKnownSkills } from "@/lib/skill-tokens";
@@ -106,7 +106,16 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       </section>}
       {imported.text.trim() && <CopyMessageButton text={imported.text} />}
     </> : <AiMessageText chatId={chatId} content={message.content} streaming={streaming} hideQuestion={hideQuestion} />}
-    {message.attachments.map((attachment) => <a key={attachment.id} href={`/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]}`)}`} target="_blank" rel="noreferrer"><img className={styles.thumb} alt={chatText.attachments} src={`/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]}`)}`} /></a>)}
+    {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
+      {message.attachments.map(attachment => {
+        const ext = attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1];
+        const url = `/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${ext}`)}`;
+        const name = attachment.name || chatText.pdfAttachment;
+        return attachment.mime === PDF_MIME
+          ? <a key={attachment.id} href={url} download={name}><AttachmentCard name={name} kind="pdf" /></a>
+          : <a key={attachment.id} href={url} target="_blank" rel="noreferrer"><img className={styles.thumb} alt={chatText.attachments} src={url} /></a>;
+      })}
+    </section>}
     {message.reasoning && <details><summary>{chatText.reasoning}</summary><MarkdownView source={message.reasoning} /></details>}
     {!user && streaming && <StreamStatus>
       {chatText.streaming} {status?.model ? modelDisplayLabel(status.model, message.provider) : status?.provider_name}

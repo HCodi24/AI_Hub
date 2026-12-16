@@ -2,7 +2,7 @@ use super::Live;
 use crate::core::rule::mutis_checker;
 use crate::providers::{
     delegate::{
-        events::{check_id, checker_activity, checker_progress, is_token_line, message},
+        events::{check_id, checker_activity, checker_progress, is_token_line, message_with_images},
         Delegation, WorkerResult,
     },
     for_kind,
@@ -18,7 +18,7 @@ impl Live {
         attempt: usize,
         work: &WorkerResult,
     ) -> CheckResult {
-        let Some((provider, model, effort)) = self.checker.clone() else { return CheckResult::unclear("no checker is configured") };
+        let Some((mut provider, model, effort)) = self.checker.clone() else { return CheckResult::unclear("no checker is configured") };
         if let Some(why) = crate::features::providers::limits::frozen_now(&provider).await {
             return CheckResult::unclear(&format!("the checker's usage limit is spent, so no check ran: {why}"));
         }
@@ -30,12 +30,15 @@ impl Live {
         let folder = std::path::Path::new(&self.folder);
         let custom = crate::verify::command_for(&self.mutis, folder);
         let commands = if custom.trim().is_empty() { crate::verify::detected_commands(folder).into_iter().map(|(_, command)| command).collect() } else { vec![custom] };
+        if provider.kind == "openai_compat" && !self.pdf_context.is_empty() {
+            provider.kind = "mcp_agent".into();
+        }
         let kind = provider.kind.clone();
         let mcp = self.mcp_for(&kind, false);
         let request = ProviderRequest {
             // The checker uses its configured permission; the prompt forbids editing.
             provider, model: model.clone(), folder: self.folder.clone(), permission: self.checker_permission, effort,
-            messages: vec![message("user", self.with_codegraph_note(mutis_checker::prompt(&task.title, &task.files, &task.acceptance, &work.summary, &work.diff, &commands, self.mutis.checker_app_rules, &self.mutis.checker_rules), &mcp))],
+            messages: vec![message_with_images(self.with_codegraph_note(mutis_checker::prompt(&task.title, &task.files, &task.acceptance, &work.summary, &work.diff, &commands, self.mutis.checker_app_rules, &self.mutis.checker_rules), &mcp), &self.images)],
             session_id: session, mutis: self.mutis.clone(), mcp, write_scope: Vec::new(), checker_session_id: None,
         };
         let inner = match for_kind(&kind) {

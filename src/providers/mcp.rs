@@ -33,7 +33,20 @@ pub struct McpClient {
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     next_id: u64,
+    /// Pictures of the latest results, until the loop hands them to the model.
+    images: Vec<ToolImage>,
 }
+
+/// A picture a tool returned (a rendered PDF page, a screenshot): a tool result is text only, so it travels apart.
+pub struct ToolImage {
+    pub mime: String,
+    /// Base64.
+    pub data: String,
+}
+
+/// One step must not send an unbounded amount of picture data.
+const MAX_IMAGES: usize = 4;
+const MAX_IMAGE_DATA: usize = 8 * 1024 * 1024;
 
 impl McpClient {
     /// Starts the server in `folder` and performs the MCP handshake.
@@ -64,6 +77,7 @@ impl McpClient {
             stdin,
             lines: BufReader::new(stdout).lines(),
             next_id: 1,
+            images: Vec::new(),
         };
         timeout(START_TIMEOUT, async {
             client
@@ -112,6 +126,8 @@ impl McpClient {
         )
         .await
         .map_err(|_| anyhow!("Công cụ MCP chạy quá {} giây", CALL_TIMEOUT.as_secs()))??;
+        self.images.extend(result_images(&result));
+        self.images.truncate(MAX_IMAGES);
         Ok(result_text(&result))
     }
 
@@ -254,6 +270,11 @@ impl McpTools {
             .with_context(|| format!("Công cụ MCP không tồn tại: {function}"))?;
         self.clients[client].call(&tool, arguments).await
     }
+
+    /// Pictures returned since the last call of this.
+    pub fn take_images(&mut self) -> Vec<ToolImage> {
+        self.clients.iter_mut().flat_map(|client| std::mem::take(&mut client.images)).take(MAX_IMAGES).collect()
+    }
 }
 
 fn parse_tool(value: &Value) -> Option<McpTool> {
@@ -268,6 +289,14 @@ fn parse_tool(value: &Value) -> Option<McpTool> {
         read_only: value["annotations"]["readOnlyHint"]
             .as_bool()
             .unwrap_or(false),
+    })
+}
+
+fn result_images(result: &Value) -> impl Iterator<Item = ToolImage> + '_ {
+    result["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").filter_map(|part| {
+        let mime = part["mimeType"].as_str().filter(|mime| mime.starts_with("image/"))?.to_owned();
+        let data = part["data"].as_str().filter(|data| !data.is_empty() && data.len() <= MAX_IMAGE_DATA)?.to_owned();
+        Some(ToolImage { mime, data })
     })
 }
 
@@ -338,5 +367,13 @@ mod tests {
         let bare = parse_tool(&json!({"name":"u"})).unwrap();
         assert!(!bare.read_only && bare.schema["type"] == "object");
         assert!(parse_tool(&json!({"description":"no name"})).is_none());
+    }
+
+    #[test]
+    fn pictures_of_a_result_are_kept_for_the_model() {
+        let result = json!({"content":[{"type":"text","text":"a"},{"type":"image","mimeType":"image/png","data":"QUJD"},{"type":"image","mimeType":"text/html","data":"x"}]});
+        let images: Vec<_> = result_images(&result).collect();
+        assert_eq!(images.len(), 1);
+        assert_eq!((images[0].mime.as_str(), images[0].data.as_str()), ("image/png", "QUJD"));
     }
 }

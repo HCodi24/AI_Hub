@@ -15,6 +15,8 @@ pub struct Card {
     pub codex: bool,
     pub claude: bool,
     pub folder_indexed: Option<bool>,
+    /// Switch of a server the app passes to chats itself; `None` = the card has no switch.
+    pub enabled: Option<bool>,
     pub actions: Vec<ActionView>,
 }
 
@@ -59,6 +61,7 @@ pub async fn status(folder: Option<&str>) -> Vec<Card> {
                     .join(".codegraph/codegraph.db")
                     .is_file()
             }),
+            enabled: None,
             actions: definition
                 .actions
                 .iter()
@@ -72,6 +75,28 @@ pub async fn status(folder: Option<&str>) -> Vec<Card> {
         });
     }
     cards
+}
+
+/// docsift ships with the desktop app, so its card reads the app's own MCP entry instead of installing anything.
+pub fn docsift_card(server: Option<&crate::config::McpServerConfig>) -> Card {
+    let installed = server.is_some_and(|server| {
+        std::path::Path::new(&server.command).is_file() || cli_support::resolve_executable(&server.command, None).is_some()
+    });
+    let enabled = installed && server.is_some_and(|server| server.enabled);
+    Card {
+        id: "docsift",
+        name: "docsift",
+        description: "Giúp AI đọc tài liệu PDF mà tốn ít token: xem mục lục, đọc đúng trang, xem đúng vùng ảnh.",
+        homepage: "",
+        installed,
+        version: None,
+        // The app hands the server to every Codex and Claude chat while it is on.
+        codex: enabled,
+        claude: enabled,
+        folder_indexed: None,
+        enabled: server.filter(|_| installed).map(|server| server.enabled),
+        actions: Vec::new(),
+    }
 }
 
 async fn run_version(path: &std::path::Path, args: &[&str]) -> Option<String> {

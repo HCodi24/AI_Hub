@@ -115,6 +115,11 @@ impl AgentTools {
         self.execute_file_tool(name, &args, events).await
     }
 
+    /// Pictures the tools returned since the last call of this.
+    pub fn take_images(&mut self) -> Vec<super::mcp::ToolImage> {
+        self.mcp.take_images()
+    }
+
     async fn execute_mcp(
         &mut self,
         name: &str,

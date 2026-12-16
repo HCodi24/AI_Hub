@@ -33,6 +33,11 @@ export function ExtensionsTab({ folder }: { folder: string }) {
     try { apply(await settingsApi.saveConfig({ codegraph_enabled: enabled })); notify(t.extensions.autoIndexSaved); }
     catch (error) { notify(errorText(error, t.error)); }
   }
+  async function setDocsift(enabled: boolean) {
+    const servers = (config.data?.mcp_servers ?? []).map(server => server.name === "docsift" ? { ...server, enabled } : server);
+    try { apply(await settingsApi.saveConfig({ mcp_servers: servers })); notify(t.mcp.saved); await client.invalidateQueries({ queryKey: ["extensions"] }); }
+    catch (error) { notify(errorText(error, t.error)); }
+  }
   const command = (action: ExtensionAction) => `${action.command}${action.id === "index_folder" ? `  (cwd: ${folder})` : ""}`;
   async function run(card: Extension, action: ExtensionAction) {
     setPending(null); setRunning(card.id); setLog(current => `${current}\n> ${command(action)}\n`);
@@ -57,6 +62,8 @@ export function ExtensionsTab({ folder }: { folder: string }) {
       <p>{card.description}</p>
       {card.id === "codegraph" && <label className={styles.check}><Switch checked={config.data?.codegraph_enabled ?? true} disabled={!config.data}
         onChange={event => void setCodegraph(event.target.checked)} /><span>{t.extensions.autoIndex}</span></label>}
+      {card.id === "docsift" && card.enabled != null && <label className={styles.check}><Switch checked={card.enabled} disabled={!config.data}
+        onChange={event => void setDocsift(event.target.checked)} /><span>{t.extensions.docsiftUse}</span></label>}
       {card.homepage && <a href={card.homepage} target="_blank" rel="noreferrer">{t.extensions.homepage} <ExternalLink size={14} aria-hidden="true" /></a>}
       <div className={styles.actions}>{card.actions.filter(action => visible(card, action, folder)).map(action =>
         <Button key={action.id} variant={action.id === "uninstall" ? "danger" : "secondary"} disabled={Boolean(running)}

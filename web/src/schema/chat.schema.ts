@@ -19,7 +19,7 @@ export const ChatMessageSchema = z.object({
   model: z.string().default(""),
   tasks: z.array(TaskRowSchema).optional(),
   undo: UndoSchema.nullish(), checks: ChecksSchema.nullish(),
-  attachments: z.array(z.object({ id: z.string(), mime: z.string(), path: z.string().default("") })).default([]),
+  attachments: z.array(z.object({ id: z.string(), mime: z.string(), name: z.string().default(""), path: z.string().default("") })).default([]),
 });
 export const ChatSummarySchema = z.object({ id: z.string().uuid(), title: z.string(), updated_at: z.number(), dev_chat: z.boolean().default(false), folder: z.string().default("") });
 export const ChatRecordSchema = ChatSummarySchema.extend({
@@ -35,6 +35,7 @@ export const ChatRequestSchema = z.object({
   dev_chat: z.boolean(), messages: z.array(ChatMessageSchema),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+export type ChatAttachmentInput = Pick<ChatMessage["attachments"][number], "id" | "mime"> & { name?: string };
 export type ChatRecord = z.infer<typeof ChatRecordSchema>;
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 export type ChatSummary = z.infer<typeof ChatSummarySchema>;

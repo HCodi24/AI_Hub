@@ -4,7 +4,7 @@ mod status;
 
 pub use catalog::action;
 pub use index::prepare;
-pub use status::{status, Card};
+pub use status::{docsift_card, status, Card};
 
 #[cfg(test)]
 mod tests;

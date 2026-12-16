@@ -10,6 +10,7 @@ import { configApi } from "@/apis/config.api";
 import { chatStoreFor, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { clearChatPreview } from "../preview/preview-file-store";
 import { chatText } from "@/text/chat";
+import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { mutisApi } from "@/apis/mutis.api";
 import { startDebate, cancelActiveCard } from "./card-actions";
 import { useCardStore } from "./card-store";
@@ -24,7 +25,7 @@ export function useChat() {
   const loadRequest = useRef(0);
   const config = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => configApi.get(signal) });
   const chats = useQuery({ queryKey: ["chats"], queryFn: ({ signal }) => chatApi.list(signal) });
-  async function send(text: string, direct = false, attachments: { id: string; mime: string }[] = []) {
+  async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = []) {
     const state = useChatStore.getState();
     if (deleting.current || useCardStore.getState().running) return false;
     // A run is in progress: the message waits in line and is sent when the run ends (all sources, same rule).
@@ -39,7 +40,7 @@ export function useChat() {
     }
     return sendMessage(text, attachments);
   }
-  async function sendMessage(text: string, attachments: { id: string; mime: string }[], queuedChatId?: string) {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();

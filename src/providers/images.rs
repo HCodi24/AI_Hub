@@ -10,6 +10,7 @@ pub(crate) fn api_images_with_limit(messages: &mut [ChatMessage]) -> bool {
     let mut total = messages
         .iter()
         .flat_map(|m| &m.attachments)
+        .filter(|a| a.is_image())
         .filter_map(|a| fs::metadata(&a.path).ok())
         .map(|m| m.len().div_ceil(3).saturating_mul(4))
         .sum::<u64>();
@@ -18,8 +19,11 @@ pub(crate) fn api_images_with_limit(messages: &mut [ChatMessage]) -> bool {
         if total < 15 * 1024 * 1024 {
             break;
         }
-        while total >= 15 * 1024 * 1024 && !message.attachments.is_empty() {
-            let attachment = message.attachments.remove(0);
+        while total >= 15 * 1024 * 1024 {
+            let Some(index) = message.attachments.iter().position(|a| a.is_image()) else {
+                break;
+            };
+            let attachment = message.attachments.remove(index);
             total = total.saturating_sub(
                 fs::metadata(attachment.path)
                     .map(|m| m.len().div_ceil(3).saturating_mul(4))
@@ -41,13 +45,14 @@ pub(crate) fn image_block(attachment: &crate::chat::ChatAttachment) -> Result<Va
 /// The message whose images a CLI should be pointed at: only the user's newest message. An image from an earlier
 /// turn must not be re-attached to an unrelated question (the CLI would answer about the old image).
 pub(super) fn message_with_new_images(messages: &[ChatMessage]) -> Option<&ChatMessage> {
-    messages.last().filter(|m| m.role == "user" && !m.attachments.is_empty())
+    messages.last().filter(|m| m.role == "user" && m.attachments.iter().any(|a| a.is_image()))
 }
 
 pub(crate) fn latest_chat_attachment_dir(messages: &[ChatMessage]) -> Option<PathBuf> {
     message_with_new_images(messages)?
         .attachments
-        .first()?
+        .iter()
+        .find(|a| a.is_image())?
         .path
         .parse::<PathBuf>()
         .ok()?
@@ -66,6 +71,7 @@ pub(crate) fn latest_image_paths(
     message
         .attachments
         .iter()
+        .filter(|a| a.is_image())
         .map(|a| {
             let path = fs::canonicalize(&a.path).context("Không thể giải quyết đường dẫn ảnh")?;
             if !path.starts_with(&expected_dir) || !path.is_file() {

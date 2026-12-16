@@ -1,15 +1,23 @@
 use super::{
-    attachment_chat_dir,
+    attachment_chat_dir, checked_chat_dir,
     image::{decode_base64, image_type},
-    internal_error, MAX_IMAGE_BYTES,
+    internal_error, pdf_magic, valid_pdf_name, DOCSIFT_DISABLED, MAX_IMAGE_BYTES,
 };
 use crate::{
     api::{ApiError, ApiResult},
     app::AppState,
+    chat::PDF_MIME,
 };
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    body::Body,
+    extract::{Query, State},
+    http::{header, HeaderMap, StatusCode},
+    Json,
+};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::{fs, io::Write, path::Path};
+use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -30,31 +38,97 @@ pub(crate) async fn upload(
     State(state): State<AppState>,
     Json(request): Json<UploadRequest>,
 ) -> ApiResult<Json<UploadResponse>> {
-    if Uuid::parse_str(&request.chat_id).is_err() {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "chat_id không hợp lệ",
-        ));
+    let chat_id = Uuid::parse_str(&request.chat_id)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "chat_id không hợp lệ"))?
+        .to_string();
+    let dir = attachment_chat_dir(&state, &chat_id)?;
+    let limit = MAX_IMAGE_BYTES;
+    let size_error = || ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "Ảnh phải nhỏ hơn hoặc bằng 10 MB");
+    let padding = request.data.as_bytes().iter().rev().take(2).take_while(|&&byte| byte == b'=').count();
+    if (request.data.len() / 4 * 3).saturating_sub(padding) > limit {
+        return Err(size_error());
     }
-    let bytes = decode_base64(&request.data)
-        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "Ảnh mã hóa không hợp lệ"))?;
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Ảnh phải nhỏ hơn hoặc bằng 10 MB",
-        ));
+    let bytes = decode_base64(&request.data, limit)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "Dữ liệu file mã hóa không hợp lệ"))?;
+    if bytes.is_empty() {
+        return Err(size_error());
     }
-    let (mime, ext) = image_type(&bytes).ok_or_else(|| {
-        ApiError::new(StatusCode::BAD_REQUEST, "Chỉ hỗ trợ PNG, JPEG, WebP và GIF")
-    })?;
+    let (mime, ext) = image_type(&bytes)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "Chỉ hỗ trợ PNG, JPEG, WebP và GIF"))?;
     let id = Uuid::new_v4().to_string();
-    let dir = attachment_chat_dir(&state, &request.chat_id)?;
-    fs::create_dir_all(&dir).map_err(internal_error)?;
-    fs::write(dir.join(format!("{id}.{ext}")), &bytes).map_err(internal_error)?;
+    let dir = checked_chat_dir(&dir, true)?;
+    let path = dir.join(format!("{id}.{ext}"));
+    let mut file = fs::File::create_new(&path).map_err(internal_error)?;
+    if let Err(error) = file.write_all(&bytes) {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(internal_error(error));
+    }
     Ok(Json(UploadResponse {
         id: id.clone(),
-        url: format!("/api/attachments/{}/{}.{}", request.chat_id, id, ext),
+        url: format!("/api/attachments/{chat_id}/{id}.{ext}"),
         mime: mime.to_owned(),
         bytes: bytes.len(),
     }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PdfQuery {
+    chat_id: String,
+    name: String,
+}
+
+/// A dropped PDF of any size: the raw body goes straight to disk, never held in memory.
+pub(crate) async fn upload_pdf(
+    State(state): State<AppState>,
+    Query(query): Query<PdfQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult<Json<UploadResponse>> {
+    let chat_id = Uuid::parse_str(&query.chat_id)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "chat_id không hợp lệ"))?
+        .to_string();
+    // A non-simple content type, so another site cannot post here without a CORS preflight.
+    if headers.get(header::CONTENT_TYPE).is_none_or(|value| value != PDF_MIME) {
+        return Err(ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "File PDF không hợp lệ"));
+    }
+    if !valid_pdf_name(&query.name) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Tên file PDF không hợp lệ"));
+    }
+    if !state.config.read().await.mcp_servers.iter().any(|server| server.enabled && server.name == crate::config::DOCS_SERVER) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, DOCSIFT_DISABLED));
+    }
+    let dir = checked_chat_dir(&attachment_chat_dir(&state, &chat_id)?, true)?;
+    let id = Uuid::new_v4().to_string();
+    let partial = dir.join(format!("{id}.part"));
+    let written = write_pdf(&partial, body).await.and_then(|bytes| {
+        fs::rename(&partial, dir.join(format!("{id}.pdf"))).map_err(internal_error)?;
+        Ok(bytes)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    Ok(Json(UploadResponse {
+        url: format!("/api/attachments/{chat_id}/{id}.pdf"),
+        id,
+        mime: PDF_MIME.to_owned(),
+        bytes: written?,
+    }))
+}
+
+async fn write_pdf(path: &Path, body: Body) -> ApiResult<usize> {
+    let mut file = tokio::fs::File::create_new(path).await.map_err(internal_error)?;
+    let mut stream = body.into_data_stream();
+    let (mut header, mut total) = (Vec::new(), 0);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(internal_error)?;
+        header.extend(chunk.iter().take(8 - header.len().min(8)));
+        total += chunk.len();
+        file.write_all(&chunk).await.map_err(internal_error)?;
+    }
+    file.flush().await.map_err(internal_error)?;
+    if !pdf_magic(&header) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "File PDF không hợp lệ"));
+    }
+    Ok(total)
 }

@@ -1,6 +1,6 @@
 mod image;
 mod list;
-mod pick;
+pub(crate) mod pick;
 mod read;
 #[cfg(test)]
 mod tests;

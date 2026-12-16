@@ -1,7 +1,7 @@
 use super::super::events::{persist_event, should_emit_empty_reply};
 use crate::{
     app::AppState,
-    chat::{self, ChatRecord},
+    chat::{self, ChatMessage, ChatRecord},
     features::{
         changes::{FileChange, Snapshot},
         memory::MemoryConfig,
@@ -10,7 +10,7 @@ use crate::{
     providers::ProviderEvent,
 };
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -59,6 +59,9 @@ pub(super) async fn finish(
     }
     let files = finish_files(record, sse_sender, files_before).await;
     finish_undo(record, sse_sender, task_state, tree_before).await;
+    if !received_error && needs_check(&record.messages[first_turn.min(record.messages.len())..], &files) {
+        finish_checks(record, sse_sender, task_state, task_cancel, last_persist).await;
+    }
     finish_task_snapshot(record, sse_sender, task_snapshot).await;
     let memory_logs = apply_memory(
         record,
@@ -124,6 +127,67 @@ async fn finish_files(
         }
     }
     files
+}
+
+/// A turn that changed code is checked once; a MutiS round that already ran the checks is not repeated.
+fn needs_check(turn: &[ChatMessage], files: &[FileChange]) -> bool {
+    const DOCS: [&str; 3] = [".md", ".txt", ".rst"];
+    turn.iter().all(|message| message.checks.is_none())
+        && files.iter().any(|file| {
+            let path = file.path.to_ascii_lowercase();
+            !DOCS.iter().any(|extension| path.ends_with(extension))
+        })
+}
+
+/// Runs the project's own tests for any provider and language, so "done" does not rest on the model's word.
+async fn finish_checks(
+    record: &mut ChatRecord,
+    sse_sender: &SseSender,
+    task_state: &AppState,
+    task_cancel: &CancellationToken,
+    last_persist: &mut Instant,
+) {
+    if task_cancel.is_cancelled() {
+        return;
+    }
+    let mutis = task_state.config.read().await.mutis.clone();
+    if !mutis.effective(mutis.verify_gate) {
+        return;
+    }
+    let folder = std::path::PathBuf::from(&record.folder);
+    let command = crate::verify::command_for(&mutis, &folder);
+    let log = ProviderEvent::text("log", "Kiểm tra dự án sau khi sửa file…");
+    persist_event(&task_state.chats, record, &log, last_persist);
+    let _ = sse_sender.send(chat::sse_event("log", &log.data)).await;
+
+    let (sender, mut lines) = mpsc::channel::<String>(64);
+    // `verify::run` stops its command once the receiver is gone, which is how Stop reaches it.
+    let drain = tokio::spawn(async move { while lines.recv().await.is_some() {} });
+    let run = crate::verify::run(&folder, &command, &mutis.verify_ignore, sender);
+    tokio::pin!(run);
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(3));
+    let started = Instant::now();
+    let report = loop {
+        tokio::select! {
+            report = &mut run => break report,
+            _ = task_cancel.cancelled() => drain.abort(),
+            _ = sse_sender.closed() => task_cancel.cancel(),
+            _ = heartbeat.tick() => {
+                let _ = sse_sender.try_send(chat::sse_event("heartbeat", &json!({
+                    "elapsed_s": started.elapsed().as_secs(), "idle_s": 0, "last_activity": "Đang kiểm tra dự án",
+                })));
+            }
+        }
+    };
+    if task_cancel.is_cancelled() {
+        return;
+    }
+    let checks = ProviderEvent {
+        name: "checks",
+        data: json!({ "ok": report.ok, "unverified": report.unverified, "checks": report.checks }),
+    };
+    persist_event(&task_state.chats, record, &checks, last_persist);
+    let _ = sse_sender.send(chat::sse_event(checks.name, &checks.data)).await;
 }
 
 async fn finish_undo(
@@ -275,4 +339,16 @@ fn log_task_end(
         tokens,
         None,
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn a_code_change_is_checked_once_and_a_notes_change_is_not() {
+    let file = |path: &str| -> FileChange { FileChange { path: path.into(), added: 1, removed: 0, status: "modified".into() } };
+    let mut turn = vec![ChatMessage::assistant("antigravity_cli", "m".into())];
+    assert!(needs_check(&turn, &[file("src/A.java")]));
+    assert!(!needs_check(&turn, &[file("README.md")]));
+    assert!(!needs_check(&turn, &[]));
+    turn[0].checks = Some(json!({"ok": true}));
+    assert!(!needs_check(&turn, &[file("src/A.java")]));
 }

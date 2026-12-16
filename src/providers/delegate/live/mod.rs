@@ -47,6 +47,11 @@ pub(super) struct Live {
     /// The UI-test MCP servers the lead got (`desktop` for /desktop-test, `playwright` for /web-test); only workers get them, never the checker.
     /// shortcut: parallel workers share one desktop and one hidden browser; give each slot its own browser if they collide.
     pub(super) ui_tools: Vec<McpServerConfig>,
+    /// The document reader (docsift); every worker and checker gets it, API or CLI.
+    pub(super) docs: Option<McpServerConfig>,
+    pub(super) pdf_context: String,
+    /// Pictures of the user's message, so workers and the checker see what the lead sees.
+    pub(super) images: Vec<crate::chat::ChatAttachment>,
 }
 
 /// Said to every role that gets the CodeGraph tool, so it searches the index before reading files one by one.
@@ -86,14 +91,16 @@ const CLI_WORK_NOTE: &str = concat!(
 You work directly in the project folder. Edit only what the task needs. ",
     "After editing run only quick checks of the files you changed (format check, lint, type check). ",
     "Do not set up a build environment, and do not run end-to-end tests or the whole project check: a separate checker does that. ",
-    "Read and edit only inside the project folder; do not look into other folders or repositories."
+    "Keep project file reads and edits inside the project folder. Use docsift for any supplied PDF attachments."
 );
 
 impl Live {
     /// The tools of one delegated role: only the CLI sources can call an MCP server, and none of them gets the lead's own servers.
     /// Only workers drive the desktop: a checker running beside them would fight over the same screen.
     pub(super) fn mcp_for(&self, kind: &str, worker: bool) -> Vec<McpServerConfig> {
-        cli_mcp(self.codegraph.as_ref(), if worker { &self.ui_tools } else { &[] }, kind)
+        let mut servers = cli_mcp(self.codegraph.as_ref(), if worker { &self.ui_tools } else { &[] }, kind);
+        servers.extend(self.docs.clone());
+        servers
     }
 
     /// The prompt of a CLI role, with the CodeGraph hint when the tool is attached.
@@ -109,7 +116,7 @@ impl Live {
         if has(crate::features::webtest::SERVER) {
             prompt += WEBTEST_NOTE;
         }
-        prompt
+        prompt + &self.pdf_context
     }
 
     /// Whether the worker runs as a CLI thread (Codex, Claude, Antigravity) instead of the API agent loop.

@@ -14,6 +14,7 @@ fn anthropic_builder_places_image_before_text() {
         attachments: vec![ChatAttachment {
             id: "id".into(),
             mime: "image/png".into(),
+            name: String::new(),
             path: path.to_string_lossy().into_owned(),
         }],
         reasoning: String::new(),

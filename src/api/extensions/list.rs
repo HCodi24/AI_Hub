@@ -12,9 +12,13 @@ pub(crate) struct StopResponse {
 }
 
 pub(crate) async fn extension_list(
+    State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<ExtensionQuery>,
 ) -> Json<Vec<crate::extensions::Card>> {
-    Json(crate::extensions::status(q.folder.as_deref()).await)
+    let mut cards = crate::extensions::status(q.folder.as_deref()).await;
+    let docsift = state.config.read().await.mcp_servers.iter().find(|server| server.name == "docsift").cloned();
+    cards.push(crate::extensions::docsift_card(docsift.as_ref()));
+    Json(cards)
 }
 pub(crate) async fn extension_stop(
     State(state): State<AppState>,

@@ -14,6 +14,7 @@ fn openai_builder_adds_data_image_after_text() {
         attachments: vec![ChatAttachment {
             id: "id".into(),
             mime: "image/png".into(),
+            name: String::new(),
             path: path.to_string_lossy().into_owned(),
         }],
         reasoning: String::new(),
@@ -65,6 +66,7 @@ fn images_rejected_checks_attachments_and_keywords() {
         attachments: vec![ChatAttachment {
             id: "id".into(),
             mime: "image/png".into(),
+            name: String::new(),
             path: "sample.png".into(),
         }],
         reasoning: String::new(),
@@ -83,4 +85,62 @@ fn images_rejected_checks_attachments_and_keywords() {
         "Vision not supported"
     ));
     assert!(!images_rejected(&[with_image], "rate limited"));
+}
+
+/// The API refuses the picture once; the question still gets its answer.
+#[tokio::test]
+async fn a_model_without_vision_answers_without_the_picture() {
+    use crate::providers::{Provider, ProviderRequest};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let picture = std::env::temp_dir().join(format!("mutis-blind-{}.png", uuid::Uuid::new_v4()));
+    std::fs::write(&picture, b"PNG").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut bodies = Vec::new();
+        for (status, kind, body) in [
+            ("400 Bad Request", "application/json", r#"{"error":{"message":"no image input"}}"#),
+            ("200 OK", "text/event-stream", "data: {\"choices\":[{\"delta\":{\"content\":\"xong\"}}]}\n\ndata: [DONE]\n\n"),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let Some((head, sent)) = text.split_once("\r\n\r\n") else { continue };
+                let expected = head.to_ascii_lowercase().split("content-length: ").nth(1).and_then(|v| v.lines().next()?.parse::<usize>().ok()).unwrap_or(0);
+                if sent.len() >= expected || n == 0 { break; }
+            }
+            bodies.push(String::from_utf8_lossy(&request).into_owned());
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
+        bodies
+    });
+    let request = ProviderRequest {
+        provider: serde_json::from_value(serde_json::json!({"id":"t","name":"t","kind":"openai_compat","base_url":base,"api_key":"k"})).unwrap(),
+        model: "m".into(),
+        folder: String::new(),
+        permission: crate::chat::Permission::Read,
+        effort: Default::default(),
+        messages: vec![serde_json::from_value(serde_json::json!({"role":"user","content":"trong anh co gi","attachments":[{"id":"a","mime":"image/png","path":picture}]})).unwrap()],
+        session_id: None,
+        mutis: Default::default(),
+        mcp: Vec::new(),
+        write_scope: Vec::new(),
+        checker_session_id: None,
+    };
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(64);
+    super::OpenAiCompatibleProvider.run(request, sender, Default::default()).await.expect("answered without the picture");
+    let mut seen = String::new();
+    while let Some(event) = receiver.recv().await {
+        seen.push_str(event.data["text"].as_str().unwrap_or(""));
+    }
+    assert!(seen.contains("xong") && seen.contains("gửi lại không kèm ảnh"), "{seen}");
+    let bodies = server.await.unwrap();
+    assert!(bodies[0].contains("image_url") && !bodies[1].contains("data:image/png"));
+    std::fs::remove_file(picture).unwrap();
 }

@@ -12,6 +12,7 @@ mod prompt;
 #[cfg(test)]
 mod tests;
 mod usage;
+pub(super) mod vision;
 
 use history::{chats_root, drop_unanswered_calls, trim_history};
 use usage::Usage;
@@ -33,7 +34,7 @@ impl Provider for DeepSeekAgentProvider {
             .iter()
             .rev()
             .skip(1)
-            .any(|message| !message.attachments.is_empty());
+            .any(|message| message.attachments.iter().any(|attachment| attachment.is_image()));
         if has_older_images {
             emit_text(&events, "log", "Chỉ gửi ảnh của tin nhắn mới nhất; ảnh ở các tin trước không gửi lại".to_owned()).await?;
         }
@@ -81,8 +82,9 @@ impl Provider for DeepSeekAgentProvider {
                 messages.push(newest);
             }
         }
-        // Only the explicit "mcp_agent" source may use MCP; the normal DeepSeek agent never does.
-        let mcp_servers = if files { &[][..] } else { &request.mcp[..] };
+        // Only the explicit "mcp_agent" source may use every MCP server; the file agent gets just the document reader.
+        let docs: Vec<_> = crate::config::docs_server(&request.mcp, &request.folder).into_iter().collect();
+        let mcp_servers = if files { &docs[..] } else { &request.mcp[..] };
         let mcp =
             super::mcp::McpTools::start(mcp_servers, &request.folder, can_write, &events).await;
         let mut agent_tools = AgentTools::new(
@@ -108,6 +110,10 @@ impl Provider for DeepSeekAgentProvider {
         // Set once a reply was cut off while thinking: later steps think at low effort instead of failing the task.
         let mut cut_off = false;
         let mut lost_replies = 0;
+        // The API refused pictures once: none are sent for the rest of this run.
+        let mut blind = false;
+        // Where the latest tool pictures sit; older ones are not resent at every step.
+        let mut tool_pictures: Option<usize> = None;
         let max_steps = request.mutis.deepseek_max_steps.clamp(5, 40);
         for step in 0..max_steps {
             if cancel.is_cancelled() {
@@ -156,6 +162,12 @@ impl Provider for DeepSeekAgentProvider {
             if !response.status().is_success() {
                 let status = response.status();
                 let body = response.text().await.unwrap_or_default();
+                // A model without vision rejects the whole request: go on without the pictures instead of failing the task.
+                if !blind && matches!(status.as_u16(), 400 | 415 | 422) && vision::strip_images(&mut messages) {
+                    blind = true;
+                    emit_text(&events, "log", format!("API từ chối yêu cầu có ảnh (HTTP {status}): gửi lại không kèm ảnh")).await?;
+                    continue;
+                }
                 failure = Some(anyhow::anyhow!(
                     "DeepSeek API HTTP {status}: {}",
                     super::safe_error_body(&body, &request.provider.api_key)
@@ -241,6 +253,14 @@ impl Provider for DeepSeekAgentProvider {
                 };
                 messages.push(json!({"role":"tool","tool_call_id":id,"content":result}));
             }
+            let images = agent_tools.take_images();
+            if !images.is_empty() && !blind {
+                if let Some(old) = tool_pictures.and_then(|index| messages.get_mut(index)) {
+                    vision::strip_images(std::slice::from_mut(old));
+                }
+                tool_pictures = Some(messages.len());
+                messages.push(vision::tool_images_message(&images));
+            }
             if failure.is_some() {
                 break;
             }
@@ -252,6 +272,8 @@ impl Provider for DeepSeekAgentProvider {
         }
         if let (Some(key), Some(dir)) = (session_key, root_dir) {
             let mut history = messages[1..].to_vec();
+            // A stored session keeps the words, not megabytes of picture data.
+            vision::strip_images(&mut history);
             if !final_text.is_empty() {
                 history.push(json!({"role":"assistant","content":final_text}));
             }

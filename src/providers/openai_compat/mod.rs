@@ -1,3 +1,4 @@
+use super::deepseek_agent::vision::strip_images;
 use super::{emit_text, safe_error_body, Provider, ProviderEvent, ProviderRequest};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
@@ -53,34 +54,35 @@ impl Provider for OpenAiCompatibleProvider {
         }
         let client = reqwest::Client::new();
         let secret = request.provider.api_key.clone();
-        let mut response = match super::send_with_retry(
-            &client,
-            &format!("{base_url}/chat/completions"),
-            vec![(
-                "Authorization".into(),
-                format!("Bearer {}", request.provider.api_key),
-            )],
-            &body,
-            &request.mutis,
-            &events,
-            &cancel,
-        )
-        .await
-        {
-            Ok(response) => response,
-            Err(_error) if cancel.is_cancelled() => return Ok(()),
-            Err(error) => return Err(error.context("Không thể kết nối tới API tương thích OpenAI")),
-        };
-        if response.status() == reqwest::StatusCode::BAD_REQUEST
-            && body.get("reasoning_effort").is_some()
-        {
-            let response_body = response.text().await.unwrap_or_default();
-            if images_rejected(&source_messages, &response_body) {
-                bail!("Model này không hỗ trợ ảnh");
+        // Set once the API refused the pictures: the question is then asked again without them.
+        let mut blind = false;
+        let response = loop {
+            let response = match super::send_with_retry(
+                &client,
+                &format!("{base_url}/chat/completions"),
+                vec![(
+                    "Authorization".into(),
+                    format!("Bearer {}", request.provider.api_key),
+                )],
+                &body,
+                &request.mutis,
+                &events,
+                &cancel,
+            )
+            .await
+            {
+                Ok(response) => response,
+                Err(_error) if cancel.is_cancelled() => return Ok(()),
+                Err(error) => return Err(error.context("Không thể kết nối tới API tương thích OpenAI")),
+            };
+            let status = response.status();
+            if status.is_success() {
+                break response;
             }
-            if response_body
-                .to_ascii_lowercase()
-                .contains("reasoning_effort")
+            let response_body = response.text().await.unwrap_or_default();
+            if status == reqwest::StatusCode::BAD_REQUEST
+                && body.get("reasoning_effort").is_some()
+                && response_body.to_ascii_lowercase().contains("reasoning_effort")
             {
                 emit_text(
                     &events,
@@ -91,39 +93,22 @@ impl Provider for OpenAiCompatibleProvider {
                 body.as_object_mut()
                     .expect("object body")
                     .remove("reasoning_effort");
-                response = super::send_with_retry(
-                    &client,
-                    &format!("{base_url}/chat/completions"),
-                    vec![(
-                        "Authorization".into(),
-                        format!("Bearer {}", request.provider.api_key),
-                    )],
-                    &body,
-                    &request.mutis,
-                    &events,
-                    &cancel,
-                )
-                .await?;
-            } else {
-                bail!(
-                    "OpenAI-compatible API returned HTTP 400: {}",
-                    safe_error_body(&response_body, &secret)
-                );
+                continue;
             }
-        }
-        if !response.status().is_success() {
-            let status = response.status();
-            let response_body = response.text().await.unwrap_or_default();
-            if status == reqwest::StatusCode::BAD_REQUEST
+            if !blind
+                && matches!(status.as_u16(), 400 | 415 | 422)
                 && images_rejected(&source_messages, &response_body)
+                && body["messages"].as_array_mut().is_some_and(|messages| strip_images(messages))
             {
-                bail!("Model này không hỗ trợ ảnh");
+                blind = true;
+                emit_text(&events, "log", format!("Model này không nhìn được ảnh (HTTP {status}): gửi lại không kèm ảnh")).await?;
+                continue;
             }
             bail!(
                 "API tương thích OpenAI trả về HTTP {status}: {}",
                 safe_error_body(&response_body, &secret)
             );
-        }
+        };
 
         let mut stream = response.bytes_stream();
         let mut pending = Vec::new();
@@ -150,7 +135,7 @@ impl Provider for OpenAiCompatibleProvider {
 fn images_rejected(messages: &[crate::chat::ChatMessage], body: &str) -> bool {
     if messages
         .iter()
-        .all(|message| message.attachments.is_empty())
+        .all(|message| !message.attachments.iter().any(|attachment| attachment.is_image()))
     {
         return false;
     }

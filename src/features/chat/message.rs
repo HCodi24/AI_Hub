@@ -5,8 +5,38 @@ use serde_json::Value;
 pub struct ChatAttachment {
     pub id: String,
     pub mime: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     #[serde(default)]
     pub path: String,
+}
+
+pub const PDF_MIME: &str = "application/pdf";
+
+impl ChatAttachment {
+    pub fn is_pdf(&self) -> bool {
+        self.mime == PDF_MIME
+    }
+
+    pub fn is_image(&self) -> bool {
+        self.mime.starts_with("image/")
+    }
+}
+
+pub(crate) fn pdf_prompt<'a>(attachments: impl IntoIterator<Item = &'a ChatAttachment>) -> String {
+    let mut prompt = String::new();
+    let mut seen = std::collections::HashSet::new();
+    for file in attachments.into_iter().filter(|file| file.is_pdf()) {
+        if seen.insert(&file.path) {
+            if prompt.is_empty() {
+                prompt.push_str("\n\nPDF đính kèm của người dùng. Hãy dùng công cụ MCP docsift để đọc các đường dẫn tuyệt đối sau khi cần cho yêu cầu:\n");
+            }
+            let name = serde_json::Value::String(file.name.clone());
+            let path = serde_json::Value::String(file.path.clone());
+            prompt.push_str(&format!("- {name}: {path}\n"));
+        }
+    }
+    prompt
 }
 
 /// `error` saved on an assistant reply the user stopped (or whose connection dropped): a reload still shows it was cut short.

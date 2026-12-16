@@ -17,7 +17,7 @@ fn validates_image_magic_bytes() {
 fn base64_roundtrip() {
     let bytes = b"image bytes";
     assert_eq!(
-        decode_base64(&encode_base64(bytes)).as_deref(),
+        decode_base64(&encode_base64(bytes), MAX_IMAGE_BYTES).as_deref(),
         Some(bytes.as_slice())
     );
 }
@@ -55,8 +55,60 @@ fn image_mime_and_extension_mappings_are_inverses() {
 #[test]
 fn rejects_invalid_base64() {
     for input in ["AAA", "AA?=", "A==="] {
-        assert!(decode_base64(input).is_none(), "{input}");
+        assert!(decode_base64(input, MAX_IMAGE_BYTES).is_none(), "{input}");
     }
+}
+
+#[tokio::test]
+async fn pdf_upload_validates_and_resolves_only_within_its_chat() {
+    use axum::{extract::{Path, State}, http::header, Json};
+    use serde_json::json;
+
+    let root = std::env::temp_dir().join(format!("mutis-pdf-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let mut config = crate::config::Config::seeded();
+    config.mcp_servers.clear();
+    let state = AppState::new(config, root.join("config.json"), root.join("chats"), None, 0);
+    let chat_id = Uuid::new_v4().to_string();
+    let send = |name: &str, bytes: &[u8]| {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, crate::chat::PDF_MIME.parse().unwrap());
+        let query = serde_json::from_value(json!({"chat_id": chat_id, "name": name})).unwrap();
+        super::upload_pdf(State(state.clone()), axum::extract::Query(query), headers, axum::body::Body::from(bytes.to_vec()))
+    };
+    let pdf = b"%PDF-1.7\nprivate test content";
+    assert_eq!(send("bao cao.pdf", pdf).await.err().unwrap().message, DOCSIFT_DISABLED);
+    state.config.write().await.mcp_servers.push(crate::config::McpServerConfig {
+        name: crate::config::DOCS_SERVER.into(), enabled: true, ..Default::default()
+    });
+    assert_eq!(send("../bao cao.pdf", pdf).await.err().unwrap().status, StatusCode::BAD_REQUEST);
+    assert_eq!(send("bao cao.pdf", b"fake PDF").await.err().unwrap().status, StatusCode::BAD_REQUEST);
+    let Json(uploaded) = send("Báo cáo.PDF", pdf).await.unwrap();
+    let uploaded = serde_json::to_value(uploaded).unwrap();
+    let input = serde_json::from_value(json!({
+        "id": uploaded["id"], "mime": uploaded["mime"], "name": "Báo cáo.PDF",
+        "path": "untrusted-client-path",
+    })).unwrap();
+    let files = resolve_message_attachments(&state, &chat_id, &[input]).unwrap();
+    assert_eq!(files[0].name, "Báo cáo.PDF");
+    assert!(FsPath::new(&files[0].path).is_absolute());
+    assert_eq!(fs::read(&files[0].path).unwrap(), pdf);
+    let prompt = crate::chat::pdf_prompt(&files);
+    assert!(prompt.contains("docsift") && prompt.contains("Báo cáo.PDF"));
+    assert!(prompt.contains(&serde_json::to_string(&files[0].path).unwrap()));
+    assert!(!prompt.contains("private test content"));
+    assert!(resolve_message_attachments(&state, &Uuid::new_v4().to_string(), &files).is_err());
+    let response = serve(State(state), Path((chat_id, format!("{}.pdf", files[0].id)))).await.unwrap();
+    assert_eq!(response.headers()[header::CONTENT_TYPE], crate::chat::PDF_MIME);
+    assert_eq!(response.headers()[header::CONTENT_DISPOSITION], "attachment");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn image_size_limit_fits_in_the_upload_route() {
+    assert!(MAX_IMAGE_BYTES.div_ceil(3) * 4 + 1024 < UPLOAD_BODY_LIMIT);
+    assert_eq!(decode_base64("AQI=", 2), Some(vec![1, 2]));
+    assert_eq!(decode_base64("AQID", 2), None);
 }
 
 #[test]
@@ -72,4 +124,26 @@ fn accepts_a_file_inside_the_chat_dir() {
     fs::remove_dir(&dir).unwrap();
 
     assert_eq!(found, Some(expected.unwrap()));
+}
+
+#[test]
+fn a_linked_pdf_stays_where_it_is_and_only_a_pdf_can_be_linked() {
+    let root = std::env::temp_dir().join(format!("mutis-link-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let pdf = root.join("ban ve.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7\nbody").unwrap();
+    let fake = root.join("gia.pdf");
+    std::fs::write(&fake, b"not a pdf").unwrap();
+    let chat = root.join("attachments").join(uuid::Uuid::new_v4().to_string());
+
+    assert!(super::link::create_link(&chat, &fake).is_err());
+    let Ok((id, name)) = super::link::create_link(&chat, &pdf) else { panic!("a real PDF is linked") };
+    assert_eq!(name, "ban ve.pdf");
+    let id = uuid::Uuid::parse_str(&id).unwrap();
+    let target = super::link::linked_pdf(&chat, id).unwrap();
+    assert_eq!(std::fs::read(target).unwrap(), std::fs::read(&pdf).unwrap());
+    assert!(!chat.join(format!("{id}.pdf")).exists(), "no copy is made");
+    std::fs::remove_file(&pdf).unwrap();
+    assert!(super::link::linked_pdf(&chat, id).is_none(), "a moved file is reported missing");
+    std::fs::remove_dir_all(root).unwrap();
 }

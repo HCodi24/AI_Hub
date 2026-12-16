@@ -77,14 +77,9 @@ pub(super) async fn save_and_register(
             if saved.role == "assistant" {
                 saved.content = crate::features::memory::strip_blocks(&saved.content).0;
             }
-            saved.attachments = crate::api::attachments::resolve_message_attachments(
-                state,
-                &request.chat_id,
-                &message.attachments,
-            )?;
-            Ok(saved)
+            saved
         })
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect();
     record.messages.push(ChatMessage::assistant(
         &avatar_source(provider_config, &request.model),
         request.model.clone(),

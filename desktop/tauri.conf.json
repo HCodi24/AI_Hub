@@ -29,7 +29,9 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../target/release/ai-hub.exe": "ai-hub.exe"
+      "../target/release/ai-hub.exe": "ai-hub.exe",
+      "../target/release/docsift.exe": "docsift.exe",
+      "../target/release/pdfium.dll": "pdfium.dll"
     },
     "windows": {
       "webviewInstallMode": {

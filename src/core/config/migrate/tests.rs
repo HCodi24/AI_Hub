@@ -151,7 +151,31 @@ fn legacy_agent_without_a_matching_parent_is_converted_in_place() {
 fn the_previous_default_worker_rules_gain_the_write_tests_rule() {
     use crate::core::rule::{bounded_checks, keep_features, report_unfinished, utf8, write_tests};
     let mut config = Config::seeded();
-    config.mutis.worker_rules = [utf8::RULE, keep_features::RULE, report_unfinished::RULE, bounded_checks::RULE].join("\n");
+    config.mutis.worker_rules = [utf8::RULE, keep_features::RULE, report_unfinished::RULE, bounded_checks::OLD_RULE].join("\n");
     super::migrate_mutis(&mut config);
     assert!(config.mutis.worker_rules.contains(write_tests::RULE));
+}
+
+#[test]
+fn the_bundled_docsift_is_registered_and_a_dead_path_is_repointed() {
+    let dir = std::env::temp_dir().join(format!("mutis-docsift-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = Config::seeded();
+    config.mcp_servers.retain(|server| server.name != "docsift");
+    super::add_bundled_docsift(&mut config, &dir);
+    assert!(!config.mcp_servers.iter().any(|server| server.name == "docsift"), "nothing bundled, nothing added");
+
+    let bundled = dir.join("docsift.exe");
+    std::fs::write(&bundled, "").unwrap();
+    super::add_bundled_docsift(&mut config, &dir);
+    let added = config.mcp_servers.iter_mut().find(|server| server.name == "docsift").unwrap();
+    assert_eq!(added.command, bundled.to_string_lossy());
+
+    added.command = dir.join("gone/docsift.exe").to_string_lossy().into_owned();
+    added.enabled = false;
+    super::add_bundled_docsift(&mut config, &dir);
+    let fixed = config.mcp_servers.iter().find(|server| server.name == "docsift").unwrap();
+    assert_eq!(fixed.command, bundled.to_string_lossy());
+    assert!(!fixed.enabled, "the user's switch is kept");
+    std::fs::remove_dir_all(dir).unwrap();
 }

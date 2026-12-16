@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ChangeEvent } from "react";
-import { FileEdit, FileUp, ImagePlus, Plus } from "lucide-react";
+import { FileEdit, FileText, FileUp, ImagePlus, Plus } from "lucide-react";
 import { Button } from "@/components/button/button";
 import { chatText } from "@/text/chat";
 import styles from "./box.module.css";
@@ -8,10 +8,11 @@ type Props = {
   disabled: boolean;
   memoryDisabled: boolean;
   onFiles: (files: File[]) => void;
+  onPickPdf: () => void;
   onMemory: () => void;
 };
 
-export function AttachmentMenu({ disabled, memoryDisabled, onFiles, onMemory }: Props) {
+export function AttachmentMenu({ disabled, memoryDisabled, onFiles, onPickPdf, onMemory }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const attachmentMenu = useRef<HTMLDetailsElement>(null);
@@ -53,6 +54,10 @@ export function AttachmentMenu({ disabled, memoryDisabled, onFiles, onMemory }: 
           if (attachmentMenu.current) attachmentMenu.current.open = false;
           filePicker.current?.click();
         }}><FileUp size={18} aria-hidden="true" />{chatText.importFile}</Button>
+        <Button variant="ghost" type="button" disabled={disabled} onClick={() => {
+          if (attachmentMenu.current) attachmentMenu.current.open = false;
+          onPickPdf();
+        }}><FileText size={18} aria-hidden="true" />{chatText.pickPdf}</Button>
         <Button variant="ghost" type="button" disabled={memoryDisabled} onClick={() => {
           if (attachmentMenu.current) {
             attachmentMenu.current.open = false;

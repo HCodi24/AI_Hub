@@ -44,6 +44,7 @@ pub(crate) async fn chat_handler(
         provider_config,
         file_tools,
         agent,
+        mcp,
     } = resolve_request(&state, &mut request).await?;
     let dev_preamble = dev_chat.then(|| crate::api::dev::dev_chat_preamble(&folder));
     let latest = &request
@@ -148,21 +149,21 @@ pub(crate) async fn chat_handler(
             .collect(),
         session_id: record.session_id.clone(),
         mutis: mutis_config.clone(),
-        mcp: state
-            .config
-            .read()
-            .await
-            .mcp_servers
-            .iter()
-            .filter(|server| server.enabled)
-            .cloned()
-            .collect(),
+        mcp,
         write_scope: Vec::new(),
         checker_session_id: record.checker_session_id.clone(),
     };
     if let Some(content) = expanded_message {
         if let Some(message) = provider_request.messages.last_mut() {
             message.content = content;
+        }
+    }
+    let docs_enabled = provider_request.mcp.iter().any(|server| server.name == crate::config::DOCS_SERVER);
+    for message in &mut provider_request.messages {
+        if docs_enabled && message.role == "user" {
+            message.content += &crate::chat::pdf_prompt(&message.attachments);
+        } else {
+            message.attachments.retain(|file| !file.is_pdf());
         }
     }
     if let Some(preamble) = dev_preamble {

@@ -35,7 +35,7 @@ pub(super) async fn open(
     // (its MCP approval arrives as an elicitation the app would decline, reported to the AI only as "user rejected").
     // Always approved: the desktop server checks the grant on every call and answers NOT_GRANTED with what to do.
     // Playwright only drives the chat's own hidden browser, never the user's screen.
-    for name in ["desktop", crate::features::webtest::SERVER] {
+    for name in ["desktop", crate::features::webtest::SERVER, crate::config::DOCS_SERVER] {
         if let Some(server) = mcp.get_mut(name) {
             server["default_tools_approval_mode"] = json!("approve");
         }

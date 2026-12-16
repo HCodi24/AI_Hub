@@ -41,6 +41,11 @@ pub(super) fn message(role: &str, content: String) -> ChatMessage {
     }
 }
 
+/// A role's prompt that carries the user's pictures with it.
+pub(super) fn message_with_images(content: String, images: &[crate::chat::ChatAttachment]) -> ChatMessage {
+    ChatMessage { attachments: images.to_vec(), ..message("user", content) }
+}
+
 /// Stable identity of one check: the task title plus its attempt number. Attempts are counted per task across
 /// rounds, so the same check keeps one id in `check` and `announce_check` and no two checks collide.
 pub(super) fn check_id(task: &Delegation, attempt: usize) -> String {

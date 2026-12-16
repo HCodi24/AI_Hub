@@ -95,12 +95,20 @@ pub(super) fn migrate_mutis(config: &mut Config) {
         "{previous_english_rules}\n{}",
         crate::core::rule::english_rules::RULE
     );
-    let previous_bounded_rules = format!("{previous_english_rules}\n{}", crate::core::rule::bounded_checks::RULE);
+    let previous_bounded_rules = format!("{previous_english_rules}\n{}", crate::core::rule::bounded_checks::OLD_RULE);
+    let old_defaults = [
+        crate::core::rule::utf8::RULE,
+        crate::core::rule::keep_features::RULE,
+        crate::core::rule::report_unfinished::RULE,
+        crate::core::rule::bounded_checks::OLD_RULE,
+        crate::core::rule::write_tests::RULE,
+    ].join("\n");
     let saved_rules = config.mutis.worker_rules.replace("\r\n", "\n");
     if saved_rules.trim() == LEGACY_WORKER_RULES
         || saved_rules.trim() == previous_english_rules
         || saved_rules.trim() == previous_global_english_rule
         || saved_rules.trim() == previous_bounded_rules
+        || saved_rules.trim() == old_defaults
     {
         config.mutis.worker_rules = crate::core::rule::worker_defaults();
     }
@@ -113,3 +121,28 @@ pub(super) fn migrate_mutis(config: &mut Config) {
 
 #[cfg(test)]
 mod tests;
+
+/// Registers the docsift that the installer puts beside the server. An entry that still works is left as the user set it,
+/// one whose path does not exist on this machine is repointed.
+pub(super) fn add_bundled_docsift(config: &mut Config, app_dir: &std::path::Path) {
+    let bundled = app_dir.join("docsift.exe");
+    if !bundled.is_file() {
+        return;
+    }
+    let command = bundled.to_string_lossy().into_owned();
+    match config.mcp_servers.iter_mut().find(|server| server.name == "docsift") {
+        Some(server) => {
+            let path = std::path::Path::new(&server.command);
+            if path.is_absolute() && !path.is_file() {
+                server.command = command;
+            }
+        }
+        None => config.mcp_servers.push(crate::config::McpServerConfig {
+            name: "docsift".into(),
+            command,
+            args: Vec::new(),
+            env: Default::default(),
+            enabled: true,
+        }),
+    }
+}

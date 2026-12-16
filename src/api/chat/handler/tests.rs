@@ -50,6 +50,49 @@ fn remembers_only_a_different_folder_for_non_plain_non_dev_chats() {
     assert!(!should_remember_folder("old", "new", false, true));
 }
 
+#[tokio::test]
+async fn pdf_chat_uses_mcp_with_only_its_own_attachment_root() {
+    let chat_id = uuid::Uuid::new_v4().to_string();
+    let file_id = uuid::Uuid::new_v4().to_string();
+    let root = std::env::temp_dir().join(format!("mutis-pdf-chat-{chat_id}"));
+    let attachments = root.join("attachments").join(&chat_id);
+    std::fs::create_dir_all(&attachments).unwrap();
+    std::fs::write(attachments.join(format!("{file_id}.pdf")), b"%PDF-1.7\n").unwrap();
+    let mut config = crate::config::Config::seeded();
+    config.providers = vec![crate::config::ProviderConfig {
+        id: "key-source".into(), kind: "openai_compat".into(), ..Default::default()
+    }];
+    config.mcp_servers.clear();
+    let state = AppState::new(config, root.join("config.json"), root.join("chats"), None, 0);
+    let mut request = serde_json::from_value(json!({
+        "chat_id": chat_id, "provider_id": "key-source", "model": "model", "folder": "",
+        "messages": [{"role": "user", "content": "", "attachments": [
+            {"id": file_id, "mime": "application/pdf", "name": "Báo cáo.pdf"}
+        ]}]
+    })).unwrap();
+    let error = resolve_request(&state, &mut request).await.err().unwrap();
+    assert_eq!(error.message, crate::api::attachments::DOCSIFT_DISABLED);
+    state.config.write().await.mcp_servers.push(crate::config::McpServerConfig {
+        name: crate::config::DOCS_SERVER.into(), enabled: true, ..Default::default()
+    });
+
+    let resolved = resolve_request(&state, &mut request).await.unwrap();
+    assert_eq!(resolved.provider_config.kind, "mcp_agent");
+    let roots: Vec<_> = std::env::split_paths(&resolved.mcp[0].env["DOCSIFT_ROOTS"]).collect();
+    assert_eq!(roots, vec![std::path::PathBuf::from(&resolved.folder), attachments.join(format!("{file_id}.pdf"))]);
+    assert!(state.config.read().await.mcp_servers[0].env.is_empty());
+    save_and_register(
+        &state, &request, resolved.existing, &resolved.provider_config, false,
+        &resolved.folder, resolved.plain_chat, resolved.dev_chat, resolved.file_tools, resolved.effort,
+    ).await.unwrap();
+    let saved = state.chats.get(&chat_id).unwrap().unwrap();
+    assert_eq!(saved.messages[0].attachments[0].name, "Báo cáo.pdf");
+    assert!(saved.messages[0].content.is_empty());
+    request.messages.push(serde_json::from_value(json!({"role": "user", "content": "Tóm tắt tiếp"})).unwrap());
+    assert_eq!(resolve_request(&state, &mut request).await.unwrap().provider_config.kind, "mcp_agent");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 
 fn request(messages: serde_json::Value) -> ProviderRequest {
     ProviderRequest {

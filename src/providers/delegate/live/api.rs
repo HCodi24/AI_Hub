@@ -1,7 +1,7 @@
 use super::Live;
 use crate::providers::{
     delegate::{
-        events::{message, turn_with_continuation, worker_log},
+        events::{message_with_images, turn_with_continuation, worker_log},
         report::{preload, worker_prompt},
         slot_key, Delegation, WorkerResult,
     },
@@ -44,7 +44,7 @@ impl Live {
         let run = for_kind(&provider.kind);
         let worker_request = ProviderRequest {
             provider, model: self.model.clone(), folder: self.folder.clone(), permission: self.worker_permission, effort: self.effort,
-            messages: vec![message("user", worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback))], session_id: Some(slot_key(&self.worker_session, slot)), mutis: self.mutis.clone(), mcp: Vec::new(),
+            messages: vec![message_with_images(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + &self.pdf_context, &self.images)], session_id: Some(slot_key(&self.worker_session, slot)), mutis: self.mutis.clone(), mcp: self.docs.iter().cloned().collect(),
             write_scope: task.files.clone(),
             checker_session_id: None,
         };

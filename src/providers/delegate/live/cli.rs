@@ -2,7 +2,7 @@ use super::{Live, CLI_WORK_NOTE};
 use crate::{
     providers::{
         delegate::{
-            events::{input_tokens, is_token_line, message, turn_with_continuation},
+            events::{input_tokens, is_token_line, message_with_images, turn_with_continuation},
             report::{preload, worker_prompt, WorkerResult},
             snapshot::Snapshot,
             slot_key, Delegation,
@@ -40,7 +40,7 @@ impl Live {
         let mcp = self.mcp_for(&self.worker.kind, true);
         let request = ProviderRequest {
             provider: self.worker.clone(), model: self.model.clone(), folder: self.folder.clone(), permission: self.worker_permission, effort: self.effort,
-            messages: vec![message("user", self.with_codegraph_note(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + CLI_WORK_NOTE, &mcp))],
+            messages: vec![message_with_images(self.with_codegraph_note(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + CLI_WORK_NOTE, &mcp), &self.images)],
             session_id: session.lock().unwrap().clone(), mutis: self.mutis.clone(), mcp,
             // shortcut: a CLI cannot be scoped to files; the checker judges the diff instead.
             write_scope: Vec::new(), checker_session_id: None,

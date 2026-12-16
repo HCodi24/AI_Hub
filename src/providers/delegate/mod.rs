@@ -159,6 +159,14 @@ impl super::Provider for DelegateProvider {
             last_worker_turn: Mutex::new(None),
             can_edit: request.permission != Permission::Read,
             codegraph: request.mcp.iter().find(|server| server.name == "codegraph").cloned(),
+            docs: crate::config::docs_server(&request.mcp, &request.folder),
+            images: request.messages.iter().rev().find(|message| message.role == "user")
+                .map(|message| message.attachments.iter().filter(|file| file.is_image()).cloned().collect())
+                .unwrap_or_default(),
+            pdf_context: crate::chat::pdf_prompt(
+                request.messages.iter().filter(|message| message.role == "user")
+                    .flat_map(|message| &message.attachments),
+            ),
             ui_tools: request.mcp.iter().filter(|server| matches!(server.name.as_str(), "desktop" | crate::features::webtest::SERVER)).cloned().collect(),
         });
         let mut attempts: HashMap<String, usize> = HashMap::new();

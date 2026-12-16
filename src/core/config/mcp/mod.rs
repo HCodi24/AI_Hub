@@ -24,6 +24,32 @@ fn enabled() -> bool {
 
 pub const MAX_MCP_SERVERS: usize = 20;
 
+/// The document reader every role gets: it only reads, so it is safe for a checker or a read-only source.
+pub const DOCS_SERVER: &str = "docsift";
+
+/// The enabled document reader, kept inside the project folder unless the user set other roots.
+pub fn docs_server(servers: &[McpServerConfig], folder: &str) -> Option<McpServerConfig> {
+    let mut server = servers.iter().find(|server| server.enabled && server.name == DOCS_SERVER)?.clone();
+    if !folder.is_empty() {
+        server.env.entry("DOCSIFT_ROOTS".into()).or_insert_with(|| folder.to_owned());
+    }
+    Some(server)
+}
+
+/// Extend only this invocation's docsift roots with the validated chat attachment directory.
+pub(crate) fn add_docs_root(server: &mut McpServerConfig, directory: &std::path::Path) -> Result<()> {
+    let roots = server.env.entry("DOCSIFT_ROOTS".into()).or_default();
+    let mut paths: Vec<_> = std::env::split_paths(roots.as_str())
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
+    if !paths.iter().any(|path| path == directory) {
+        paths.push(directory.to_owned());
+    }
+    *roots = std::env::join_paths(paths)?.into_string()
+        .map_err(|_| anyhow::anyhow!("Đường dẫn docsift không hợp lệ"))?;
+    Ok(())
+}
+
 /// Checks a whole list the user submitted.
 pub fn validate_mcp_servers(servers: &[McpServerConfig]) -> Result<()> {
     ensure!(servers.len() <= MAX_MCP_SERVERS, "Tối đa {MAX_MCP_SERVERS} MCP server");

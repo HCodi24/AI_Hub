@@ -1,5 +1,3 @@
-use super::MAX_IMAGE_BYTES;
-
 const IMAGE_FORMATS: [(&str, &str); 4] = [
     ("image/png", "png"),
     ("image/jpeg", "jpg"),
@@ -56,8 +54,8 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     result
 }
 
-pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    if input.len() > MAX_IMAGE_BYTES * 4 / 3 + 8 || !input.len().is_multiple_of(4) {
+pub(super) fn decode_base64(input: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    if input.len() > max_bytes.div_ceil(3) * 4 || !input.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(input.len() / 4 * 3);
@@ -86,7 +84,7 @@ pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
         if padding == 0 {
             out.push(n as u8);
         }
-        if out.len() > MAX_IMAGE_BYTES {
+        if out.len() > max_bytes {
             return None;
         }
     }

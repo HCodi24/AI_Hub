@@ -1,12 +1,17 @@
 import { chatText } from "@/text/chat";
 
 export const MAX_IMPORT_BYTES = 200 * 1024;
+export const PDF_MIME = "application/pdf";
 export const LONG_PASTE_LINES = 15;
 export const LONG_PASTE_CHARS = 1500;
 export const MAX_FOLDER_BYTES = 1024 * 1024;
 export const MAX_FOLDER_FILES = 100;
 export type ImportedFile = { name: string; content: string };
 export type DroppedFile = File | FileSystemDirectoryEntry;
+
+export function isPdfFile(file: File): boolean {
+  return file.type === PDF_MIME || /\.pdf$/i.test(file.name);
+}
 
 export function isSvgMarkup(text: string): boolean {
   return /^(?:<\?xml\s[^?]*\?>\s*)?<svg(?=[\s>])[\s\S]*<\/svg>$/i.test(text.trim());
@@ -71,9 +76,9 @@ export function fileReadError(error: unknown): string {
 
 export async function importTextFile(file: Pick<File, "name" | "size" | "arrayBuffer">): Promise<ImportedFile> {
   if (file.size > MAX_IMPORT_BYTES) throw new Error(chatText.fileTooLarge);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  // Binary documents need their own extractors; never send their bytes as garbled text.
+  // PDF is uploaded separately by the composer; directory imports remain text-only.
   if (/\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|exe|dll|wasm)$/i.test(file.name)) throw new Error(chatText.unsupportedFile);
+  const bytes = new Uint8Array(await file.arrayBuffer());
   let content: string;
   try {
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";

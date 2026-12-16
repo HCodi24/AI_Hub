@@ -1,5 +1,5 @@
 import { create, createStore, type StateCreator, type StoreApi } from "zustand";
-import { ChatMessageSchema, PermissionSchema, type ChatMessage, type ChatRecord, type ChatRequest, type ChatSummary, type CheckerActivity, type StreamData, type TaskRow } from "@/schema/chat.schema";
+import { ChatMessageSchema, PermissionSchema, type ChatAttachmentInput, type ChatMessage, type ChatRecord, type ChatRequest, type ChatSummary, type CheckerActivity, type StreamData, type TaskRow } from "@/schema/chat.schema";
 import { clearChatPreview, openReplyPreview, saveDraftPreview } from "../preview/preview-file-store";
 type Settings = Omit<ChatRequest, "chat_id" | "messages">;
 type ModelSelection = Pick<Settings, "provider_id" | "model"> & Partial<Pick<Settings, "permission">>;
@@ -35,7 +35,7 @@ export function applyCheckerActivity(cards: LiveChecker[], activity: CheckerActi
 function stopCheckers(cards: LiveChecker[]): LiveChecker[] {
   return cards.map(card => card.state === "running" ? { ...card, state: "stopped" } : card);
 }
-export type QueuedMessage = { text: string; attachments: { id: string; mime: string }[] };
+export type QueuedMessage = { text: string; attachments: ChatAttachmentInput[] };
 type ChatState = {
   id: string; messages: ChatMessage[]; settings: Settings; streaming: boolean; drawer: boolean;
   status: StreamData; error: string; initialized: boolean;
@@ -55,7 +55,7 @@ type ChatState = {
   configure: (settings: Partial<Settings>) => void;
   initialize: (folder: string, provider_id: string, model: string) => void;
   load: (chat: ChatRecord) => void; reset: () => void;
-  begin: (text: string, attachments?: { id: string; mime: string }[], initialProvider?: string, initialModel?: string) => void; event: (event: string, data: StreamData) => void;
+  begin: (text: string, attachments?: ChatAttachmentInput[], initialProvider?: string, initialModel?: string) => void; event: (event: string, data: StreamData) => void;
   finish: (error?: string) => void; setDrawer: (open: boolean) => void;
 };
 const defaults: Settings = { provider_id: "", model: "", folder: "", permission: "write", effort: "medium", file_tools: "none", dev_chat: false };

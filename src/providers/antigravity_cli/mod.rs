@@ -113,6 +113,11 @@ impl Provider for AntigravityCliProvider {
         if request.mcp.iter().any(|server| server.name == crate::features::webtest::SERVER) {
             allowed.extend(crate::features::webtest::antigravity_rules());
         }
+        if request.mcp.iter().any(|server| server.enabled && server.name == crate::config::DOCS_SERVER) {
+            allowed.extend(["info", "read", "search", "render"].map(|tool| {
+                format!("mcp({}/{tool})", crate::config::DOCS_SERVER)
+            }));
+        }
         let mut round = 0;
         loop {
             let mut round_args = args.clone();

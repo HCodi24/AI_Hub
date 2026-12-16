@@ -185,6 +185,7 @@ export const settingsText = {
     installed: "Đã cài", notInstalled: "Chưa cài", codex: "Codex", claude: "Claude", indexed: "Thư mục đã lập chỉ mục",
     homepage: "Trang chủ", log: "Nhật ký", stop: "Dừng", done: "Hoàn tất", failed: "Lệnh thất bại",
     autoIndex: "Tự dùng CodeGraph khi bắt đầu chat: lập hoặc đồng bộ chỉ mục dự án và đưa ngữ cảnh cho AI", autoIndexSaved: "Đã lưu",
+    docsiftUse: "Cho AI dùng docsift trong chat để đọc PDF",
     confirm: (label: string, command: string, modifies: string) => `Thực hiện: ${label}\nLệnh: ${command}\nCó thể sửa: ${modifies}`,
     run: "Chạy", empty: "Chưa có hoạt động.",
   },

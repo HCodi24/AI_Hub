@@ -73,8 +73,16 @@ pub(super) async fn run_with_tools(
                 _ = cancel.cancelled() => return Ok(()),
                 output = tools.execute(name, call["input"].clone(), events, cancel) => output,
             };
+            let images = tools.take_images();
+            let content = if images.is_empty() {
+                json!(output)
+            } else {
+                let mut blocks = vec![json!({"type": "text", "text": output})];
+                blocks.extend(images.iter().map(|image| json!({"type": "image", "source": {"type": "base64", "media_type": image.mime, "data": image.data}})));
+                json!(blocks)
+            };
             results
-                .push(json!({"type": "tool_result", "tool_use_id": call["id"], "content": output}));
+                .push(json!({"type": "tool_result", "tool_use_id": call["id"], "content": content}));
         }
         messages.push(json!({"role": "user", "content": results}));
     }
