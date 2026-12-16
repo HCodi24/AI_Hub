@@ -1,18 +1,22 @@
 import { useEffect, useRef, type ChangeEvent } from "react";
-import { FileEdit, FileText, FileUp, ImagePlus, Plus } from "lucide-react";
+import { Check, FileEdit, FileText, FileUp, ImagePlus, Plus, Scale } from "lucide-react";
 import { Button } from "@/components/button/button";
 import { chatText } from "@/text/chat";
+import { cardText } from "@/text/cards";
 import styles from "./box.module.css";
 
 type Props = {
   disabled: boolean;
   memoryDisabled: boolean;
+  debate: boolean;
+  debateDisabled: boolean;
+  onDebate: () => void;
   onFiles: (files: File[]) => void;
   onPickPdf: () => void;
   onMemory: () => void;
 };
 
-export function AttachmentMenu({ disabled, memoryDisabled, onFiles, onPickPdf, onMemory }: Props) {
+export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisabled, onFiles, onPickPdf, onMemory, onDebate }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const attachmentMenu = useRef<HTMLDetailsElement>(null);
@@ -37,7 +41,7 @@ export function AttachmentMenu({ disabled, memoryDisabled, onFiles, onPickPdf, o
   return <>
     <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={selectFiles} />
     <input ref={filePicker} type="file" multiple hidden onChange={selectFiles} />
-    <details ref={attachmentMenu} className={styles.attachments} onKeyDown={(event) => {
+    <details ref={attachmentMenu} className={styles.attachments} data-debate={debate} onKeyDown={(event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.currentTarget.open = false;
@@ -65,6 +69,9 @@ export function AttachmentMenu({ disabled, memoryDisabled, onFiles, onPickPdf, o
           }
           onMemory();
         }}><FileEdit size={18} aria-hidden="true" />{chatText.memory}</Button>
+        <Button variant="ghost" type="button" aria-pressed={debate} disabled={debateDisabled} onClick={onDebate}>
+          <Scale size={18} aria-hidden="true" />{cardText.debate}{debate && <Check size={16} aria-hidden="true" className={styles.debateCheck} />}
+        </Button>
       </div>
     </details>
   </>;

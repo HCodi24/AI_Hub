@@ -38,13 +38,11 @@
 .skillHint kbd { font-family: inherit; color: var(--text); }
 .composer button:disabled { opacity: 1; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--space-1); margin-top: var(--space-1); }
-.toolbar .debateButton { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-13); border-color: transparent; background: transparent; }
+.folderChip { display: inline-flex; align-items: center; gap: var(--space-1); height: 36px; min-width: 0; max-width: 180px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--muted); font-size: var(--font-13); white-space: nowrap; }
+.folderChip > svg { flex: none; }
+.folderChip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compactButton { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-13); border-color: transparent; background: transparent; }
-.debateButton[aria-pressed="true"] { color: var(--accent); background: var(--green-bg); }
-.debateButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @container chatframe (width <= 600px) {
-  .debateButton { justify-content: center; width: 44px; padding-inline: 0; }
-  .debateButton > span { display: none; }
 }
 .tray { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
 .tray > span { position: relative; }
@@ -53,7 +51,7 @@
 .svgArt svg { width: 100%; height: 100%; }
 .tray img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--radius-small); border: 1px solid var(--border); }
 .tray > span > button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; min-height: 0; padding: 0; line-height: 1; border-radius: 50%; }
-@media (max-width: 767px) { .composer { padding: var(--space-3) var(--space-4) max(4px, env(safe-area-inset-bottom)); } }
+@media (max-width: 767px) { .composer { padding: var(--space-3) var(--space-4) max(4px, env(safe-area-inset-bottom)); } .folderChip { height: 44px; } }
 .queue { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-2); }
 .queue > span { display: flex; align-items: center; gap: var(--space-2); padding: 4px 6px 4px 10px; border: 1px dashed var(--border); border-radius: 999px; font-size: var(--font-13); color: var(--muted); }
 .queue > span > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

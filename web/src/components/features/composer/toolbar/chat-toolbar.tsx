@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, ChevronDown, RotateCcw } from "lucide-react";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { IconButton } from "@/components/icon-button/icon-button";
@@ -32,7 +32,7 @@ export function ChatHeader() {
 }
 
 /** Compact picker for the composer box: one summary line that opens the full settings upward. */
-export function ChatToolbar({ config }: { config?: Config }) {
+export function ChatToolbar({ config, afterPermission }: { config?: Config; afterPermission?: ReactNode }) {
   const { settings, configure, initialize, streaming } = useChatStore(useShallow(s => ({ settings: s.settings, configure: s.configure, initialize: s.initialize, streaming: s.streaming })));
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
@@ -157,6 +157,7 @@ export function ChatToolbar({ config }: { config?: Config }) {
     ? mutisProviders.filter(entry => entry.kind.endsWith("_cli"))
     : provider && cli ? [provider] : [];
   return <><ChatPermission supportsCommands={!!cli || isAgentSource(provider)} limit={permissionLimit} scope={permissionScope} menuRef={permissions} otherMenuRef={picker} />
+  {afterPermission}
   <div data-glass="model-group" className={styles.modelGroup}>
     <details ref={picker} data-glass="model-picker" className={styles.picker} onToggle={(event) => {
       if (event.target === event.currentTarget && event.currentTarget.open && permissions.current) permissions.current.open = false;

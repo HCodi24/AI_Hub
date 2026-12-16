@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { z } from "zod";
-import { Scale, X, FileEdit, MousePointerClick } from "lucide-react";
+import { X, FileEdit, MousePointerClick, Folder } from "lucide-react";
 import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { http } from "@/lib/http";
@@ -18,6 +18,7 @@ import { SendButton } from "./box/send-button";
 import { SkillSuggestions } from "./skill-suggestions";
 import { AttachmentCard } from "@/components/features/chat/attachment-card";
 import { previewSelectionText } from "@/lib/preview-selection";
+import { folderName } from "@/lib/utils";
 import { MemoryPanel } from "@/components/features/memory/memory-panel";
 import { companionReact, setCompanionMode } from "@/components/features/settings/pet/companion/companion-store";
 import type { Config } from "@/schema/config.schema";
@@ -334,6 +335,9 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
       <AttachmentMenu
         disabled={streaming || uploading || Boolean(running)}
         memoryDisabled={!folder}
+        debate={debate}
+        debateDisabled={streaming || Boolean(running)}
+        onDebate={() => { setDebate(!debate); try { localStorage.setItem("debateMode", !debate ? "1" : "0"); } catch { /* Storage unavailable. */ } }}
         onFiles={(files) => void addFiles(files)}
         onPickPdf={() => void pickDocument()}
         onMemory={() => setMemory(true)}
@@ -408,8 +412,12 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
       />
     </div>
     <div data-glass="toolbar" className={styles.toolbar}>
-      <ChatToolbar config={config} />
-      <button data-glass="debate-button" className={styles.debateButton} type="button" aria-label={t.debate} title={t.debate} aria-pressed={debate} disabled={streaming || Boolean(running)} onClick={() => { setDebate(!debate); try { localStorage.setItem("debateMode", !debate ? "1" : "0"); } catch { /* Storage unavailable. */ } }}><Scale size={16} aria-hidden="true" /><span>{t.debate}</span></button>
+      <ChatToolbar config={config} afterPermission={folder ? (
+        <span className={styles.folderChip} title={chatText.workingFolder(folder)} aria-label={chatText.workingFolder(folder)}>
+          <Folder size={16} aria-hidden="true" />
+          <span>{folderName(folder)}</span>
+        </span>
+      ) : null} />
     </div>
     {(uploading || dragging) && <p className={styles.fileHint} role="status">{uploading ? chatText.importingFiles : chatText.dropFiles}</p>}
   </form>{memory && <MemoryPanel folder={folder} close={() => setMemory(false)}
