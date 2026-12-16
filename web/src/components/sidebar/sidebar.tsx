@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2, Download, Loader2, MoreVertical, ListChecks, Info } from "lucide-react";
 import { chatApi } from "@/apis/chat.api";
 import { Button } from "@/components/button/button";
@@ -228,6 +228,20 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     }
   }
 
+  const syncStuckGroups = useCallback(() => {
+    const nav = history.current;
+    if (!nav) return;
+    const navTop = nav.getBoundingClientRect().top;
+    const scrolling = nav.scrollTop > 0;
+    for (const section of nav.querySelectorAll<HTMLElement>("section[data-group]")) {
+      const row = section.firstElementChild as HTMLElement | null;
+      if (!row) continue;
+      const rect = section.getBoundingClientRect();
+      row.toggleAttribute("data-stuck", scrolling && rect.top < navTop - 1 && rect.bottom > navTop + 1);
+    }
+  }, []);
+  useEffect(() => { syncStuckGroups(); }, [syncStuckGroups, closed, query, filteredChats.length, selecting, treeOpen]);
+
   useEffect(() => { setChatMenu(null); setFolderMenu(null); }, [id, collapsed, drawer, treeOpen, confirmDelete, confirmBulk, confirmFolder]);
   useEffect(() => { if (treeOpen) { setSelecting(false); setSelected(new Set()); setBulkStatus(null); } }, [treeOpen]);
   useEffect(() => { if (!menuChatVisible) setChatMenu(null); }, [menuChatVisible]);
@@ -362,12 +376,12 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
             {bulkStatus && <span className={styles.selectStatus} role="status">{bulkStatus}</span>}
           </div>
         </div>}
-        <ScrollArea as="nav" ref={history} id="sidebar-history" tabIndex={-1} className={styles.history} aria-label={chatText.history}>
+        <ScrollArea as="nav" ref={history} id="sidebar-history" tabIndex={-1} className={styles.history} aria-label={chatText.history} onScroll={syncStuckGroups}>
           {loading && <Skeleton />}{!loading && !filteredChats.length && <p>{query.trim() ? chatText.noChatsFound : chatText.empty}</p>}
           {groupByFolder(filteredChats).map(([folder, items]) => {
             const open = Boolean(query.trim()) || !closed.has(folder);
-            return <section key={folder} className={styles.group}>
-              <div className={styles.groupRow}>
+            return <section key={folder} data-group className={styles.group}>
+              <div data-glass="sidebar-group-head" className={styles.groupRow}>
                 <button className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
                   onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
                   <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>

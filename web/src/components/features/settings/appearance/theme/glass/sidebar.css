@@ -66,3 +66,13 @@
 [data-style="glass"] [data-glass="sidebar-resize"] {
   right: 0;
 }
+
+/* Tiêu đề nhóm thư mục khi ghim trên đầu lúc cuộn có nền kính mờ để che các phiên chat trôi bên dưới. */
+[data-style="glass"] [data-glass="sidebar-group-head"][data-stuck] {
+  border-radius: 10px;
+  border-bottom-color: transparent;
+  background: var(--glass-overlay-wash);
+  box-shadow: var(--glass-rim);
+  -webkit-backdrop-filter: var(--glass-dock-blur);
+  backdrop-filter: var(--glass-dock-blur);
+}
