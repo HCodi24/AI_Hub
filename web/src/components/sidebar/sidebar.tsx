@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2, Download, Loader2 } from "lucide-react";
+import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2, Download, Loader2, MoreVertical, ListChecks, Info } from "lucide-react";
 import { chatApi } from "@/apis/chat.api";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
@@ -62,7 +62,32 @@ function parseClosedGroups(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.filter((item): item is string => typeof item === "string");
 }
-export function Sidebar({ chats, loading, load, remove, openSettings, openDevChat }: { chats: ChatSummary[]; loading: boolean; load: (id: string) => Promise<void>; remove: (id: string) => Promise<boolean>; openSettings: () => void; openDevChat?: () => void }) {
+function DeleteConfirmDialog({ title, lead, error, busy, mode, disabled, onClose, onKeep, onPurge }: {
+  title: string; lead: string; error?: string | null; busy: boolean; mode: "keep" | "purge" | null;
+  disabled: boolean; onClose: () => void; onKeep: () => void; onPurge: () => void;
+}) {
+  return <Dialog title={title} iconClose className={styles.deleteDialog} close={onClose}>
+    <p className={styles.deleteLead}>{lead}</p>
+    <ul className={styles.deleteModes}>
+      <li className={styles.deleteMode}>
+        <strong>{chatText.deleteChatOnly}</strong>
+        <span>{chatText.deleteChatOnlyHint}</span>
+      </li>
+      <li className={styles.deleteMode} data-danger>
+        <strong>{chatText.deleteChatAndData}</strong>
+        <span>{chatText.deleteChatAndDataHint}</span>
+      </li>
+    </ul>
+    <p className={styles.deleteNote}><Info size={15} aria-hidden="true" /><span>{chatText.keepMemory}</span></p>
+    {error && <p className={styles.deleteError} role="alert">{error}</p>}
+    <div className={styles.deleteActions}>
+      <Button size="sm" variant="ghost" className={styles.deleteCancel} disabled={busy} onClick={onClose}>{chatText.cancelDelete}</Button>
+      <Button size="sm" disabled={disabled} onClick={onKeep}>{busy && mode === "keep" ? chatText.deletingChat : chatText.deleteChatOnly}</Button>
+      <Button size="sm" variant="danger" className={styles.deletePurge} disabled={disabled} onClick={onPurge}>{busy && mode === "purge" ? chatText.deletingChat : chatText.deleteChatAndData}</Button>
+    </div>
+  </Dialog>;
+}
+export function Sidebar({ chats, loading, load, remove, openSettings, openDevChat }: { chats: ChatSummary[]; loading: boolean; load: (id: string) => Promise<void>; remove: (id: string, keepData?: boolean) => Promise<boolean>; openSettings: () => void; openDevChat?: () => void }) {
   const { id, devChat, drawer, streaming, reset, configure, setDrawer } = useChatStore(useShallow(s => ({ id: s.id, devChat: s.settings.dev_chat, drawer: s.drawer, streaming: s.streaming, reset: s.reset, configure: s.configure, setDrawer: s.setDrawer })));
   const [collapsed, setCollapsed] = useState(false);
   // Persistence stays off until the mount effect has restored the saved preferences,
@@ -80,16 +105,27 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const settingsFolder = useChatStore(s => s.settings.folder);
   const [treeOpen, setTreeOpen] = useState(false);
   const [chatMenu, setChatMenu] = useState<{ chatId: string; x: number; y: number } | null>(null);
+  const [folderMenu, setFolderMenu] = useState<{ folder: string; x: number; y: number } | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [confirmBulk, setConfirmBulk] = useState(false);
+  const [bulkTotal, setBulkTotal] = useState(0);
+  const [bulkStatus, setBulkStatus] = useState<string | null>(null);
+  const [confirmFolder, setConfirmFolder] = useState<string | null>(null);
+  const [folderTotal, setFolderTotal] = useState(0);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteMode, setDeleteMode] = useState<"keep" | "purge" | null>(null);
   const deletePending = useRef(false);
+  const hasConfirmDialog = confirmDelete !== null || confirmBulk || confirmFolder !== null;
   const confirmRef = useRef<string | null>(null);
-  confirmRef.current = confirmDelete;
-  async function deleteChat(chatId: string) {
+  confirmRef.current = confirmDelete ?? (confirmBulk ? "bulk" : confirmFolder ? `folder:${confirmFolder}` : null);
+  async function deleteChat(chatId: string, keepData = false) {
     if (deletePending.current) return;
-    deletePending.current = true; setDeleting(true);
-    try { if (await remove(chatId)) setConfirmDelete(null); }
-    finally { deletePending.current = false; setDeleting(false); }
+    deletePending.current = true; setDeleting(true); setDeleteMode(keepData ? "keep" : "purge");
+    try { if (await remove(chatId, keepData)) setConfirmDelete(null); }
+    finally { deletePending.current = false; setDeleting(false); setDeleteMode(null); }
   }
   const [width, setWidth] = useState(320);
   const [containerWidth, setContainerWidth] = useState(960);
@@ -125,8 +161,75 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     chat.id === chatMenu.chatId && (query.trim() || !closed.has(chat.folder)));
   const menuChatVisible = Boolean(menuChat);
   const deleteDisabled = (chatId: string) => streaming || runningChatIds.has(chatId) || Boolean(running) || deleting;
+  const folderChats = (folder: string) => chats.filter(chat => chat.folder === folder);
+  const folderDeleteDisabled = (folder: string) => {
+    const items = folderChats(folder);
+    return !items.length || streaming || Boolean(running) || deleting ||
+      items.some(chat => runningChatIds.has(chat.id)) ||
+      runningChats.some(chat => chat.folder === folder);
+  };
+  // Only chats actually rendered (open group or active search) can be selected.
+  const visibleChats = groupByFolder(filteredChats).flatMap(([folder, items]) => (query.trim() || !closed.has(folder)) ? items : []);
+  const selectableChats = visibleChats.filter(chat => !runningChatIds.has(chat.id));
+  const selectedCount = visibleChats.filter(chat => selected.has(chat.id) && !runningChatIds.has(chat.id)).length;
+  const allSelected = selectableChats.length > 0 && selectableChats.every(chat => selected.has(chat.id));
+  function toggleSelected(chatId: string) {
+    setSelected(prev => { const next = new Set(prev); if (!next.delete(chatId)) next.add(chatId); return next; });
+  }
+  function toggleSelectAll() {
+    setSelected(allSelected ? new Set() : new Set(selectableChats.map(chat => chat.id)));
+  }
+  function exitSelecting() { setSelecting(false); setSelected(new Set()); setBulkStatus(null); }
+  async function deleteSelectedChats(keepData = false) {
+    if (deletePending.current) return;
+    // Snapshot the ids at confirm time: visible, selectable chats that are still selected.
+    const ids = selectableChats.filter(chat => selected.has(chat.id)).map(chat => chat.id);
+    if (!ids.length) { setConfirmBulk(false); return; }
+    deletePending.current = true; setDeleting(true); setBulkStatus(null); setDeleteMode(keepData ? "keep" : "purge");
+    let done = 0;
+    try {
+      for (const chatId of ids) {
+        if (!await remove(chatId, keepData)) {
+          setConfirmBulk(false);
+          setBulkStatus(chatText.bulkDeletePartial(done, ids.length));
+          return;
+        }
+        done += 1;
+        setSelected(prev => { const next = new Set(prev); next.delete(chatId); return next; });
+      }
+      setConfirmBulk(false);
+      setSelected(new Set());
+      setSelecting(false);
+    } finally {
+      deletePending.current = false; setDeleting(false); setDeleteMode(null);
+    }
+  }
+  async function deleteFolderChats(folder: string, keepData = false) {
+    if (deletePending.current) return;
+    if (runningChats.some(chat => chat.folder === folder)) return;
+    const ids = folderChats(folder).filter(chat => !runningChatIds.has(chat.id)).map(chat => chat.id);
+    if (!ids.length) { setConfirmFolder(null); return; }
+    deletePending.current = true; setDeleting(true); setFolderError(null); setDeleteMode(keepData ? "keep" : "purge");
+    let done = 0;
+    try {
+      for (const chatId of ids) {
+        if (!await remove(chatId, keepData)) {
+          setFolderTotal(ids.length - done);
+          setFolderError(done > 0 ? chatText.deleteProjectPartial(done, ids.length) : chatText.deleteFailed);
+          return;
+        }
+        done += 1;
+        setSelected(prev => { if (!prev.has(chatId)) return prev; const next = new Set(prev); next.delete(chatId); return next; });
+      }
+      setClosed(prev => { if (!prev.has(folder)) return prev; const next = new Set(prev); next.delete(folder); return next; });
+      setConfirmFolder(null);
+    } finally {
+      deletePending.current = false; setDeleting(false); setDeleteMode(null);
+    }
+  }
 
-  useEffect(() => { setChatMenu(null); }, [id, collapsed, drawer, treeOpen, confirmDelete]);
+  useEffect(() => { setChatMenu(null); setFolderMenu(null); }, [id, collapsed, drawer, treeOpen, confirmDelete, confirmBulk, confirmFolder]);
+  useEffect(() => { if (treeOpen) { setSelecting(false); setSelected(new Set()); setBulkStatus(null); } }, [treeOpen]);
   useEffect(() => { if (!menuChatVisible) setChatMenu(null); }, [menuChatVisible]);
 
   // Restore saved preferences after mount: the server and the first client render keep the defaults,
@@ -247,6 +350,18 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
         </section> : <>
         {searching && <input ref={search} id="sidebar-search" className={styles.search} type="search" aria-label={chatText.searchChats} placeholder={chatText.searchChats} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); panel.current?.querySelector<HTMLButtonElement>('[aria-controls="sidebar-search"]')?.focus(); } }} />}
         <h2>{chatText.recents}</h2>
+        {selecting && <div className={styles.selectBar} role="group" aria-label={chatText.select}>
+          <div className={styles.selectGrid}>
+            <span className={styles.selectCount} data-selected={selectedCount > 0 || undefined}>{chatText.selectedCount(selectedCount)}</span>
+            <Button size="sm" className={styles.selectToggle} disabled={!selectableChats.length || deleting} onClick={toggleSelectAll}><span>{allSelected ? chatText.clearSelection : chatText.selectAll}</span></Button>
+            <Button size="sm" variant="danger" className={styles.selectDelete} disabled={!selectedCount || streaming || Boolean(running) || deleting}
+              onClick={() => { setBulkStatus(null); setBulkTotal(selectedCount); setConfirmBulk(true); }}>
+              <Trash2 size={14} aria-hidden="true" /><span>{chatText.deleteSelected(selectedCount)}</span>
+            </Button>
+            <Button size="sm" variant="ghost" className={styles.selectDone} disabled={deleting} onClick={exitSelecting}>{chatText.doneSelecting}</Button>
+            {bulkStatus && <span className={styles.selectStatus} role="status">{bulkStatus}</span>}
+          </div>
+        </div>}
         <ScrollArea as="nav" ref={history} id="sidebar-history" tabIndex={-1} className={styles.history} aria-label={chatText.history}>
           {loading && <Skeleton />}{!loading && !filteredChats.length && <p>{query.trim() ? chatText.noChatsFound : chatText.empty}</p>}
           {groupByFolder(filteredChats).map(([folder, items]) => {
@@ -258,21 +373,31 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
                   <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
                   {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
                 </button>
-                {folder && <IconButton className={styles.groupNewChat} aria-label={chatText.newChatInFolder} title={chatText.newChatInFolder}
-                  disabled={deleting} onClick={() => { reset(); configure({ folder }); companionReact("newChat"); setDrawer(false); }}>
-                  <PenSquare size={16} aria-hidden="true" />
-                </IconButton>}
+                {folder && <>
+                  <IconButton className={styles.groupNewChat} aria-label={chatText.newChatInFolder} title={chatText.newChatInFolder}
+                    disabled={deleting || selecting} onClick={() => { reset(); configure({ folder }); companionReact("newChat"); setDrawer(false); }}>
+                    <PenSquare size={16} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton className={styles.groupMore} aria-label={chatText.folderOptions} title={chatText.folderOptions}
+                    aria-haspopup="menu" aria-expanded={folderMenu?.folder === folder} disabled={selecting || deleting}
+                    onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); setFolderMenu({ folder, x: rect.left, y: rect.bottom }); }}>
+                    <MoreVertical size={16} aria-hidden="true" />
+                  </IconButton>
+                </>}
               </div>
               {open && items.map((chat) => <div key={chat.id}>
-                <div className={styles.chatRow} data-active={chat.id === id || undefined} onContextMenu={event => {
+                <div className={styles.chatRow} data-active={chat.id === id || undefined} data-selected={selecting && selected.has(chat.id) || undefined} onContextMenu={event => {
                   event.preventDefault();
+                  if (selecting) return;
                   const fromKeyboard = (event.detail === 0 && event.button !== 2) || (event.clientX === 0 && event.clientY === 0);
                   const row = event.currentTarget;
                   const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
                   setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
                 }}>
+                  {selecting && <input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={runningChatIds.has(chat.id) || deleting}
+                    aria-label={chat.title || chatText.newChat} onChange={() => toggleSelected(chat.id)} />}
                   <button className={styles.chatItem} disabled={deleting} aria-busy={runningChatIds.has(chat.id)} aria-current={chat.id === id ? "page" : undefined} title={chat.title || chatText.newChat}
-                    onClick={() => void load(chat.id)}><span>{chat.title || chatText.newChat}</span></button>
+                    onClick={() => { if (selecting) { if (!runningChatIds.has(chat.id)) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{chat.title || chatText.newChat}</span></button>
                   <div className={styles.chatStatus}>
                     {runningChatIds.has(chat.id) && <span className={styles.chatRunning} role="img" aria-label={chatText.chatRunning} />}
                   </div>
@@ -315,7 +440,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           setWidth(event.key === "Home" ? minWidth : event.key === "End" ? maxWidth : Math.max(minWidth, Math.min(maxWidth, sidebarWidth + (event.key === "ArrowRight" ? 16 : -16))));
         }} />
     </aside>
-    {chatMenu && menuChat && !treeOpen && confirmDelete === null && <ContextMenu key={menuChat.id}
+    {chatMenu && menuChat && !treeOpen && !hasConfirmDialog && <ContextMenu key={menuChat.id}
       x={chatMenu.x} y={chatMenu.y} label={chatText.chatMenu} onClose={() => setChatMenu(null)}
       items={[{
         id: "delete",
@@ -325,15 +450,60 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
         disabled: deleteDisabled(menuChat.id),
         onSelect: () => setConfirmDelete(menuChat.id),
       }]} />}
-    {confirmDelete !== null && <Dialog title={chatText.deleteChat} iconClose className={styles.deleteDialog}
-      close={() => { if (!deletePending.current) setConfirmDelete(null); }}>
-      <p>{chatText.deleteConfirm}</p>
-      <p>{chatText.keepMemory}</p>
-      <div className={styles.deleteActions}>
-        <Button size="sm" disabled={deleting} onClick={() => { if (!deletePending.current) setConfirmDelete(null); }}>{chatText.cancelDelete}</Button>
-        <Button size="sm" variant="danger" disabled={streaming || (confirmDelete !== null && runningChatIds.has(confirmDelete)) || Boolean(running) || deleting}
-          onClick={() => void deleteChat(confirmDelete)}>{deleting ? chatText.deletingChat : chatText.deleteChat}</Button>
-      </div>
-    </Dialog>}
+    {folderMenu && !treeOpen && !hasConfirmDialog && <ContextMenu key={folderMenu.folder}
+      x={folderMenu.x} y={folderMenu.y} label={chatText.folderOptions} onClose={() => setFolderMenu(null)}
+      items={[
+        {
+          id: "select",
+          label: chatText.select,
+          icon: <ListChecks size={16} />,
+          onSelect: () => { setSelecting(true); setSelected(new Set()); setBulkStatus(null); },
+        },
+        {
+          id: "delete-project",
+          label: chatText.deleteProject,
+          icon: <Trash2 size={16} />,
+          danger: true,
+          disabled: folderDeleteDisabled(folderMenu.folder),
+          onSelect: () => {
+            const count = folderChats(folderMenu.folder).length;
+            if (!count) return;
+            setFolderTotal(count);
+            setFolderError(null);
+            setConfirmFolder(folderMenu.folder);
+          },
+        },
+      ]} />}
+    {confirmDelete !== null && <DeleteConfirmDialog
+      title={chatText.deleteChat}
+      lead={chatText.deleteConfirm}
+      busy={deleting}
+      mode={deleteMode}
+      disabled={deleteDisabled(confirmDelete)}
+      onClose={() => { if (!deletePending.current) setConfirmDelete(null); }}
+      onKeep={() => void deleteChat(confirmDelete, true)}
+      onPurge={() => void deleteChat(confirmDelete, false)}
+    />}
+    {confirmBulk && <DeleteConfirmDialog
+      title={chatText.deleteSelectedTitle}
+      lead={chatText.deleteSelectedConfirm(bulkTotal)}
+      busy={deleting}
+      mode={deleteMode}
+      disabled={streaming || Boolean(running) || deleting || !selectedCount}
+      onClose={() => { if (!deletePending.current) setConfirmBulk(false); }}
+      onKeep={() => void deleteSelectedChats(true)}
+      onPurge={() => void deleteSelectedChats(false)}
+    />}
+    {confirmFolder !== null && <DeleteConfirmDialog
+      title={chatText.deleteProject}
+      lead={chatText.deleteProjectConfirm(folderName(confirmFolder), folderTotal)}
+      error={folderError}
+      busy={deleting}
+      mode={deleteMode}
+      disabled={folderDeleteDisabled(confirmFolder)}
+      onClose={() => { if (!deletePending.current) { setConfirmFolder(null); setFolderError(null); } }}
+      onKeep={() => void deleteFolderChats(confirmFolder, true)}
+      onPurge={() => void deleteFolderChats(confirmFolder, false)}
+    />}
   </>;
 }

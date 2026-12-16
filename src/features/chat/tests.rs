@@ -273,3 +273,71 @@ mod switch_source_tests {
         assert!(chat.thread_tokens.is_empty());
     }
 }
+
+mod delete_chat_tests {
+    use super::*;
+
+    fn temp_store() -> (ChatStore, std::path::PathBuf) {
+        let directory = std::env::temp_dir().join(format!("ai-hub-chat-delete-{}", uuid::Uuid::new_v4()));
+        (ChatStore::new(directory.clone()), directory)
+    }
+
+    fn record(id: &str) -> ChatRecord {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": "t", "provider_id": "p", "model": "m", "folder": "f",
+            "updated_at": 0,
+            "messages": [{"role": "assistant", "content": "reply", "model": "m", "logs": ["Token: vào 10, ra 5"]}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn deleting_a_chat_removes_its_token_history_and_keeps_other_chats() {
+        let (store, directory) = temp_store();
+        let id = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        let chat = record(&id);
+        let other_chat = record(&other);
+        store.save(&chat).unwrap();
+        store.save(&other_chat).unwrap();
+        store.record_token_usage(&chat).unwrap().unwrap();
+        store.record_token_usage(&other_chat).unwrap().unwrap();
+        let history = directory.join("token-usage").join(format!("{id}.jsonl"));
+        let other_history = directory.join("token-usage").join(format!("{other}.jsonl"));
+        assert!(history.exists() && other_history.exists());
+        assert!(store.delete(&id, true).unwrap());
+        assert!(!directory.join(format!("{id}.json")).exists());
+        assert!(!history.exists(), "the deleted chat's token history is gone");
+        assert!(other_history.exists(), "another chat's token history is untouched");
+        assert_eq!(store.token_history(&other).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn deleting_an_orphan_token_history_cleans_it_up() {
+        let (store, directory) = temp_store();
+        let id = uuid::Uuid::new_v4().to_string();
+        store.record_token_usage(&record(&id)).unwrap().unwrap();
+        let history = directory.join("token-usage").join(format!("{id}.jsonl"));
+        assert!(history.exists());
+        assert!(!directory.join(format!("{id}.json")).exists());
+        assert!(!store.delete(&id, true).unwrap(), "there was no chat file to delete");
+        assert!(!history.exists(), "the orphan token history is removed");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn deleting_a_chat_without_purging_keeps_its_token_history() {
+        let (store, directory) = temp_store();
+        let id = uuid::Uuid::new_v4().to_string();
+        let chat = record(&id);
+        store.save(&chat).unwrap();
+        store.record_token_usage(&chat).unwrap().unwrap();
+        let history = directory.join("token-usage").join(format!("{id}.jsonl"));
+        assert!(history.exists());
+        assert!(store.delete(&id, false).unwrap());
+        assert!(!directory.join(format!("{id}.json")).exists());
+        assert!(history.exists(), "token history is kept when not purging");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

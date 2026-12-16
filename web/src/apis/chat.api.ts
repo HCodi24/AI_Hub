@@ -41,7 +41,11 @@ export const chatApi = {
     const response = await http.request(`/chats/${encodeURIComponent(id)}/undo`, { method: "POST", body: JSON.stringify({ index, after }) });
     return parseResponse(z.object({ restored: z.array(z.string()), skipped: z.array(z.string()) }), await response.json());
   },
-  async delete(id: string) { await http.request(`/chats/${encodeURIComponent(id)}`, { method: "DELETE" }); },
+  /** `keepData` keeps the chat's attachments and token history; the chat itself is always deleted. */
+  async delete(id: string, options?: { keepData?: boolean }) {
+    const query = options?.keepData ? "?keep_data=true" : "";
+    await http.request(`/chats/${encodeURIComponent(id)}${query}`, { method: "DELETE" });
+  },
   /** Compacts every Codex thread of the chat; `failed` holds the reason of each thread that could not be compacted. */
   async compact(id: string) {
     const response = await http.request(`/chats/${encodeURIComponent(id)}/compact`, { method: "POST" });

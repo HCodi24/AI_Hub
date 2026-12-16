@@ -246,3 +246,17 @@ fn reads_never_write_and_missing_history_stays_empty() {
     assert!(!directory.join("token-usage").exists(), "a read must not create files");
     cleanup(&directory);
 }
+
+#[test]
+fn remove_is_idempotent_and_never_creates_the_directory() {
+    let directory = temp_dir();
+    let id = uuid::Uuid::new_v4().to_string();
+    remove(&directory, &id).unwrap();
+    assert!(!directory.join("token-usage").exists(), "removing a missing history must not create files");
+    assert!(remove(&directory, "not-a-uuid").is_err());
+    let path = write_rows(&directory, &id, &row(1, vec![usage("m", 1, 1)]));
+    remove(&directory, &id).unwrap();
+    assert!(!path.exists());
+    remove(&directory, &id).unwrap();
+    cleanup(&directory);
+}

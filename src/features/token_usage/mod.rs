@@ -9,7 +9,7 @@ mod parse;
 mod store;
 
 pub use parse::is_token_report;
-pub use store::{history, record};
+pub use store::{history, record, remove};
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};

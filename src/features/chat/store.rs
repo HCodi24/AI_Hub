@@ -104,15 +104,27 @@ impl ChatStore {
         crate::features::token_usage::history(&self.directory, id)
     }
 
-    pub fn delete(&self, id: &str) -> Result<bool> {
+    /// Delete the chat file and its worker sessions; token history is removed only when `purge_token_history` is true.
+    pub fn delete(&self, id: &str, purge_token_history: bool) -> Result<bool> {
         crate::providers::worker_session::remove_chat(&self.directory, id);
+        // Token history goes first so a chat left with only its history file is still cleaned up.
+        let token_error = if purge_token_history {
+            crate::features::token_usage::remove(&self.directory, id).err()
+        } else {
+            None
+        };
         let path = self.file_path(id);
-        if !path.exists() {
-            return Ok(false);
+        let deleted = if path.exists() {
+            fs::remove_file(&path)
+                .with_context(|| format!("Could not delete chat {}", path.display()))?;
+            true
+        } else {
+            false
+        };
+        if let Some(error) = token_error {
+            return Err(error);
         }
-        fs::remove_file(&path)
-            .with_context(|| format!("Could not delete chat {}", path.display()))?;
-        Ok(true)
+        Ok(deleted)
     }
 }
 

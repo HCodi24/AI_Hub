@@ -238,22 +238,39 @@ pub(crate) async fn token_history(
     })
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct DeleteQuery {
+    /// `true` keeps the chat's token history and attachments; the chat file and worker sessions are always removed.
+    #[serde(default)]
+    keep_data: Option<bool>,
+}
+
 pub(crate) async fn delete_chat(
     State(state): State<AppState>,
     Path(chat_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<DeleteQuery>,
 ) -> ApiResult<StatusCode> {
     check_chat_id(&chat_id, "chat_id không hợp lệ")?;
+    let keep_data = query.keep_data.unwrap_or(false);
     {
         let running = state.running.lock().await;
         if let Some(request) = running.get(&chat_id) {
             request.cancel.cancel();
         }
     }
+    // Both removals are attempted so a failure in one never leaves the other behind.
+    let attachments = if keep_data {
+        Ok(())
+    } else {
+        crate::api::attachments::remove_chat_attachments(&state, &chat_id).await
+    };
     // Ignore whether the chat existed: deletion is idempotent.
-    state
+    let chat = state
         .chats
-        .delete(&chat_id)
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không thể xoá chat"))?;
+        .delete(&chat_id, !keep_data)
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không thể xoá chat"));
+    attachments?;
+    chat?;
     Ok(StatusCode::NO_CONTENT)
 }
 

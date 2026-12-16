@@ -155,12 +155,12 @@ export function useChat() {
       if (current()) useChatStore.setState({ error: error instanceof Error ? error.message : chatText.requestError });
     }
   }
-  async function remove(id: string) {
+  async function remove(id: string, keepData = false) {
     if (deleting.current || hasRunningChat(id) || useChatStore.getState().streaming || useCardStore.getState().running) return false;
     deleting.current = true;
     try {
       await client.cancelQueries({ queryKey: ["chat", id] });
-      await chatApi.delete(id);
+      await chatApi.delete(id, { keepData });
       if (useChatStore.getState().id === id) useChatStore.getState().reset();
       clearChatPreview(id);
       companionReact("deleted");

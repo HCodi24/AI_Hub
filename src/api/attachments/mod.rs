@@ -34,6 +34,26 @@ pub(crate) fn attachment_chat_dir(state: &AppState, chat_id: &str) -> ApiResult<
     Ok(root.join("attachments").join(chat_id))
 }
 
+/// Delete one chat's attachment directory recursively; a missing directory is already clean.
+/// Only the UUID-scoped directory returned by `attachment_chat_dir` is ever removed.
+pub(crate) async fn remove_chat_attachments(state: &AppState, chat_id: &str) -> ApiResult<()> {
+    let directory = attachment_chat_dir(state, chat_id)?;
+    let failure = || {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Không thể xoá ảnh đính kèm của chat",
+        )
+    };
+    tokio::task::spawn_blocking(move || match fs::remove_dir_all(&directory) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    })
+    .await
+    .map_err(|_| failure())?
+    .map_err(|_| failure())
+}
+
 fn safe_file(path: &FsPath, parent: &FsPath) -> Option<PathBuf> {
     let canonical_parent = fs::canonicalize(parent).ok()?;
     let canonical = fs::canonicalize(path).ok()?;

@@ -37,21 +37,52 @@
 .history p { color: var(--muted); padding: 0 8px; font-size: var(--font-14); }
 .history button { display: flex; justify-content: flex-start; width: 100%; min-height: 44px; border: 0; background: transparent; text-align: left; padding: 10px 8px; margin-bottom: 2px; border-radius: 8px; }
 .history button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.history .groupHead { min-height: 36px; gap: 6px; align-items: center; padding: 6px 8px 6px 4px; color: var(--muted); font-size: var(--font-14); font-weight: 550; }
+.history .groupHead { min-height: 36px; gap: 6px; align-items: center; padding: 6px 4px 6px 4px; color: var(--muted); font-size: var(--font-14); font-weight: 550; }
 .history .groupHead > span { min-width: 0; }
 .history .groupHead > svg { flex-shrink: 0; }
 .history .groupHead > svg:last-child { margin-inline-start: auto; }
-.groupRow { display: flex; align-items: center; }
+.groupRow { display: flex; align-items: center; gap: 0; padding-inline-end: 4px; }
 .history .groupHead { flex: 1; min-width: 0; }
-.history .groupNewChat { flex-shrink: 0; justify-content: center; align-items: center; width: 32px; min-height: 32px; padding: 0; color: var(--muted); opacity: 0; }
-.groupRow:hover .groupNewChat, .groupRow:focus-within .groupNewChat, .groupNewChat:focus-visible { opacity: 1; }
+.history .groupNewChat, .history .groupMore { flex-shrink: 0; justify-content: center; align-items: center; width: 28px; min-height: 28px; padding: 0; margin: 0; color: var(--muted); opacity: 0; }
+.groupRow:hover .groupNewChat, .groupRow:focus-within .groupNewChat, .groupNewChat:focus-visible, .groupRow:hover .groupMore, .groupRow:focus-within .groupMore, .groupMore:focus-visible { opacity: 1; }
 @media (hover: none) {
-  .history .groupNewChat { opacity: 1; }
+  .history .groupNewChat, .history .groupMore { opacity: 1; }
 }
 .history .chatItem { padding-left: 20px; }
 .history button[aria-current] { background: var(--sidebar-hover); font-weight: 550; }
 .chatRow { display: flex; align-items: center; border-radius: 8px; margin-bottom: 2px; }
 .chatRow[data-active], .chatRow:hover, .chatRow:focus-within { background: var(--sidebar-hover); }
+.chatRow[data-selected] { background: var(--sidebar-hover); }
+.chatCheck { width: 16px; height: 16px; margin-inline: 8px 0; flex-shrink: 0; accent-color: var(--accent); }
+.selectBar { container-type: inline-size; margin: 0 0 8px; padding: 8px; border: 1px solid var(--sidebar-line); border-radius: var(--radius); background: color-mix(in srgb, var(--sidebar-hover) 50%, transparent); color: var(--muted); font-size: var(--font-13); }
+.selectGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px 6px; }
+.selectCount { grid-column: 1; grid-row: 1; min-width: 0; padding-inline-start: 2px; font-size: var(--font-13); font-weight: 550; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.selectCount[data-selected] { color: var(--text); }
+.selectBar .selectDone { grid-column: 2; grid-row: 1; justify-self: end; min-height: 28px; padding: 2px 8px; font-size: var(--font-12); color: var(--muted); white-space: nowrap; }
+.selectBar .selectDone:hover:enabled { color: var(--text); }
+.selectBar .selectToggle, .selectBar .selectDelete { grid-row: 2; width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px; gap: 5px; font-size: var(--font-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.selectBar .selectToggle { grid-column: 1; }
+.selectBar .selectDelete { grid-column: 2; font-variant-numeric: tabular-nums; }
+.selectBar .selectToggle > span, .selectBar .selectDelete > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.selectBar .selectDelete:hover:enabled { background: color-mix(in srgb, var(--danger) 16%, var(--danger-bg)); }
+.selectStatus { grid-column: 1 / -1; grid-row: 3; color: var(--muted); font-size: var(--font-12); line-height: 1.4; }
+@container (max-width: 240px) {
+  .selectBar .selectToggle, .selectBar .selectDelete { padding-inline: 6px; gap: 4px; }
+}
+@container (max-width: 196px) {
+  .selectGrid { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .selectBar .selectToggle { grid-column: 1 / -1; grid-row: 2; }
+  .selectBar .selectDelete { grid-column: 1 / -1; grid-row: 3; }
+  .selectStatus { grid-row: 4; }
+}
+@container (min-width: 390px) {
+  .selectGrid { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px 8px; }
+  .selectCount { grid-column: 1; grid-row: 1; }
+  .selectBar .selectToggle { grid-column: 2; grid-row: 1; width: auto; padding-inline: 10px; }
+  .selectBar .selectDelete { grid-column: 3; grid-row: 1; width: auto; padding-inline: 10px; }
+  .selectBar .selectDone { grid-column: 4; grid-row: 1; min-height: 32px; padding: 4px 10px; }
+  .selectStatus { grid-row: 2; }
+}
 .history .chatRow .chatItem { flex: 1; min-width: 0; margin-bottom: 0; }
 .chatStatus { display: flex; flex: 0 0 8px; margin-inline-end: 12px; }
 .chatRunning { width: 8px; height: 8px; border-radius: 50%; background: var(--green); animation: chatRunningPulse 2s ease-in-out infinite; }
@@ -59,9 +90,31 @@
 @media (prefers-reduced-motion: reduce) {
   .chatRunning { animation: none; }
 }
-.deleteDialog { width: min(440px, calc(100vw - 32px)); }
-.deleteDialog p { margin: 0 0 8px; white-space: normal; overflow-wrap: anywhere; }
-.deleteActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.deleteDialog { width: min(468px, calc(100vw - 32px)); padding: 20px 24px; }
+.deleteDialog > header { gap: 12px; margin-bottom: 12px; }
+.deleteDialog > header h2 { margin: 0; font-size: var(--font-18); font-weight: 600; line-height: 1.3; letter-spacing: -.015em; }
+.deleteDialog > header button { width: 32px; height: 32px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); border-radius: var(--radius-small); flex-shrink: 0; }
+.deleteDialog > header button:hover:enabled { background: var(--color-muted); color: var(--text); }
+.deleteDialog > header button svg { width: 18px; height: 18px; }
+.deleteLead { margin: 0 0 16px; color: var(--muted); font-size: var(--font-14); line-height: 1.55; white-space: normal; text-wrap: pretty; }
+.deleteModes { display: flex; flex-direction: column; margin: 0 0 12px; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-small); background: color-mix(in srgb, var(--color-muted) 45%, transparent); overflow: hidden; }
+.deleteMode { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; }
+.deleteMode + .deleteMode { border-top: 1px solid var(--border); }
+.deleteMode strong { color: var(--text); font-size: var(--font-13); font-weight: 550; line-height: 1.35; }
+.deleteMode[data-danger] strong { color: var(--danger); }
+.deleteMode span { color: var(--muted); font-size: var(--font-13); line-height: 1.45; }
+.deleteNote { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--muted); font-size: var(--font-12); line-height: 1.5; white-space: normal; text-wrap: pretty; }
+.deleteNote > svg { margin-top: 2px; flex-shrink: 0; opacity: .8; }
+.deleteError { margin: 12px 0 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); border-radius: var(--radius-small); background: var(--danger-bg); color: var(--danger); font-size: var(--font-13); line-height: 1.45; white-space: normal; }
+.deleteActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.deleteActions .deleteCancel { margin-inline-end: auto; color: var(--muted); }
+.deleteActions .deleteCancel:hover:enabled { color: var(--text); }
+.deleteActions .deletePurge:hover:enabled { background: color-mix(in srgb, var(--danger) 16%, var(--danger-bg)); }
+@media (max-width: 480px) {
+  .deleteDialog { padding: 18px 20px; }
+  .deleteActions { flex-direction: column-reverse; align-items: stretch; }
+  .deleteActions .deleteCancel { margin-inline-end: 0; }
+}
 .preferences { width: 44px; }
 .profile { display: flex; justify-content: center; align-items: center; width: 44px; height: 48px; list-style: none; border-radius: 12px; }
 .profile::-webkit-details-marker { display: none; }
@@ -110,4 +163,5 @@
   .brand strong { font-size: var(--font-18); }
   .backdrop { display: block; position: fixed; inset: 0; z-index: var(--z-overlay); background: var(--color-overlay); border: 0; border-radius: 0; }
   .preferencesPanel { width: min(264px, calc(100vw - 90px)); }
+  .selectBar .selectDone, .selectBar .selectToggle, .selectBar .selectDelete { min-height: 36px; }
 }

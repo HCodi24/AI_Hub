@@ -179,3 +179,17 @@ pub fn history(directory: &Path, id: &str) -> Result<Vec<TokenSnapshot>> {
     let start = rows.snapshots.len().saturating_sub(MAX_POINTS);
     Ok(rows.snapshots[start..].to_vec())
 }
+
+/// Delete one chat's token history; a missing file is already the desired state.
+/// Never creates the `token-usage` directory.
+pub fn remove(directory: &Path, id: &str) -> Result<()> {
+    let path = history_path(directory, id)?;
+    let _guard = lock();
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            Err(error).with_context(|| format!("Could not delete token history {}", path.display()))
+        }
+    }
+}
