@@ -160,6 +160,7 @@ pub fn router(state: AppState) -> Router {
             post(crate::api::attachments::upload).layer(DefaultBodyLimit::max(crate::api::attachments::UPLOAD_BODY_LIMIT)),
         )
         .route("/api/pdf-upload", post(crate::api::attachments::upload_pdf).layer(DefaultBodyLimit::disable()))
+        .route("/api/doc-upload", post(crate::api::attachments::upload_document).layer(DefaultBodyLimit::disable()))
         .route(
             "/api/attachments/{chat}/{file}",
             get(crate::api::attachments::serve),
@@ -182,6 +183,7 @@ pub fn router(state: AppState) -> Router {
             get(crate::api::demo::list).delete(crate::api::demo::delete),
         )
         .route("/api/pick-pdf", post(crate::api::attachments::pick_pdf))
+        .route("/api/pick-doc", post(crate::api::attachments::pick_document))
         .route("/api/pick-folder", post(crate::api::folder::pick_folder))
         .route("/api/mcp/test", post(crate::api::mcp::test))
         .route("/api/pets", get(crate::api::pets::list))

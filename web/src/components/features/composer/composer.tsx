@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { z } from "zod";
 import { Scale, X, FileEdit, MousePointerClick } from "lucide-react";
-import { droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
+import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { http } from "@/lib/http";
 import { markdownHtml } from "@/lib/markdown";
@@ -46,7 +46,7 @@ function syncHighlight(textarea: HTMLTextAreaElement | null, highlight: HTMLDivE
 const UploadSchema = z.object({ id: z.string(), mime: z.string(), url: z.string() });
 type Upload = z.infer<typeof UploadSchema>;
 const PickedSchema = z.object({ id: z.string().nullable(), mime: z.string().optional(), name: z.string().optional() });
-type Attachment = (Upload & { kind: "image" | "pdf"; name: string })
+type Attachment = (Upload & { kind: "image" | "pdf" | "docx"; name: string })
   | (ImportedFile & { kind: "text"; id: string })
   | { kind: "svg"; id: string; content: string };
 const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
@@ -202,17 +202,21 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
             const imported = await importDirectory(file, () => useChatStore.getState().id !== id);
             if (!imported) break;
             attachment = { ...imported, id: crypto.randomUUID(), kind: "text" };
-          } else if (isPdfFile(file) || file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
-            const pdf = isPdfFile(file);
-            if (!pdf && file.size > 10 * 1024 * 1024) throw new Error(chatText.imageTooLarge);
-            // A PDF goes as the raw file, which the browser streams from disk: no size limit.
-            const data = pdf ? "" : await readBase64(file);
-            const response = pdf
-              ? await http.request(`/pdf-upload?chat_id=${id}&name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, headers: { "Content-Type": PDF_MIME } })
+          } else if (isPdfFile(file) || isDocxFile(file) || file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+            const docKind = isPdfFile(file) ? "pdf" : isDocxFile(file) ? "docx" : null;
+            if (!docKind && file.size > 10 * 1024 * 1024) throw new Error(chatText.imageTooLarge);
+            // A PDF or Word (.docx) goes as the raw file, which the browser streams from disk: no size limit.
+            const data = docKind ? "" : await readBase64(file);
+            const response = docKind
+              ? await http.request(`/doc-upload?chat_id=${id}&name=${encodeURIComponent(file.name)}`, {
+                method: "POST",
+                body: file,
+                headers: { "Content-Type": docKind === "pdf" ? PDF_MIME : DOCX_MIME },
+              })
               : await http.request("/attachments", { method: "POST", body: JSON.stringify({ chat_id: id, data }) });
             const upload = UploadSchema.parse(await response.json());
-            attachment = { ...upload, kind: pdf ? "pdf" : "image", name: file.name };
-            if (!pdf) attachment.url = `data:${upload.mime};base64,${data}`;
+            attachment = { ...upload, kind: docKind ?? "image", name: file.name };
+            if (!docKind) attachment.url = `data:${upload.mime};base64,${data}`;
           } else {
             attachment = { ...await importTextFile(file), id: crypto.randomUUID(), kind: "text" };
           }
@@ -225,17 +229,18 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
     }
   }, [updateAttachments]);
   // The server opens the dialog and keeps the path: nothing is uploaded, so the file can be any size.
-  async function pickPdf() {
+  async function pickDocument() {
     if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
     if (attached.current.length >= MAX_FILES) { notify(chatText.maxFiles); return; }
     importing.current = true; setUploading(true);
     let id = useChatStore.getState().id;
     if (!id) { id = crypto.randomUUID(); owner.current = id; useChatStore.setState({ id }); }
     try {
-      const response = await http.request("/pick-pdf", { method: "POST", body: JSON.stringify({ chat_id: id }) });
+      const response = await http.request("/pick-doc", { method: "POST", body: JSON.stringify({ chat_id: id }) });
       const picked = PickedSchema.parse(await response.json());
       if (picked.id && picked.mime && picked.name && useChatStore.getState().id === id) {
-        updateAttachments([...attached.current, { id: picked.id, mime: picked.mime, name: picked.name, url: "", kind: "pdf" }]);
+        const kind = picked.mime === DOCX_MIME ? "docx" : "pdf";
+        updateAttachments([...attached.current, { id: picked.id, mime: picked.mime, name: picked.name, url: "", kind }]);
         companionReact("attached");
       }
     } catch (error) { notify(fileReadError(error)); }
@@ -292,8 +297,8 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
       setPreviewSelections(current => [...sentSelections, ...current]);
     } };
     try {
-      const uploads = sent.flatMap(file => file.kind === "image" || file.kind === "pdf"
-        ? [{ id: file.id, mime: file.mime, name: file.kind === "pdf" ? file.name : undefined }] : []);
+      const uploads = sent.flatMap(file => file.kind === "image" || file.kind === "pdf" || file.kind === "docx"
+        ? [{ id: file.id, mime: file.mime, name: file.kind === "image" ? undefined : file.name }] : []);
       if (await send(text, false, uploads)) {
         if (useChatStore.getState().selection === originSelection) {
           setCompanionMode(null);
@@ -315,8 +320,8 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
     {previewSelections.length > 0 && <div className={styles.recalled} aria-label={previewText.selectedElements}>{previewSelections.map(item => <span key={item.id}>
       <MousePointerClick size={14} aria-hidden="true" /><span className={styles.previewSelector} title={item.label}>{item.label.split(" > ").pop()}</span>
       <button type="button" aria-label={`${previewText.removeElement}: ${item.label}`} onClick={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
-    {attachments.length > 0 && <div className={styles.tray} aria-label={chatText.attachedFiles}>{attachments.map(file => file.kind === "text" || file.kind === "pdf"
-      ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "pdf" ? "pdf" : undefined} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
+    {attachments.length > 0 && <div className={styles.tray} aria-label={chatText.attachedFiles}>{attachments.map(file => file.kind === "text" || file.kind === "pdf" || file.kind === "docx"
+      ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "text" ? undefined : file.kind} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
       : file.kind === "svg"
       ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
         <span className={styles.svgArt} dangerouslySetInnerHTML={{ __html: markdownHtml(file.content) }} />
@@ -330,7 +335,7 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
         disabled={streaming || uploading || Boolean(running)}
         memoryDisabled={!folder}
         onFiles={(files) => void addFiles(files)}
-        onPickPdf={() => void pickPdf()}
+        onPickPdf={() => void pickDocument()}
         onMemory={() => setMemory(true)}
       />
       <div className={styles.inputWrap}>

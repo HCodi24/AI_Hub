@@ -5,7 +5,7 @@ import { MarkdownView } from "@/components/markdown-view/markdown-view";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { chatText } from "@/text/chat";
 import { DebateCard } from "@/components/features/debate/debate-card";
-import { PDF_MIME, splitImportedFileText } from "@/lib/import-file";
+import { DOCX_MIME, PDF_MIME, splitImportedFileText } from "@/lib/import-file";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { stripDevChatPreamble } from "@/lib/dev-chat-preamble";
 import { useKnownSkills } from "@/lib/skill-tokens";
@@ -108,11 +108,12 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     </> : <AiMessageText chatId={chatId} content={message.content} streaming={streaming} hideQuestion={hideQuestion} />}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
       {message.attachments.map(attachment => {
-        const ext = attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1];
+        const docKind = attachment.mime === PDF_MIME ? "pdf" : attachment.mime === DOCX_MIME ? "docx" : null;
+        const ext = docKind ?? (attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]);
         const url = `/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${ext}`)}`;
-        const name = attachment.name || chatText.pdfAttachment;
-        return attachment.mime === PDF_MIME
-          ? <a key={attachment.id} href={url} download={name}><AttachmentCard name={name} kind="pdf" /></a>
+        const name = attachment.name || (docKind === "docx" ? chatText.docxAttachment : chatText.pdfAttachment);
+        return docKind
+          ? <a key={attachment.id} href={url} download={name}><AttachmentCard name={name} kind={docKind} /></a>
           : <a key={attachment.id} href={url} target="_blank" rel="noreferrer"><img className={styles.thumb} alt={chatText.attachments} src={url} /></a>;
       })}
     </section>}

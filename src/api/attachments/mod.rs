@@ -7,10 +7,10 @@ mod upload;
 mod tests;
 
 pub(crate) use image::{encode_base64, image_type};
-pub(crate) use link::pick_pdf;
+pub(crate) use link::{pick_document, pick_pdf};
 pub(crate) use resolve::resolve_message_attachments;
 pub(crate) use serve::serve;
-pub(crate) use upload::{upload, upload_pdf};
+pub(crate) use upload::{upload, upload_document, upload_pdf};
 
 use crate::{
     api::{ApiError, ApiResult},
@@ -25,19 +25,84 @@ use uuid::Uuid;
 
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_BYTES * 4 / 3 + 4096;
-pub(crate) const DOCSIFT_DISABLED: &str = "Cần bật docsift trong Cài đặt › Tiện ích để gửi file PDF.";
+pub(crate) const DOCSIFT_DISABLED: &str = "Cần bật docsift trong Cài đặt › Tiện ích để gửi file PDF/Word.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DocKind {
+    Pdf,
+    Docx,
+}
+
+impl DocKind {
+    pub(super) fn from_mime(mime: &str) -> Option<Self> {
+        match mime {
+            crate::chat::PDF_MIME => Some(Self::Pdf),
+            crate::chat::DOCX_MIME => Some(Self::Docx),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_ext(ext: &str) -> Option<Self> {
+        if ext.eq_ignore_ascii_case("pdf") {
+            Some(Self::Pdf)
+        } else if ext.eq_ignore_ascii_case("docx") {
+            Some(Self::Docx)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn mime(self) -> &'static str {
+        match self {
+            Self::Pdf => crate::chat::PDF_MIME,
+            Self::Docx => crate::chat::DOCX_MIME,
+        }
+    }
+
+    pub(super) fn ext(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Docx => "docx",
+        }
+    }
+
+    pub(super) fn link_ext(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdflink",
+            Self::Docx => "docxlink",
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Pdf => "PDF",
+            Self::Docx => "Word (.docx)",
+        }
+    }
+
+    pub(super) fn magic(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Pdf => pdf_magic(bytes),
+            Self::Docx => docx_magic(bytes),
+        }
+    }
+
+    pub(super) fn valid_name(self, name: &str) -> bool {
+        name.len() <= 255
+            && name.trim() == name
+            && !name.chars().any(|ch| ch.is_control() || "/\\:<>|\"?*".contains(ch))
+            && name.rsplit_once('.').is_some_and(|(stem, ext)| {
+                !stem.trim_matches(['.', ' ']).is_empty() && ext.eq_ignore_ascii_case(self.ext())
+            })
+    }
+}
 
 fn pdf_magic(bytes: &[u8]) -> bool {
     matches!(bytes, [b'%', b'P', b'D', b'F', b'-', b'0'..=b'9', b'.', b'0'..=b'9', ..])
 }
 
-fn valid_pdf_name(name: &str) -> bool {
-    name.len() <= 255
-        && name.trim() == name
-        && !name.chars().any(|ch| ch.is_control() || "/\\:<>|\"?*".contains(ch))
-        && name.rsplit_once('.').is_some_and(|(stem, ext)| {
-            !stem.trim_matches(['.', ' ']).is_empty() && ext.eq_ignore_ascii_case("pdf")
-        })
+fn docx_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
 }
 
 pub(crate) fn attachment_chat_dir(state: &AppState, chat_id: &str) -> ApiResult<PathBuf> {

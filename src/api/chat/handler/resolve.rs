@@ -86,7 +86,7 @@ pub(super) async fn resolve_request(
         (provider, mcp)
     };
     let latest = request.messages.last().expect("validated user message");
-    if latest.attachments.iter().any(chat::ChatAttachment::is_pdf)
+    if latest.attachments.iter().any(chat::ChatAttachment::is_document)
         && !mcp.iter().any(|server| server.name == DOCS_SERVER)
     {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, crate::api::attachments::DOCSIFT_DISABLED));
@@ -96,14 +96,14 @@ pub(super) async fn resolve_request(
             state, &request.chat_id, &message.attachments,
         )?;
     }
-    let pdfs: Vec<_> = request.messages.iter().filter(|message| message.role == "user")
-        .flat_map(|message| &message.attachments).filter(|file| file.is_pdf()).collect();
+    let docs_files: Vec<_> = request.messages.iter().filter(|message| message.role == "user")
+        .flat_map(|message| &message.attachments).filter(|file| file.is_document()).collect();
     let mut has_docs = false;
-    if let Some(mut docs) = crate::config::docs_server(&mcp, &folder).filter(|_| !pdfs.is_empty()) {
-        // Each attached file is allowed by itself, so a linked PDF does not open the folder around it.
-        for file in &pdfs {
+    if let Some(mut docs) = crate::config::docs_server(&mcp, &folder).filter(|_| !docs_files.is_empty()) {
+        // Each attached file is allowed by itself, so a linked document does not open the folder around it.
+        for file in &docs_files {
             crate::config::add_docs_root(&mut docs, std::path::Path::new(&file.path)).map_err(|_| {
-                ApiError::new(StatusCode::BAD_REQUEST, "Không thể cho docsift đọc file PDF đính kèm")
+                ApiError::new(StatusCode::BAD_REQUEST, "Không thể cho docsift đọc file tài liệu đính kèm")
             })?;
         }
         mcp.retain(|server| server.name != DOCS_SERVER);

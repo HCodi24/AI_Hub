@@ -86,7 +86,7 @@ pub fn docsift_card(server: Option<&crate::config::McpServerConfig>) -> Card {
     Card {
         id: "docsift",
         name: "docsift",
-        description: "Giúp AI đọc tài liệu PDF mà tốn ít token: xem mục lục, đọc đúng trang, xem đúng vùng ảnh.",
+        description: "Giúp AI đọc tài liệu PDF và Word (.docx) mà tốn ít token: xem mục lục, đọc đúng trang, xem đúng vùng ảnh.",
         homepage: "",
         installed,
         version: None,

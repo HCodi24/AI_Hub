@@ -2,6 +2,7 @@ import { chatText } from "@/text/chat";
 
 export const MAX_IMPORT_BYTES = 200 * 1024;
 export const PDF_MIME = "application/pdf";
+export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const LONG_PASTE_LINES = 15;
 export const LONG_PASTE_CHARS = 1500;
 export const MAX_FOLDER_BYTES = 1024 * 1024;
@@ -11,6 +12,10 @@ export type DroppedFile = File | FileSystemDirectoryEntry;
 
 export function isPdfFile(file: File): boolean {
   return file.type === PDF_MIME || /\.pdf$/i.test(file.name);
+}
+
+export function isDocxFile(file: File): boolean {
+  return file.type === DOCX_MIME || /\.docx$/i.test(file.name);
 }
 
 export function isSvgMarkup(text: string): boolean {
@@ -76,7 +81,7 @@ export function fileReadError(error: unknown): string {
 
 export async function importTextFile(file: Pick<File, "name" | "size" | "arrayBuffer">): Promise<ImportedFile> {
   if (file.size > MAX_IMPORT_BYTES) throw new Error(chatText.fileTooLarge);
-  // PDF is uploaded separately by the composer; directory imports remain text-only.
+  // PDF and Word (.docx) are uploaded separately by the composer; directory imports remain text-only.
   if (/\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|exe|dll|wasm)$/i.test(file.name)) throw new Error(chatText.unsupportedFile);
   const bytes = new Uint8Array(await file.arrayBuffer());
   let content: string;

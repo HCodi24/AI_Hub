@@ -12,10 +12,20 @@ pub struct ChatAttachment {
 }
 
 pub const PDF_MIME: &str = "application/pdf";
+pub const DOCX_MIME: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 impl ChatAttachment {
     pub fn is_pdf(&self) -> bool {
         self.mime == PDF_MIME
+    }
+
+    pub fn is_docx(&self) -> bool {
+        self.mime == DOCX_MIME
+    }
+
+    pub fn is_document(&self) -> bool {
+        self.is_pdf() || self.is_docx()
     }
 
     pub fn is_image(&self) -> bool {
@@ -23,13 +33,13 @@ impl ChatAttachment {
     }
 }
 
-pub(crate) fn pdf_prompt<'a>(attachments: impl IntoIterator<Item = &'a ChatAttachment>) -> String {
+pub(crate) fn document_prompt<'a>(attachments: impl IntoIterator<Item = &'a ChatAttachment>) -> String {
     let mut prompt = String::new();
     let mut seen = std::collections::HashSet::new();
-    for file in attachments.into_iter().filter(|file| file.is_pdf()) {
+    for file in attachments.into_iter().filter(|file| file.is_document()) {
         if seen.insert(&file.path) {
             if prompt.is_empty() {
-                prompt.push_str("\n\nPDF đính kèm của người dùng. Hãy dùng công cụ MCP docsift để đọc các đường dẫn tuyệt đối sau khi cần cho yêu cầu:\n");
+                prompt.push_str("\n\nTài liệu đính kèm (PDF/Word) của người dùng. Hãy dùng công cụ MCP docsift để đọc các đường dẫn tuyệt đối sau khi cần cho yêu cầu:\n");
             }
             let name = serde_json::Value::String(file.name.clone());
             let path = serde_json::Value::String(file.path.clone());
@@ -37,6 +47,10 @@ pub(crate) fn pdf_prompt<'a>(attachments: impl IntoIterator<Item = &'a ChatAttac
         }
     }
     prompt
+}
+
+pub(crate) fn pdf_prompt<'a>(attachments: impl IntoIterator<Item = &'a ChatAttachment>) -> String {
+    document_prompt(attachments)
 }
 
 /// `error` saved on an assistant reply the user stopped (or whose connection dropped): a reload still shows it was cut short.

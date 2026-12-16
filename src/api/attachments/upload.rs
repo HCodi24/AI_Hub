@@ -1,12 +1,11 @@
 use super::{
     attachment_chat_dir, checked_chat_dir,
     image::{decode_base64, image_type},
-    internal_error, pdf_magic, valid_pdf_name, DOCSIFT_DISABLED, MAX_IMAGE_BYTES,
+    internal_error, DocKind, DOCSIFT_DISABLED, MAX_IMAGE_BYTES,
 };
 use crate::{
     api::{ApiError, ApiResult},
     app::AppState,
-    chat::PDF_MIME,
 };
 use axum::{
     body::Body,
@@ -73,15 +72,15 @@ pub(crate) async fn upload(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct PdfQuery {
+pub(crate) struct DocQuery {
     chat_id: String,
     name: String,
 }
 
-/// A dropped PDF of any size: the raw body goes straight to disk, never held in memory.
-pub(crate) async fn upload_pdf(
+/// A dropped PDF or Word (.docx) of any size: the raw body goes straight to disk, never held in memory.
+pub(crate) async fn upload_document(
     State(state): State<AppState>,
-    Query(query): Query<PdfQuery>,
+    Query(query): Query<DocQuery>,
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Json<UploadResponse>> {
@@ -89,34 +88,61 @@ pub(crate) async fn upload_pdf(
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "chat_id không hợp lệ"))?
         .to_string();
     // A non-simple content type, so another site cannot post here without a CORS preflight.
-    if headers.get(header::CONTENT_TYPE).is_none_or(|value| value != PDF_MIME) {
-        return Err(ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "File PDF không hợp lệ"));
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(DocKind::from_mime)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Chỉ hỗ trợ file PDF và Word (.docx)",
+            )
+        })?;
+    if !kind.valid_name(&query.name) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            format!("Tên file {} không hợp lệ", kind.label()),
+        ));
     }
-    if !valid_pdf_name(&query.name) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Tên file PDF không hợp lệ"));
-    }
-    if !state.config.read().await.mcp_servers.iter().any(|server| server.enabled && server.name == crate::config::DOCS_SERVER) {
+    if !state
+        .config
+        .read()
+        .await
+        .mcp_servers
+        .iter()
+        .any(|server| server.enabled && server.name == crate::config::DOCS_SERVER)
+    {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, DOCSIFT_DISABLED));
     }
     let dir = checked_chat_dir(&attachment_chat_dir(&state, &chat_id)?, true)?;
     let id = Uuid::new_v4().to_string();
+    let ext = kind.ext();
     let partial = dir.join(format!("{id}.part"));
-    let written = write_pdf(&partial, body).await.and_then(|bytes| {
-        fs::rename(&partial, dir.join(format!("{id}.pdf"))).map_err(internal_error)?;
+    let written = write_document(&partial, body, kind).await.and_then(|bytes| {
+        fs::rename(&partial, dir.join(format!("{id}.{ext}"))).map_err(internal_error)?;
         Ok(bytes)
     });
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     }
     Ok(Json(UploadResponse {
-        url: format!("/api/attachments/{chat_id}/{id}.pdf"),
+        url: format!("/api/attachments/{chat_id}/{id}.{ext}"),
         id,
-        mime: PDF_MIME.to_owned(),
+        mime: kind.mime().to_owned(),
         bytes: written?,
     }))
 }
 
-async fn write_pdf(path: &Path, body: Body) -> ApiResult<usize> {
+pub(crate) async fn upload_pdf(
+    state: State<AppState>,
+    query: Query<DocQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult<Json<UploadResponse>> {
+    upload_document(state, query, headers, body).await
+}
+
+async fn write_document(path: &Path, body: Body, kind: DocKind) -> ApiResult<usize> {
     let mut file = tokio::fs::File::create_new(path).await.map_err(internal_error)?;
     let mut stream = body.into_data_stream();
     let (mut header, mut total) = (Vec::new(), 0);
@@ -127,8 +153,11 @@ async fn write_pdf(path: &Path, body: Body) -> ApiResult<usize> {
         file.write_all(&chunk).await.map_err(internal_error)?;
     }
     file.flush().await.map_err(internal_error)?;
-    if !pdf_magic(&header) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "File PDF không hợp lệ"));
+    if !kind.magic(&header) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            format!("File {} không hợp lệ", kind.label()),
+        ));
     }
     Ok(total)
 }

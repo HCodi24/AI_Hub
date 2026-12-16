@@ -93,6 +93,39 @@ async fn pdf_chat_uses_mcp_with_only_its_own_attachment_root() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[tokio::test]
+async fn docx_chat_uses_mcp_with_only_its_own_attachment_root() {
+    let chat_id = uuid::Uuid::new_v4().to_string();
+    let file_id = uuid::Uuid::new_v4().to_string();
+    let root = std::env::temp_dir().join(format!("mutis-docx-chat-{chat_id}"));
+    let attachments = root.join("attachments").join(&chat_id);
+    std::fs::create_dir_all(&attachments).unwrap();
+    std::fs::write(attachments.join(format!("{file_id}.docx")), b"PK\x03\x04\x14\x00\x00\x00").unwrap();
+    let mut config = crate::config::Config::seeded();
+    config.providers = vec![crate::config::ProviderConfig {
+        id: "key-source".into(), kind: "openai_compat".into(), ..Default::default()
+    }];
+    config.mcp_servers.clear();
+    let state = AppState::new(config, root.join("config.json"), root.join("chats"), None, 0);
+    let mut request = serde_json::from_value(json!({
+        "chat_id": chat_id, "provider_id": "key-source", "model": "model", "folder": "",
+        "messages": [{"role": "user", "content": "", "attachments": [
+            {"id": file_id, "mime": crate::chat::DOCX_MIME, "name": "Hợp đồng.docx"}
+        ]}]
+    })).unwrap();
+    let error = resolve_request(&state, &mut request).await.err().unwrap();
+    assert_eq!(error.message, crate::api::attachments::DOCSIFT_DISABLED);
+    state.config.write().await.mcp_servers.push(crate::config::McpServerConfig {
+        name: crate::config::DOCS_SERVER.into(), enabled: true, ..Default::default()
+    });
+
+    let resolved = resolve_request(&state, &mut request).await.unwrap();
+    assert_eq!(resolved.provider_config.kind, "mcp_agent");
+    let roots: Vec<_> = std::env::split_paths(&resolved.mcp[0].env["DOCSIFT_ROOTS"]).collect();
+    assert_eq!(roots, vec![std::path::PathBuf::from(&resolved.folder), attachments.join(format!("{file_id}.docx"))]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 
 fn request(messages: serde_json::Value) -> ProviderRequest {
     ProviderRequest {

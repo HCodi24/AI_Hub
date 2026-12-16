@@ -163,7 +163,7 @@ impl super::Provider for DelegateProvider {
             images: request.messages.iter().rev().find(|message| message.role == "user")
                 .map(|message| message.attachments.iter().filter(|file| file.is_image()).cloned().collect())
                 .unwrap_or_default(),
-            pdf_context: crate::chat::pdf_prompt(
+            pdf_context: crate::chat::document_prompt(
                 request.messages.iter().filter(|message| message.role == "user")
                     .flat_map(|message| &message.attachments),
             ),

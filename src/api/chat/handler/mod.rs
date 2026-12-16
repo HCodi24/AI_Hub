@@ -161,9 +161,9 @@ pub(crate) async fn chat_handler(
     let docs_enabled = provider_request.mcp.iter().any(|server| server.name == crate::config::DOCS_SERVER);
     for message in &mut provider_request.messages {
         if docs_enabled && message.role == "user" {
-            message.content += &crate::chat::pdf_prompt(&message.attachments);
+            message.content += &crate::chat::document_prompt(&message.attachments);
         } else {
-            message.attachments.retain(|file| !file.is_pdf());
+            message.attachments.retain(|file| !file.is_document());
         }
     }
     if let Some(preamble) = dev_preamble {

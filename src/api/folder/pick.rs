@@ -189,11 +189,17 @@ pub(crate) fn pick_windows(pdf: bool) -> Result<Option<String>, ()> {
             #[repr(C)]
             struct Filter(*const u16, *const u16);
             let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-            let (label, pattern) = (wide("PDF"), wide("*.pdf"));
-            let filter = Filter(label.as_ptr(), pattern.as_ptr());
+            let (all_label, all_pattern) = (wide("PDF & Word (*.pdf;*.docx)"), wide("*.pdf;*.docx"));
+            let (pdf_label, pdf_pattern) = (wide("PDF (*.pdf)"), wide("*.pdf"));
+            let (word_label, word_pattern) = (wide("Word (*.docx)"), wide("*.docx"));
+            let filters = [
+                Filter(all_label.as_ptr(), all_pattern.as_ptr()),
+                Filter(pdf_label.as_ptr(), pdf_pattern.as_ptr()),
+                Filter(word_label.as_ptr(), word_pattern.as_ptr()),
+            ];
             let set_file_types: unsafe extern "system" fn(*mut c_void, u32, *const Filter) -> i32 =
                 method(dialog.0, SET_FILE_TYPES);
-            if set_file_types(dialog.0, 1, &filter) < 0 {
+            if set_file_types(dialog.0, filters.len() as u32, filters.as_ptr()) < 0 {
                 return Err(());
             }
         }

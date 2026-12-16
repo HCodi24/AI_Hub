@@ -91,7 +91,7 @@ const CLI_WORK_NOTE: &str = concat!(
 You work directly in the project folder. Edit only what the task needs. ",
     "After editing run only quick checks of the files you changed (format check, lint, type check). ",
     "Do not set up a build environment, and do not run end-to-end tests or the whole project check: a separate checker does that. ",
-    "Keep project file reads and edits inside the project folder. Use docsift for any supplied PDF attachments."
+    "Keep project file reads and edits inside the project folder. Use docsift for any supplied PDF/Word document attachments."
 );
 
 impl Live {

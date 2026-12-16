@@ -1,10 +1,9 @@
-//! PDFs attached by path: the file stays where it is, so its size does not matter.
+//! PDF and Word (.docx) files attached by path: the file stays where it is, so its size does not matter.
 //! Only the native dialog on this machine can create a link; the browser never sends a path.
-use super::{attachment_chat_dir, checked_chat_dir, internal_error, pdf_magic, valid_pdf_name, DOCSIFT_DISABLED};
+use super::{attachment_chat_dir, checked_chat_dir, internal_error, DocKind, DOCSIFT_DISABLED};
 use crate::{
     api::{ApiError, ApiResult},
     app::AppState,
-    chat::PDF_MIME,
 };
 use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
@@ -16,46 +15,67 @@ use std::{
 };
 use uuid::Uuid;
 
-const LINK_EXT: &str = "pdflink";
-
 #[derive(Deserialize)]
 pub(crate) struct PickRequest {
     chat_id: String,
 }
 
-fn is_pdf_file(path: &Path) -> bool {
+fn is_document_file(path: &Path, kind: DocKind) -> bool {
     let mut header = [0; 8];
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    path.extension().and_then(|ext| ext.to_str()).and_then(DocKind::from_ext) == Some(kind)
         && fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)).is_ok()
-        && pdf_magic(&header)
+        && kind.magic(&header)
 }
 
 /// Records `target` as an attachment of the chat whose folder is `dir`.
-pub(super) fn create_link(dir: &Path, target: &Path) -> ApiResult<(String, String)> {
-    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message.to_owned());
-    let name = target.file_name().and_then(|name| name.to_str()).filter(|name| valid_pdf_name(name))
-        .ok_or_else(|| bad("Tên file PDF không hợp lệ"))?;
-    let real = fs::canonicalize(target).map_err(|_| bad("Không mở được file PDF"))?;
+pub(super) fn create_link(dir: &Path, target: &Path) -> ApiResult<(String, String, DocKind)> {
+    let bad = |message: String| ApiError::new(StatusCode::BAD_REQUEST, message);
+    let kind = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .and_then(DocKind::from_ext)
+        .ok_or_else(|| bad("Chỉ hỗ trợ file PDF và Word (.docx)".to_owned()))?;
+    let label = kind.label();
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| kind.valid_name(name))
+        .ok_or_else(|| bad(format!("Tên file {label} không hợp lệ")))?;
+    let real = fs::canonicalize(target).map_err(|_| bad(format!("Không mở được file {label}")))?;
     let real = crate::core::text::strip_verbatim(real);
-    if !is_pdf_file(&real) {
-        return Err(bad("File PDF không hợp lệ"));
+    if !is_document_file(&real, kind) {
+        return Err(bad(format!("File {label} không hợp lệ")));
     }
     let id = Uuid::new_v4().to_string();
     let dir = checked_chat_dir(dir, true)?;
-    fs::write(dir.join(format!("{id}.{LINK_EXT}")), real.to_string_lossy().as_bytes()).map_err(internal_error)?;
-    Ok((id, name.to_owned()))
+    fs::write(
+        dir.join(format!("{id}.{}", kind.link_ext())),
+        real.to_string_lossy().as_bytes(),
+    )
+    .map_err(internal_error)?;
+    Ok((id, name.to_owned(), kind))
 }
 
-/// The PDF a link of this chat points at, if it is still a PDF.
-pub(super) fn linked_pdf(dir: &Path, id: Uuid) -> Option<PathBuf> {
-    let target = PathBuf::from(fs::read_to_string(dir.join(format!("{id}.{LINK_EXT}"))).ok()?);
-    (target.is_absolute() && is_pdf_file(&target)).then_some(target)
+/// The PDF or Word (.docx) file a link of this chat points at, if it is still valid.
+pub(super) fn linked_document(dir: &Path, id: Uuid, kind: DocKind) -> Option<PathBuf> {
+    let target = PathBuf::from(fs::read_to_string(dir.join(format!("{id}.{}", kind.link_ext()))).ok()?);
+    (target.is_absolute() && is_document_file(&target, kind)).then_some(target)
 }
 
-/// Native "choose PDF" dialog on the machine running the app. `{"id": null}` when the user cancels.
-pub(crate) async fn pick_pdf(State(state): State<AppState>, Json(request): Json<PickRequest>) -> ApiResult<Json<Value>> {
+/// Native "choose PDF / Word" dialog on the machine running the app. `{"id": null}` when the user cancels.
+pub(crate) async fn pick_document(
+    State(state): State<AppState>,
+    Json(request): Json<PickRequest>,
+) -> ApiResult<Json<Value>> {
     let dir = attachment_chat_dir(&state, &request.chat_id)?;
-    if !state.config.read().await.mcp_servers.iter().any(|server| server.enabled && server.name == crate::config::DOCS_SERVER) {
+    if !state
+        .config
+        .read()
+        .await
+        .mcp_servers
+        .iter()
+        .any(|server| server.enabled && server.name == crate::config::DOCS_SERVER)
+    {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, DOCSIFT_DISABLED));
     }
     #[cfg(windows)]
@@ -65,12 +85,19 @@ pub(crate) async fn pick_pdf(State(state): State<AppState>, Json(request): Json<
             .map_err(internal_error)?
             .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không mở được hộp thoại chọn file"))?;
         let Some(path) = picked else { return Ok(Json(json!({ "id": null }))) };
-        let (id, name) = create_link(&dir, Path::new(&path))?;
-        Ok(Json(json!({ "id": id, "name": name, "mime": PDF_MIME })))
+        let (id, name, kind) = create_link(&dir, Path::new(&path))?;
+        Ok(Json(json!({ "id": id, "name": name, "mime": kind.mime() })))
     }
     #[cfg(not(windows))]
     {
         let _ = dir;
         Err(ApiError::new(StatusCode::NOT_IMPLEMENTED, "Chỉ hỗ trợ trên Windows"))
     }
+}
+
+pub(crate) async fn pick_pdf(
+    state: State<AppState>,
+    request: Json<PickRequest>,
+) -> ApiResult<Json<Value>> {
+    pick_document(state, request).await
 }
