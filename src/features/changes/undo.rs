@@ -1,5 +1,7 @@
 //! Undo of one chat run. The folder is stored before and after the run in a private git repository under the data folder
 //! (never the project's own), byte for byte, and only files still as the run left them are put back.
+//! A folder that is not a repository itself but holds repositories (its direct subfolders with a `.git`) is handled per
+//! repository: each one is stored and restored on its own, and the pair of snapshots is one `name<TAB>tree` line per repository.
 use crate::core::process::{configure_hidden, git_output, run_with_timeout};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -31,7 +33,8 @@ struct Shadow {
 }
 
 impl Shadow {
-    /// `None` outside a git work tree: undo is not offered there, so a home or drive folder is never copied.
+    /// `None` outside a git work tree: undo is not offered there, so a home or drive folder is never copied
+    /// (only repositories directly below it are, see `capture_nested`).
     /// shortcut: the store only grows (one per folder, never pruned), add a cleanup if its size becomes a problem.
     async fn open(config_path: &Path, folder: &Path) -> Result<Option<Self>> {
         let top = git_output(folder, &["rev-parse", "--show-toplevel"]).await?;
@@ -93,8 +96,20 @@ impl Shadow {
     }
 }
 
-/// The folder as it is now, or `None` when undo cannot be offered (not git, or git failed: logged).
+/// Most repositories taken from one non-repository folder; the rest are left out of undo.
+const MAX_NESTED_REPOS: usize = 24;
+
+/// The folder as it is now, or `None` when undo cannot be offered (no git in it or directly below it, or git failed: logged).
 pub async fn capture(config_path: &Path, folder: &Path) -> Option<String> {
+    match capture_repo(config_path, folder).await {
+        Some(Some(tree)) => Some(tree),
+        Some(None) => capture_nested(config_path, folder).await,
+        None => None,
+    }
+}
+
+/// `Some(None)` when the folder is not inside a git work tree, `None` when git failed (logged).
+async fn capture_repo(config_path: &Path, folder: &Path) -> Option<Option<String>> {
     let tree = async {
         match Shadow::open(config_path, folder).await? {
             Some(shadow) => shadow.tree().await.map(Some),
@@ -102,10 +117,51 @@ pub async fn capture(config_path: &Path, folder: &Path) -> Option<String> {
         }
     };
     let tree: Result<Option<String>> = tree.await;
-    tree.unwrap_or_else(|error| {
-        eprintln!("Could not capture the folder for undo: {error:#}");
-        None
-    })
+    match tree {
+        Ok(tree) => Some(tree),
+        Err(error) => {
+            eprintln!("Could not capture {} for undo: {error:#}", folder.display());
+            None
+        }
+    }
+}
+
+/// A name that is one folder, never a path out of the parent.
+fn is_plain_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\t', '\n', '\r'])
+}
+
+/// One `name<TAB>tree` line per direct subfolder that is a git repository, or `None` when there is none.
+async fn capture_nested(config_path: &Path, folder: &Path) -> Option<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir() && entry.path().join(".git").exists())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_plain_name(name))
+        .collect();
+    names.sort();
+    names.truncate(MAX_NESTED_REPOS);
+    let mut lines = Vec::new();
+    for name in names {
+        if let Some(Some(tree)) = capture_repo(config_path, &folder.join(&name)).await {
+            lines.push(format!("{name}\t{tree}"));
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The repositories of a snapshot made by `capture_nested`, or `None` when it is a single tree id.
+fn parse_nested(snapshot: &str) -> Option<std::collections::BTreeMap<&str, &str>> {
+    let mut repos = std::collections::BTreeMap::new();
+    for line in snapshot.lines() {
+        let (name, tree) = line.split_once('\t')?;
+        if !is_plain_name(name) || !is_object_id(tree) {
+            return None;
+        }
+        repos.insert(name, tree);
+    }
+    (!repos.is_empty()).then_some(repos)
 }
 
 fn is_object_id(id: &str) -> bool {
@@ -114,6 +170,29 @@ fn is_object_id(id: &str) -> bool {
 
 /// Puts back what the run changed. A file that no longer matches what the run left is never touched.
 pub async fn restore(config_path: &Path, folder: &Path, undo: &Undo) -> Result<Restored> {
+    let (Some(before), Some(after)) = (parse_nested(&undo.before), parse_nested(&undo.after)) else {
+        return restore_repo(config_path, folder, undo).await;
+    };
+    let mut report = Restored::default();
+    for (name, before) in before {
+        // A repository that is new or gone since the run has no pair to compare.
+        let Some(after) = after.get(name).filter(|after| **after != before) else { continue };
+        let part = Undo { before: before.to_owned(), after: (*after).to_owned() };
+        match restore_repo(config_path, &folder.join(name), &part).await {
+            Ok(part) => {
+                report.restored.extend(part.restored.into_iter().map(|path| format!("{name}/{path}")));
+                report.skipped.extend(part.skipped.into_iter().map(|path| format!("{name}/{path}")));
+            }
+            Err(error) => {
+                eprintln!("Could not undo {name}: {error:#}");
+                report.skipped.push(format!("{name}/"));
+            }
+        }
+    }
+    Ok(report)
+}
+
+async fn restore_repo(config_path: &Path, folder: &Path, undo: &Undo) -> Result<Restored> {
     if !is_object_id(&undo.before) || !is_object_id(&undo.after) {
         bail!("Dữ liệu hoàn tác không hợp lệ");
     }
@@ -217,6 +296,36 @@ mod tests {
         let objects = git_output(&folder, &["count-objects"]).await.unwrap();
         assert!(String::from_utf8_lossy(&objects.stdout).starts_with("0 objects"));
         // git marks object files read-only, which Windows refuses to delete: leaving the temp folder is fine.
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_not_a_repository_is_undone_per_repository_below_it() {
+        let root = std::env::temp_dir().join(format!("mutis-undo-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("workspace");
+        std::fs::create_dir_all(folder.join("plain")).unwrap();
+        let folder = crate::core::text::strip_verbatim(folder.canonicalize().unwrap());
+        for name in ["api", "web"] {
+            std::fs::create_dir_all(folder.join(name)).unwrap();
+            assert!(git_output(&folder.join(name), &["init", "-q"]).await.unwrap().status.success());
+            std::fs::write(folder.join(name).join("a.txt"), "one").unwrap();
+        }
+        std::fs::write(folder.join("plain").join("b.txt"), "not in a repository").unwrap();
+        let config = root.join("config.json");
+        let before = capture(&config, &folder).await.unwrap();
+        assert_eq!(before.lines().count(), 2);
+
+        std::fs::write(folder.join("api").join("a.txt"), "two").unwrap();
+        std::fs::write(folder.join("web").join("new.txt"), "new").unwrap();
+        std::fs::write(folder.join("plain").join("b.txt"), "changed").unwrap();
+        let undo = Undo { before, after: capture(&config, &folder).await.unwrap() };
+        std::fs::write(folder.join("web").join("a.txt"), "user edit").unwrap();
+
+        let report = restore(&config, &folder, &undo).await.unwrap();
+        assert_eq!(report.restored, ["api/a.txt", "web/new.txt"]);
+        assert_eq!(std::fs::read_to_string(folder.join("api").join("a.txt")).unwrap(), "one");
+        assert!(!folder.join("web").join("new.txt").exists());
+        assert_eq!(std::fs::read_to_string(folder.join("plain").join("b.txt")).unwrap(), "changed");
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -12,6 +12,7 @@ pub mod preview;
 pub mod project_guides;
 pub mod report_unfinished;
 pub mod stay_in_folder;
+pub mod task_list;
 pub mod test_before_done;
 pub mod utf8;
 pub mod write_tests;
@@ -42,9 +43,10 @@ pub fn first_request_rules(indexed: bool, synced: bool) -> String {
         _ => " The app tried to build it and could not; tell the user.",
     };
     format!(
-        "{}\n{}\nStatus checked by the MutiS app itself (not stated by the user; no need to run a command to check again): the project {status} a .codegraph folder.{freshness}\n{}\n{}",
+        "{}\n{}\n{}\nStatus checked by the MutiS app itself (not stated by the user; no need to run a command to check again): the project {status} a .codegraph folder.{freshness}\n{}\n{}",
         codegraph::RULE,
         test_before_done::RULE,
+        task_list::RULE,
         stay_in_folder::RULE,
         preview::RULE
     )

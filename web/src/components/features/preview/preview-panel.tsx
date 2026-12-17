@@ -24,6 +24,8 @@ const DEFAULT_WIDTH = 560;
 const KEY_STEP = 24;
 const ZOOM_KEY = "ai-hub-preview-zoom";
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+// Consecutive "not running" polls (~3s each) before the server counts as really down and the frame reloads on the next up.
+const DOWN_POLLS_BEFORE_RELOAD = 3;
 
 const PickedSchema = z.object({ url: z.string(), selector: z.string(), text: z.string(), css: z.record(z.string(), z.string()), html: z.string() });
 const PreviewProxySchema = z.object({ port: z.number().int().min(1).max(65535) });
@@ -58,17 +60,34 @@ function ServerStatus({ address, folder, dev, onUp }: { address: URL | null; fol
     queryFn: ({ signal }) => own && managed ? devApi.previewServer(signal) : devApi.localPreviewStatus(port, host ?? "localhost", signal),
     refetchInterval: 3000,
   });
+  const running = server.isError ? undefined : server.data?.running;
+  const updatedAt = server.dataUpdatedAt;
+  const downPolls = useRef(0);
+  const countedAt = useRef(0);
+  const wasDown = useRef(false);
   const run = useMutation({
     mutationFn: (action: "start" | "stop") => devApi.previewServerAction(action, own ? undefined : { port, folder }),
-    onSuccess: data => client.setQueryData(own ? ["preview-server"] : ["preview-server", host, port], data),
+    onSuccess: data => {
+      client.setQueryData(own ? ["preview-server"] : ["preview-server", host, port], data);
+      // Stopping, or starting a stopped server, is deliberate: the next up must reload the frame.
+      wasDown.current = true;
+    },
     onError: error => notify(error instanceof Error ? error.message : t.invalid),
   });
-  const running = server.isError ? undefined : server.data?.running;
-  const previous = useRef<boolean | undefined>(undefined);
   useEffect(() => {
-    if (running === true && previous.current === false) onUp();
-    previous.current = running;
-  }, [running, onUp]);
+    if (running === undefined) return;
+    if (running) {
+      if (wasDown.current) onUp();
+      wasDown.current = false;
+      downPolls.current = 0;
+      return;
+    }
+    // One count per poll result, not per render.
+    if (countedAt.current === updatedAt) return;
+    countedAt.current = updatedAt;
+    downPolls.current += 1;
+    if (downPolls.current >= DOWN_POLLS_BEFORE_RELOAD) wasDown.current = true;
+  }, [running, updatedAt, onUp]);
   if (!managed && !host) return null;
   const owned = server.data?.owned === true;
   const canStop = owned || running === true;

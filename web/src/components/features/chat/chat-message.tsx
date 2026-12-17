@@ -13,6 +13,7 @@ import { AttachmentCard } from "./attachment-card";
 import { ChatActivity } from "./activity/chat-activity";
 import { FileChanges } from "./file_changes/file-changes";
 import { TaskBoardView } from "./task_board/task-board";
+import { splitTaskBlock } from "@/lib/task-block";
 import { CheckBoard } from "./check_board/check-board";
 import { chatPetState } from "@/lib/chat-pet-state";
 import { modelDisplayLabel } from "@/lib/model-display-label";
@@ -84,6 +85,8 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     const split = splitImportedFileText(message.content);
     return { ...split, ...splitPreviewSelectionText(stripDevChatPreamble(split.text)) };
   }, [user, message.content]);
+  /** Single-model chats: the board comes from the task list the model wrote itself (MutiS replies carry their own). */
+  const own = useMemo(() => user ? null : splitTaskBlock(message.content, !streaming), [user, message.content, streaming]);
   /** DeepSeek token logs already live inside the collapsed activity disclosure, so they are not repeated here. */
   const tokenLine = message.provider === "deepseek" ? undefined : message.logs.filter((line) => /token|usage|chi phí/i.test(line)).at(-1);
   return <article className={styles.message} data-user={user} data-streaming={streaming}>
@@ -105,7 +108,8 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}
       </section>}
       {imported.text.trim() && <CopyMessageButton text={imported.text} />}
-    </> : <AiMessageText chatId={chatId} content={message.content} streaming={streaming} hideQuestion={hideQuestion} />}
+    </> : <AiMessageText chatId={chatId} content={own?.text ?? message.content} streaming={streaming} hideQuestion={hideQuestion} />}
+    {own && !message.tasks?.length && own.tasks.length > 0 && <div className={styles.archivedTaskBoard}><TaskBoardView tasks={own.tasks} /></div>}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
       {message.attachments.map(attachment => {
         const docKind = attachment.mime === PDF_MIME ? "pdf" : attachment.mime === DOCX_MIME ? "docx" : null;

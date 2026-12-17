@@ -34,3 +34,8 @@ fn first_request_rules_reports_a_missing_index_after_a_failed_build() {
     assert!(rules.contains("DOES NOT HAVE"));
     assert!(rules.contains("could not; tell the user"));
 }
+
+#[test]
+fn first_request_rules_ask_for_a_task_list() {
+    assert!(first_request_rules(true, true).contains("mutis-tasks"));
+}

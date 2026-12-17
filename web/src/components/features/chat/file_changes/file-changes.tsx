@@ -4,7 +4,7 @@ import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
 import type { ChatMessage } from "@/schema/chat.schema";
 import { chatText } from "@/text/chat";
-import { DiffPanel, parseDiff, registerDiffPanel } from "./diff-panel";
+import { DiffPanel, parseDiff, registerDiffPanel, type DiffSection } from "./diff-panel";
 import styles from "./file-changes.module.css";
 
 type FileEntry = ChatMessage["files"][number];
@@ -25,7 +25,25 @@ function SummaryCounts({ added, removed, className }: Pick<FileEntry, "added" | 
   </span>;
 }
 
-export function FileChanges({ files, diff, onUndo }: { files: FileEntry[]; diff: string; onUndo?: () => Promise<void> }) {
+/** Files listed from the diff itself, for runs with no recorded file list (the folder is not a git repo, so only the source's own diff exists). */
+function filesFromDiff(sections: DiffSection[]): FileEntry[] {
+  const seen = new Set<string>();
+  const list: FileEntry[] = [];
+  for (const section of sections) {
+    if (!section.path || seen.has(section.path)) continue;
+    seen.add(section.path);
+    const status = section.header.some(line => /^new file mode/.test(line) || line === "--- /dev/null") ? "added"
+      : section.header.some(line => /^deleted file mode/.test(line) || line === "+++ /dev/null") ? "deleted" : "modified";
+    list.push({
+      path: section.path, status,
+      added: section.lines.filter(line => line.kind === "add").length,
+      removed: section.lines.filter(line => line.kind === "del").length,
+    });
+  }
+  return list;
+}
+
+export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntry[]; diff: string; onUndo?: () => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
   const [undoing, setUndoing] = useState(false);
   async function undo() {
@@ -39,6 +57,7 @@ export function FileChanges({ files, diff, onUndo }: { files: FileEntry[]; diff:
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const sections = useMemo(() => parseDiff(diff), [diff]);
+  const files = useMemo(() => recorded.length ? recorded : filesFromDiff(sections), [recorded, sections]);
   const fileGroups = useMemo(() => {
     const groups = new Map<string, { file: FileEntry; name: string }[]>();
     for (const file of files) {

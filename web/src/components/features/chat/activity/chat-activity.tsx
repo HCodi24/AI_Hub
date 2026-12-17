@@ -14,6 +14,8 @@ const FAILURE = /^(?:MCP .* không dùng được|CodeGraph không dùng đượ
 
 const MCP = /^MCP (\S+) › (.+)$/;
 
+const TOKEN = /^Token:/;
+
 /** A log that reads a SKILL.md of MutiS's built-in or shared store (not a skill file of the project). */
 const SKILL = /(?:builtin-skills|(?:ai-hub|data)[\\/]+skills)[\\/]+([\w-]+)[\\/]+SKILL\.md/i;
 
@@ -54,7 +56,15 @@ function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: R
 
 /** `provider` stays accepted for compatibility; `running` shows the latest log beside the count while the reply streams. */
 export function ChatActivity({ logs, running }: { logs: string[]; provider?: string; running?: boolean }) {
-  const entries = logs.map(text => ({ text, ...describeLog(text) }));
+  // Codex reports usage after every model call: show those lines as one entry (the last report, with the call count) that opens to all of them.
+  const tokenLogs = logs.filter(text => TOKEN.test(text));
+  const lastToken = logs.findLastIndex(text => TOKEN.test(text));
+  const entries = logs.flatMap((text, index) => {
+    const entry = { text, ...describeLog(text) };
+    if (tokenLogs.length < 2 || !TOKEN.test(text)) return [entry];
+    if (index !== lastToken) return [];
+    return [{ ...entry, text: tokenLogs.join("\n"), label: `${text.split(/\r?\n/)[0]} · ${chatText.tokenCalls(tokenLogs.length)}` }];
+  });
   // A failed MCP start or tool call opens the list by itself so the failure is not hidden.
   const failed = logs.some(text => FAILURE.test(text));
   const latest = running ? entries[entries.length - 1] : undefined;
