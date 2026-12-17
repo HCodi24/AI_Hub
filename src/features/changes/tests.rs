@@ -92,3 +92,51 @@ fn reports_only_files_that_changed_during_the_run() {
         ]
     );
 }
+
+#[tokio::test]
+async fn snapshot_and_diff_of_cover_nested_git_repos() {
+    let parent = std::env::temp_dir().join(format!("changes-nested-{}", uuid::Uuid::new_v4()));
+    let fe = parent.join("fe");
+    let be = parent.join("be");
+    let notes = parent.join("notes");
+    std::fs::create_dir_all(&fe).unwrap();
+    std::fs::create_dir_all(&be).unwrap();
+    std::fs::create_dir_all(&notes).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+    };
+    for (repo, file, body) in [(&fe, "app.txt", "one\n"), (&be, "old.txt", "bye\n")] {
+        git(repo, &["init", "-q"]);
+        std::fs::write(repo.join(file), body).unwrap();
+        git(repo, &["add", file]);
+        git(repo, &["-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base"]);
+    }
+    std::fs::write(notes.join("plain.txt"), "before\n").unwrap();
+
+    let before = snapshot(&parent).await;
+    std::fs::write(fe.join("app.txt"), "two\nthree\n").unwrap();
+    std::fs::write(fe.join("new.txt"), "added\n").unwrap();
+    std::fs::remove_file(be.join("old.txt")).unwrap();
+    std::fs::write(notes.join("plain.txt"), "after\n").unwrap();
+    let after = snapshot(&parent).await;
+
+    let changed = changes(&before, &after);
+    assert_eq!(
+        changed,
+        vec![
+            FileChange { path: "be/old.txt".into(), added: 0, removed: 1, status: "deleted".into() },
+            FileChange { path: "fe/app.txt".into(), added: 2, removed: 1, status: "modified".into() },
+            FileChange { path: "fe/new.txt".into(), added: 1, removed: 0, status: "added".into() },
+        ]
+    );
+
+    let diff = diff_of(&parent, &changed).await;
+    assert!(diff.contains("--- a/be/old.txt") && diff.contains("+++ /dev/null") && diff.contains("-bye"), "{diff}");
+    assert!(diff.contains("+++ b/fe/app.txt") && diff.contains("-one") && diff.contains("+two"), "{diff}");
+    assert!(diff.contains("+++ b/fe/new.txt") && diff.contains("+added"), "{diff}");
+    let (_, mismatched) = reconcile_sections(&diff, &changed);
+    assert!(mismatched.is_empty(), "mismatched={mismatched:?}\ndiff={diff}");
+
+    let _ = std::fs::remove_dir_all(&parent);
+}

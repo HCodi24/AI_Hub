@@ -18,60 +18,118 @@ fn modified() -> String { "modified".into() }
 // Counts and existence at the time of the snapshot.
 pub type Snapshot = BTreeMap<String, (usize, usize, bool)>;
 
-/// Uncommitted +/- lines per file (tracked and untracked). Empty outside a git repo.
-/// shortcut: runs in the same folder at the same time are not told apart, split per chat if that matters.
-pub async fn snapshot(folder: &Path) -> Snapshot {
-    let mut map = Snapshot::new();
+async fn is_git_repo(folder: &Path) -> bool {
+    git_output(folder, &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .is_ok_and(|out| out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true")
+}
+
+/// Uncommitted +/- lines per file (tracked and untracked) for one git repo, optionally prefixed with `<repo>/`.
+async fn snapshot_repo(repo: &Path, prefix: Option<&str>, map: &mut Snapshot) {
+    let key = |path: &str| match prefix {
+        Some(name) => format!("{name}/{path}"),
+        None => path.to_owned(),
+    };
     let args = ["-c", "core.quotepath=off"];
-    let tracked = git_output(folder, &[&args[..], &["diff", "--numstat", "--no-renames", "HEAD"]].concat()).await;
-    let Ok(out) = tracked else { return map };
+    let tracked = git_output(repo, &[&args[..], &["diff", "--numstat", "--no-renames", "HEAD"]].concat()).await;
+    let Ok(out) = tracked else { return };
     if !out.status.success() {
-        return map;
+        return;
     }
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let mut part = line.splitn(3, '\t');
         if let (Some(a), Some(r), Some(path)) = (part.next(), part.next(), part.next()) {
             // Binary files report "-"; count them as 0 lines but still list them.
-            map.insert(path.to_owned(), (a.parse().unwrap_or(0), r.parse().unwrap_or(0), folder.join(path).exists()));
+            map.insert(key(path), (a.parse().unwrap_or(0), r.parse().unwrap_or(0), repo.join(path).exists()));
         }
     }
-    if let Ok(out) = git_output(folder, &[&args[..], &["ls-files", "--others", "--exclude-standard"]].concat()).await {
+    if let Ok(out) = git_output(repo, &[&args[..], &["ls-files", "--others", "--exclude-standard"]].concat()).await {
         for path in String::from_utf8_lossy(&out.stdout).lines() {
-            let lines = std::fs::read_to_string(folder.join(path)).map_or(0, |text| text.lines().count());
-            map.insert(path.to_owned(), (lines, 0, true));
+            let lines = std::fs::read_to_string(repo.join(path)).map_or(0, |text| text.lines().count());
+            map.insert(key(path), (lines, 0, true));
         }
     }
     // Include unchanged tracked files so creation is distinguishable from editing.
-    if let Ok(out) = git_output(folder, &[&args[..], &["ls-files"]].concat()).await {
+    if let Ok(out) = git_output(repo, &[&args[..], &["ls-files"]].concat()).await {
         for path in String::from_utf8_lossy(&out.stdout).lines() {
-            map.entry(path.to_owned()).or_insert((0, 0, folder.join(path).exists()));
+            map.entry(key(path)).or_insert((0, 0, repo.join(path).exists()));
         }
+    }
+}
+
+/// Uncommitted +/- lines per file (tracked and untracked). Outside a git repo, scans direct subfolders that have `.git`.
+/// shortcut: runs in the same folder at the same time are not told apart, split per chat if that matters.
+pub async fn snapshot(folder: &Path) -> Snapshot {
+    let mut map = Snapshot::new();
+    if is_git_repo(folder).await {
+        snapshot_repo(folder, None, &mut map).await;
+        return map;
+    }
+    for name in undo::nested_repo_names(folder) {
+        snapshot_repo(&folder.join(&name), Some(&name), &mut map).await;
     }
     map
 }
 
-/// The git diff of the changed files, for sources that do not send their own (Claude CLI, Antigravity): the working tree against HEAD,
-/// with each new untracked file as an addition. shortcut: it also holds edits made before the run in the same files, and is cut at
-/// `MAX_DIFF` characters; keep per-run content snapshots if exact per-run diffs matter.
-pub async fn diff_of(folder: &Path, files: &[FileChange]) -> String {
-    const MAX_DIFF: usize = 200_000;
-    let untracked: std::collections::BTreeSet<String> = match git_output(folder, &["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"]).await {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect(),
-        Err(_) => return String::new(),
+async fn diff_of_repo(repo: &Path, paths: &[&str], prefix: Option<&str>, diff: &mut String) {
+    let untracked: BTreeSet<String> = match git_output(repo, &["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"]).await {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect(),
+        _ => return,
     };
-    let tracked: Vec<&str> = files.iter().map(|f| f.path.as_str()).filter(|p| !untracked.contains(*p)).collect();
-    let mut diff = String::new();
+    let src_prefix = prefix.map(|name| format!("--src-prefix=a/{name}/"));
+    let dst_prefix = prefix.map(|name| format!("--dst-prefix=b/{name}/"));
+    let tracked: Vec<&str> = paths.iter().copied().filter(|p| !untracked.contains(*p)).collect();
     if !tracked.is_empty() {
-        let mut args = vec!["-c", "core.quotepath=off", "diff", "--no-color", "--no-renames", "HEAD", "--"];
+        let mut args = vec!["-c", "core.quotepath=off", "diff", "--no-color", "--no-renames"];
+        if let (Some(src), Some(dst)) = (src_prefix.as_deref(), dst_prefix.as_deref()) {
+            args.push(src);
+            args.push(dst);
+        }
+        args.extend(["HEAD", "--"]);
         args.extend(tracked);
-        if let Ok(out) = git_output(folder, &args).await {
+        if let Ok(out) = git_output(repo, &args).await {
             diff.push_str(&String::from_utf8_lossy(&out.stdout));
         }
     }
-    for file in files.iter().filter(|f| untracked.contains(&f.path)) {
+    for path in paths.iter().copied().filter(|p| untracked.contains(*p)) {
         // `--no-index` exits with 1 when the files differ; only its output matters.
-        if let Ok(out) = git_output(folder, &["-c", "core.quotepath=off", "diff", "--no-color", "--no-index", "--", "/dev/null", &file.path]).await {
+        let mut args = vec!["-c", "core.quotepath=off", "diff", "--no-color", "--no-index"];
+        if let (Some(src), Some(dst)) = (src_prefix.as_deref(), dst_prefix.as_deref()) {
+            args.push(src);
+            args.push(dst);
+        }
+        args.extend(["--", "/dev/null", path]);
+        if let Ok(out) = git_output(repo, &args).await {
             diff.push_str(&String::from_utf8_lossy(&out.stdout));
+        }
+    }
+}
+
+/// The git diff of the changed files, for sources that do not send their own (Claude CLI, Antigravity): the working tree against HEAD,
+/// with each new untracked file as an addition. Outside a git repo, resolves `<repo>/<path>` against direct `.git` subfolders.
+/// shortcut: it also holds edits made before the run in the same files, and is cut at
+/// `MAX_DIFF` characters; keep per-run content snapshots if exact per-run diffs matter.
+pub async fn diff_of(folder: &Path, files: &[FileChange]) -> String {
+    const MAX_DIFF: usize = 200_000;
+    let mut diff = String::new();
+    if is_git_repo(folder).await {
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        diff_of_repo(folder, &paths, None, &mut diff).await;
+        return diff.chars().take(MAX_DIFF).collect();
+    }
+    let normalized: Vec<String> = files.iter().map(|f| f.path.replace('\\', "/")).collect();
+    let mut by_repo: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for path in &normalized {
+        if let Some((repo, rel)) = path.split_once('/') {
+            if undo::is_plain_name(repo) && !rel.is_empty() && folder.join(repo).join(".git").exists() {
+                by_repo.entry(repo).or_default().push(rel);
+            }
+        }
+    }
+    for (repo, paths) in by_repo {
+        diff_of_repo(&folder.join(repo), &paths, Some(repo), &mut diff).await;
+        if diff.len() >= MAX_DIFF {
+            break;
         }
     }
     diff.chars().take(MAX_DIFF).collect()

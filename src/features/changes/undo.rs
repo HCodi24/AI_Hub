@@ -127,14 +127,14 @@ async fn capture_repo(config_path: &Path, folder: &Path) -> Option<Option<String
 }
 
 /// A name that is one folder, never a path out of the parent.
-fn is_plain_name(name: &str) -> bool {
+pub(super) fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\t', '\n', '\r'])
 }
 
-/// One `name<TAB>tree` line per direct subfolder that is a git repository, or `None` when there is none.
-async fn capture_nested(config_path: &Path, folder: &Path) -> Option<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
-        .ok()?
+/// Direct subfolders of `folder` that contain a `.git` entry, sorted and capped at `MAX_NESTED_REPOS`.
+pub(super) fn nested_repo_names(folder: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut names: Vec<String> = entries
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.path().is_dir() && entry.path().join(".git").exists())
         .filter_map(|entry| entry.file_name().into_string().ok())
@@ -142,6 +142,15 @@ async fn capture_nested(config_path: &Path, folder: &Path) -> Option<String> {
         .collect();
     names.sort();
     names.truncate(MAX_NESTED_REPOS);
+    names
+}
+
+/// One `name<TAB>tree` line per direct subfolder that is a git repository, or `None` when there is none.
+async fn capture_nested(config_path: &Path, folder: &Path) -> Option<String> {
+    let names = nested_repo_names(folder);
+    if names.is_empty() {
+        return None;
+    }
     let mut lines = Vec::new();
     for name in names {
         if let Some(Some(tree)) = capture_repo(config_path, &folder.join(&name)).await {

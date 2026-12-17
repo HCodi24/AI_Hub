@@ -6,6 +6,7 @@ import { setCompanionPerch } from "@/components/features/settings/pet/companion/
 import { PetAvatar } from "@/components/features/settings/pet/sprite/pet-avatar";
 import { usePetId } from "@/components/features/settings/pet/sprite/use-pet-id";
 import { kindFromModel } from "@/lib/pet-choice";
+import { modelDisplayLabel } from "@/lib/model-display-label";
 import type { PetState } from "@/lib/chat-pet-state";
 import { useChatStore } from "../chat-store";
 import styles from "./task-board.module.css";
@@ -30,13 +31,15 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
   const Icon = ICONS[task.state as keyof typeof ICONS] ?? Circle;
   const model = task.model?.trim() || undefined;
   const checkerModel = task.checker_model?.trim() || undefined;
+  const modelLabel = model ? modelDisplayLabel(model, task.kind?.trim() || undefined) : undefined;
+  const checkerModelLabel = checkerModel ? modelDisplayLabel(checkerModel, task.checker_kind?.trim() || undefined) : undefined;
   const checking = task.state === "checking";
   const petModel = (checking ? checkerModel || model : model) ?? "";
   // The server names the source; rows saved before it did only have a model to guess from.
   const petProvider = (checking ? task.checker_kind || task.kind : task.kind)?.trim() || kindFromModel(petModel);
   const hasPet = Boolean(usePetId(petProvider, petModel));
-  const actor = hasPet ? undefined : who(task.actor?.trim() || undefined, model);
-  const checker = hasPet ? undefined : who(task.checker?.trim() || undefined, checkerModel);
+  const actor = hasPet ? undefined : who(task.actor?.trim() || undefined, modelLabel);
+  const checker = hasPet ? undefined : who(task.checker?.trim() || undefined, checkerModelLabel);
   const state = t.states[task.state as keyof typeof t.states] ?? task.state;
   const action = actor && BUSY.has(task.state) ? `${actor} ${state.charAt(0).toLowerCase()}${state.slice(1)}` : state;
   const check = task.check?.trim();
@@ -44,7 +47,7 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
   const ReasonChevron = open ? ChevronUp : ChevronDown;
   const reasonLabel = open ? t.hideReason : t.showReason;
   const showAction = task.state !== "done" || !check;
-  const modelDetails = [model && `${t.model}: ${model}`, checkerModel && `${t.checkerModel}: ${checkerModel}`].filter(Boolean).join(" · ");
+  const modelDetails = [modelLabel && `${t.model}: ${modelLabel}`, checkerModelLabel && `${t.checkerModel}: ${checkerModelLabel}`].filter(Boolean).join(" · ");
   return <li data-state={task.state} data-companion-perch={perch ? "true" : undefined}>
     <Icon size={16} aria-hidden="true" className={BUSY.has(task.state) ? "spin" : undefined} />
     <span className={styles.name} data-companion-text="true">{task.title}</span>
