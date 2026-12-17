@@ -1,4 +1,73 @@
-.card { list-style: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow-edge); }
-.row, .backgroundRow, .transparencyRow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; padding: var(--space-3) var(--space-4); color: var(--text); }
-.card > li + li { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
-.backgroundRow, .transparencyRow { flex-wrap: wrap; }
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.lead {
+  margin: 0;
+  font-size: var(--font-13);
+  color: var(--muted);
+}
+
+.card {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
+}
+
+.row,
+.modeRow,
+.backgroundRow,
+.transparencyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rowTitle {
+  font-size: var(--font-14);
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.rowDesc {
+  margin: 0;
+  font-size: var(--font-12);
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.card > li + li {
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.backgroundRow,
+.transparencyRow {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .row,
+  .modeRow {
+    flex-wrap: wrap;
+  }
+}

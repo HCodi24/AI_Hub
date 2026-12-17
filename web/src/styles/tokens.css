@@ -1,5 +1,5 @@
 /* WCAG sRGB relative luminance, (Llighter + .05)/(Ldarker + .05).
- * dark: foreground/background 17.06:1; foreground/card 14.98:1; foreground/muted 12.77:1; foreground/surface-raised 13.73:1; foreground/code 16.47:1; muted-foreground/background 8.59:1; muted-foreground/card 7.54:1; muted-foreground/muted 6.43:1; muted-foreground/surface-raised 6.91:1; muted-foreground/code 8.29:1.
+ * dark (neutral black): foreground/background 18.16:1; foreground/card 17.18:1; foreground/muted 14.59:1; foreground/surface-raised 15.96:1; foreground/code 16.90:1; muted-foreground/background 7.85:1; muted-foreground/card 7.43:1; muted-foreground/muted 6.31:1; muted-foreground/surface-raised 6.90:1; muted-foreground/code 7.30:1.
  * light: foreground/background 21:1; foreground/muted 18.8:1; foreground/code 19.3:1; muted-foreground/background 6.69:1; muted-foreground/muted 5.97:1; muted-foreground/code 6.13:1; link/background 5.17:1.
  * Light borders are an 8% hairline; cards and inputs add --shadow-edge, a faint 1px line under the edge (none in dark).
  */
@@ -8,9 +8,9 @@
   --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-12: 48px;
   --radius-xs: 6px; --radius-small: 8px; --radius: 12px;
   --titlebar-height: 40px; /* desktop window title strip (window-controls) */
-  --shadow-1: 0 1px 2px #02061726;
-  --shadow-2: 0 4px 12px #02061733;
-  --shadow-3: 0 12px 32px #0206174d;
+  --shadow-1: 0 1px 2px #00000033;
+  --shadow-2: 0 4px 12px #0000004d;
+  --shadow-3: 0 12px 32px #00000066;
   --shadow: var(--shadow-2);
   --duration-fast: 150ms; --duration-normal: 200ms; --duration-slow: 250ms;
   --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-in-out: cubic-bezier(.4, 0, .2, 1);
@@ -30,40 +30,40 @@
   color-scheme: dark;
 }
 :root {
-  --color-background: #0f172a;
-  --color-foreground: #f8fafc;
-  --color-card: #1b2336;
-  --color-card-foreground: #f8fafc;
-  --color-muted: #272f42;
-  --color-muted-foreground: #a8b5c8;
-  --color-border: #526177;
-  --color-primary: #334155;
+  --color-background: #0a0a0a;
+  --color-foreground: #f5f5f5;
+  --color-card: #121212;
+  --color-card-foreground: #f5f5f5;
+  --color-muted: #222222;
+  --color-muted-foreground: #a3a3a3;
+  --color-border: #ffffff22;
+  --color-primary: #2a2a2a;
   --color-on-primary: #ffffff;
   --color-accent: #22c55e;
-  --color-on-accent: #0f172a;
+  --color-on-accent: #0a0a0a;
   --color-link: #22c55e;
   --color-focus: #22c55e;
   --color-success: #22c55e;
   --shadow-edge: 0 0 #0000;
   --color-destructive: #ff9aab;
-  --color-on-destructive: #0f172a;
+  --color-on-destructive: #0a0a0a;
   --color-warning: #f5cb78;
   --color-info: #a8c7ff;
-  --color-ring: #c7ddff;
-  --color-surface-raised: #202a3e;
-  --color-overlay: #020617b8;
-  --color-selection: #334d70;
-  --color-danger-bg: #3a2433;
-  --color-green-bg: #173b2e;
-  --color-code: #121b2c;
+  --color-ring: #d4d4d4;
+  --color-surface-raised: #1a1a1a;
+  --color-overlay: #000000b8;
+  --color-selection: #3a3a3a;
+  --color-danger-bg: #2f1a1f;
+  --color-green-bg: #122b1f;
+  --color-code: #141414;
   --color-syntax-keyword: #ffabb5;
   --color-syntax-string: #a5d6ff;
   --color-syntax-number: #d2a8ff;
   --segmented-track: color-mix(in srgb, var(--color-muted) 65%, var(--color-background));
   --segmented-border: color-mix(in srgb, var(--color-border) 65%, transparent);
-  --segmented-track-shadow: inset 0 1px 2px rgb(0 0 0 / 0.3);
-  --segmented-thumb: #334155;
-  --segmented-thumb-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.35);
+  --segmented-track-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45);
+  --segmented-thumb: #2c2c2c;
+  --segmented-thumb-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
   --segmented-hover: rgb(255 255 255 / 0.06);
   --segmented-accent: #818cf8;
 }
@@ -138,5 +138,12 @@
   --color-syntax-keyword: #a62032;
   --color-syntax-string: #164780;
   --color-syntax-number: #6e329c;
+  --segmented-track: #f1f3f6;
+  --segmented-border: rgb(0 0 0 / 0.08);
+  --segmented-track-shadow: inset 0 1px 2px rgb(0 0 0 / 0.05);
+  --segmented-thumb: #ffffff;
+  --segmented-thumb-shadow: 0 1px 3px rgb(0 0 0 / 0.1), 0 1px 1px rgb(0 0 0 / 0.05), inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --segmented-hover: rgb(0 0 0 / 0.04);
+  --segmented-accent: #4f46e5;
 }
 }

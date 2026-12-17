@@ -8,10 +8,16 @@ export default function Document() {
         var bg = localStorage.getItem('ai-hub-glass-bg');
         var tr = localStorage.getItem('ai-hub-glass-transparency');
         var th = localStorage.getItem('ai-hub-glass-thickness');
+        var customCss = localStorage.getItem('ai-hub-default-theme-css');
         var dataset = document.documentElement.dataset;
-        var systemTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-        dataset.theme = theme === 'glass' ? 'light' : theme === 'system' ? systemTheme : ['light', 'dark'].includes(theme) ? theme : 'dark';
+        dataset.theme = theme === 'glass' ? 'light' : ['light', 'dark', 'system'].includes(theme) ? theme : 'dark';
         dataset.style = theme === 'glass' ? 'glass' : ['default', 'glass'].includes(style) ? style : 'default';
+        if (customCss && customCss.indexOf(':root[data-style="default"]') === 0) {
+          var styleEl = document.createElement('style');
+          styleEl.id = 'mutis-default-theme';
+          styleEl.textContent = customCss;
+          document.head.appendChild(styleEl);
+        }
         if (bg && bg.indexOf('data:image/') === 0) {
           document.documentElement.style.setProperty('--glass-bg-image', 'url(' + JSON.stringify(bg) + ')');
         }

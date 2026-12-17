@@ -6,17 +6,20 @@ import { HorizonThemeToggle } from "./horizon-theme-toggle";
 import { applyStyle, isStyle, resolveSavedStyle } from "./style-control";
 
 type Theme = "light" | "dark";
+type StoredTheme = Theme | "system";
 
-function resolveTheme(value: unknown): Theme | undefined {
-  if (value === "light" || value === "dark") return value;
+function parseStoredTheme(value: unknown): StoredTheme | undefined {
+  if (value === "light" || value === "dark" || value === "system") return value;
   if (value === "glass") return "light";
-  if (value === "system") {
-    return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  }
   return undefined;
 }
 
-function apply(value: Theme) {
+function resolveEffective(value: StoredTheme): Theme {
+  if (value === "light" || value === "dark") return value;
+  return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function apply(value: StoredTheme) {
   document.documentElement.dataset.theme = value;
   // localStorage is only a cache so the first paint has no flash; the server file is the source of truth.
   try { localStorage.setItem("ai-hub-theme", value); } catch { /* Keep in-memory preference. */ }
@@ -32,21 +35,26 @@ export function ThemeControl({ compact = false }: { compact?: boolean } = {}) {
       if (current === "glass" && !root.dataset.style) {
         root.dataset.style = "glass";
       }
-      const initial = resolveTheme(current);
-      if (initial) {
-        setTheme(initial);
-        if (current === "glass" || current === "system") apply(initial);
+      const parsed = parseStoredTheme(current);
+      if (parsed) {
+        setTheme(resolveEffective(parsed));
+        if (current === "glass") apply(parsed);
       }
     };
     syncFromDom();
     const observer = new MutationObserver(syncFromDom);
     observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    media.addEventListener("change", syncFromDom);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener("change", syncFromDom);
+    };
   }, []);
   const { data } = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => configApi.get(signal) });
-  const saved = resolveTheme(data?.theme);
+  const saved = parseStoredTheme(data?.theme);
   const savedStyle = resolveSavedStyle(data);
-  useEffect(() => { if (saved) { setTheme(saved); apply(saved); } }, [saved]);
+  useEffect(() => { if (saved) { setTheme(resolveEffective(saved)); apply(saved); } }, [saved]);
   useEffect(() => {
     if (!savedStyle) return;
     const requested = new URLSearchParams(window.location.search).get("style");

@@ -17,6 +17,7 @@ import { AttachmentMenu } from "./box/attachment-menu";
 import { SendButton } from "./box/send-button";
 import { SkillSuggestions } from "./skill-suggestions";
 import { AttachmentCard } from "@/components/features/chat/attachment-card";
+import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { previewSelectionText } from "@/lib/preview-selection";
 import { folderName } from "@/lib/utils";
 import { MemoryPanel } from "@/components/features/memory/memory-panel";
@@ -100,11 +101,18 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
   const menuOpen = suggestions.length > 0;
   const activeIndex = Math.max(0, suggestions.indexOf(activeSkill ?? ""));
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const attached = useRef<Attachment[]>([]);
   const importing = useRef(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const updateAttachments = useCallback((next: Attachment[]) => { attached.current = next; setAttachments(next); }, []);
+  const previewItems = useMemo<LightboxItem[]>(() => attachments.flatMap<LightboxItem>(file => {
+    if (file.kind === "image") return [{ id: file.id, kind: "image", src: file.url, name: file.name || chatText.imagePreview.fallbackTitle }];
+    if (file.kind === "svg") return [{ id: file.id, kind: "svg", content: file.content, name: "SVG" }];
+    return [];
+  }), [attachments]);
+  const previewIndex = previewId ? previewItems.findIndex(item => item.id === previewId) : -1;
   const [recalled, setRecalled] = useState<{ label: string; text: string }[]>([]);
   const input = useRef<HTMLTextAreaElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
@@ -112,7 +120,7 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
   const pending = useRef(false);
   // Uploads are stored per chat id, so images picked for another chat no longer apply.
   const owner = useRef(chatId);
-  useEffect(() => { if (owner.current !== chatId) { owner.current = chatId; attached.current = []; setAttachments([]); setPreviewSelections([]); setDragging(false); } }, [chatId]);
+  useEffect(() => { if (owner.current !== chatId) { owner.current = chatId; attached.current = []; setAttachments([]); setPreviewId(null); setPreviewSelections([]); setDragging(false); } }, [chatId]);
   useEffect(() => {
     if (input.current) {
       input.current.style.height = "auto";
@@ -325,11 +333,17 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
       ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "text" ? undefined : file.kind} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
       : file.kind === "svg"
       ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
-        <span className={styles.svgArt} dangerouslySetInnerHTML={{ __html: markdownHtml(file.content) }} />
-        <button type="button" disabled={uploading} aria-label={chatText.removeFile + ": SVG"} onClick={() => updateAttachments(attached.current.filter(item => item.id !== file.id))}><X size={12} aria-hidden="true" /></button>
+        <button type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open("SVG")} onClick={() => setPreviewId(file.id)}>
+          <span className={styles.svgArt} dangerouslySetInnerHTML={{ __html: markdownHtml(file.content) }} />
+        </button>
+        <button type="button" className={styles.removeAttachment} disabled={uploading} aria-label={chatText.removeFile + ": SVG"} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></button>
       </span>
-      : <span key={file.id} title={file.name} data-companion-dodge-only="true"><img src={file.url} alt={file.name || chatText.attachments} />
-        <button type="button" disabled={uploading} aria-label={`${chatText.removeFile}: ${file.name}`} onClick={() => updateAttachments(attached.current.filter(item => item.id !== file.id))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
+      : <span key={file.id} className={styles.imagePreview} title={file.name} data-companion-dodge-only="true">
+        <button type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(file.name || chatText.attachments)} onClick={() => setPreviewId(file.id)}>
+          <img src={file.url} alt={file.name || chatText.attachments} />
+        </button>
+        <button type="button" className={styles.removeAttachment} disabled={uploading} aria-label={`${chatText.removeFile}: ${file.name}`} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></button>
+      </span>)}</div>}
     {menuOpen && <SkillSuggestions id={skillListId} names={suggestions} activeIndex={activeIndex} onSelect={selectSkill} />}
     <div data-glass="composer-box" className={styles.box}>
       <AttachmentMenu
@@ -420,6 +434,6 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
       ) : null} />
     </div>
     {(uploading || dragging) && <p className={styles.fileHint} role="status">{uploading ? chatText.importingFiles : chatText.dropFiles}</p>}
-  </form>{memory && <MemoryPanel folder={folder} close={() => setMemory(false)}
+  </form>{previewIndex >= 0 && <ImageLightbox items={previewItems} initialIndex={previewIndex} onClose={() => setPreviewId(null)} />}{memory && <MemoryPanel folder={folder} close={() => setMemory(false)}
     attach={(label, text) => setRecalled(current => [...current.filter(item => item.label !== label), { label, text }])} />}</>;
 }

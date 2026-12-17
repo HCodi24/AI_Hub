@@ -10,6 +10,7 @@ import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { stripDevChatPreamble } from "@/lib/dev-chat-preamble";
 import { useKnownSkills } from "@/lib/skill-tokens";
 import { AttachmentCard } from "./attachment-card";
+import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { ChatActivity } from "./activity/chat-activity";
 import { FileChanges } from "./file_changes/file-changes";
 import { TaskBoardView } from "./task_board/task-board";
@@ -76,6 +77,7 @@ function CopyMessageButton({ text }: { text: string }) {
 
 export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void }) {
   const user = message.role === "user";
+  const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   const knownSkills = useKnownSkills();
   /** Model identity comes only from this message: one chat can mix worker turns with different models. */
   const model = message.model.trim();
@@ -85,6 +87,13 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     const split = splitImportedFileText(message.content);
     return { ...split, ...splitPreviewSelectionText(stripDevChatPreamble(split.text)) };
   }, [user, message.content]);
+  const imageItems = useMemo<LightboxItem[]>(() => message.attachments.flatMap(attachment => {
+    if (attachment.mime === PDF_MIME || attachment.mime === DOCX_MIME) return [];
+    const ext = attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1];
+    const url = `/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${ext}`)}`;
+    return [{ id: attachment.id, kind: "image", src: url, name: attachment.name || chatText.attachments, externalUrl: url }];
+  }), [chatId, message.attachments]);
+  const previewImageIndex = previewImageId ? imageItems.findIndex(item => item.id === previewImageId) : -1;
   /** Single-model chats: the board comes from the task list the model wrote itself (MutiS replies carry their own). */
   const own = useMemo(() => user ? null : splitTaskBlock(message.content, !streaming), [user, message.content, streaming]);
   /** DeepSeek token logs already live inside the collapsed activity disclosure, so they are not repeated here. */
@@ -109,7 +118,6 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       </section>}
       {imported.text.trim() && <CopyMessageButton text={imported.text} />}
     </> : <AiMessageText chatId={chatId} content={own?.text ?? message.content} streaming={streaming} hideQuestion={hideQuestion} />}
-    {own && !message.tasks?.length && own.tasks.length > 0 && <div className={styles.archivedTaskBoard}><TaskBoardView tasks={own.tasks} /></div>}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
       {message.attachments.map(attachment => {
         const docKind = attachment.mime === PDF_MIME ? "pdf" : attachment.mime === DOCX_MIME ? "docx" : null;
@@ -118,7 +126,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
         const name = attachment.name || (docKind === "docx" ? chatText.docxAttachment : chatText.pdfAttachment);
         return docKind
           ? <a key={attachment.id} href={url} download={name}><AttachmentCard name={name} kind={docKind} /></a>
-          : <a key={attachment.id} href={url} target="_blank" rel="noreferrer"><img className={styles.thumb} alt={chatText.attachments} src={url} /></a>;
+          : <button key={attachment.id} type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(attachment.name || chatText.attachments)} onClick={() => setPreviewImageId(attachment.id)}><img className={styles.thumb} alt={attachment.name || chatText.attachments} src={url} /></button>;
       })}
     </section>}
     {message.reasoning && <details><summary>{chatText.reasoning}</summary><MarkdownView source={message.reasoning} /></details>}
@@ -130,10 +138,12 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     </StreamStatus>}
     {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} />}
     {tokenLine && <div className={styles.tokens}>{tokenLine}</div>}
-    <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} onUndo={message.undo ? onUndo : undefined} /></div>
+    {!streaming && <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} onUndo={message.undo ? onUndo : undefined} /></div>}
     {message.checks && <CheckBoard result={message.checks} onFix={onFix} />}
+    {own && !message.tasks?.length && own.tasks.length > 0 && <div className={styles.archivedTaskBoard}><TaskBoardView tasks={own.tasks} /></div>}
     {taskBoardEnabled && !(streaming && latest) && message.tasks && <div className={styles.archivedTaskBoard}><TaskBoardView tasks={message.tasks} /></div>}
     {message.error && <div className={styles.error} role="alert">{message.error}</div>}
     {replies}
+    {previewImageIndex >= 0 && <ImageLightbox items={imageItems} initialIndex={previewImageIndex} onClose={() => setPreviewImageId(null)} />}
   </article>;
 });

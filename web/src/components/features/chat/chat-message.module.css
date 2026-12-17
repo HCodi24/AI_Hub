@@ -4,7 +4,10 @@
 .petStatus { font-size: var(--font-12); font-weight: 400; color: var(--muted); }
 .petStatus:empty { display: none; }
 .petStatus[data-state=failed] { color: var(--danger); }
-.thumb { max-width: 160px; max-height: 160px; margin: var(--space-2) var(--space-2) 0 0; border-radius: var(--radius-small); border: 1px solid var(--border); }
+.thumbButton { display: inline-flex; padding: 0; min-height: 0; border: 0; border-radius: var(--radius-small); background: transparent; cursor: zoom-in; margin: var(--space-2) var(--space-2) 0 0; }
+.thumbButton:hover:enabled { background: transparent; }
+.thumb { display: block; max-width: 160px; max-height: 160px; border-radius: var(--radius-small); border: 1px solid var(--border); transition: border-color var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
+.thumbButton:hover .thumb { border-color: var(--accent); opacity: 0.92; }
 .identity svg { color: var(--accent); }
 .message details { margin-top: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-small); padding: var(--space-3); }
 .message summary { cursor: pointer; color: var(--muted); }

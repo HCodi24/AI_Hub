@@ -121,6 +121,15 @@ export const chatText = {
   streamError: "Mất kết nối. Phản hồi có thể chưa hoàn tất; kiểm tra trước khi gửi lại.",
   selectRequired: "Hãy chọn nguồn AI và model.", memory: "Bộ nhớ dự án",
   retry: "Thử lại", notFound: "Không tìm thấy trang", home: "Về trang chat", attachments: "Ảnh đã gửi", attachImage: "Đính kèm ảnh", removeImage: "Xóa ảnh", maxImages: "Mỗi tin nhắn tối đa 5 ảnh",
+  imagePreview: {
+    open: (name: string) => `Xem ảnh: ${name}`,
+    close: "Đóng xem ảnh",
+    previous: "Ảnh trước",
+    next: "Ảnh tiếp theo",
+    openNewTab: "Mở trong tab mới",
+    resetZoom: "Đặt lại mức thu phóng (100%)",
+    fallbackTitle: "Xem ảnh",
+  },
   tokens: "Token", seconds: "giây", idle: "Chờ hoạt động", skip: "Đến nội dung chat",
   dashboard: { open: "Mở Dashboard", title: "Dashboard" },
   tokenDashboard: {
