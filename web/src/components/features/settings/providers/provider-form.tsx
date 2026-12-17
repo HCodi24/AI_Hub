@@ -8,6 +8,7 @@ import { Switch } from "@/components/button/switch";
 import { isModelVisible, useModelVisibility } from "@/lib/model-visibility";
 import { antigravityModel } from "@/lib/antigravity-models";
 import { modelGroup } from "@/lib/model-group";
+import { shortModelName } from "@/lib/model-display-label";
 import type { ConnectionTest, FullConfig, Provider, ProviderInput } from "@/schema/settings.schema";
 import { settingsText as t } from "@/text/settings";
 import { AntigravityConnection, AntigravityProjectOptions } from "./antigravity-connection";
@@ -128,7 +129,7 @@ export function ProviderForm({ provider, onSaved, onDeleted, onTested,
     : provider.kind === "antigravity_cli" && provider.web_login ? <AntigravityConnection key={provider.id} providerId={provider.id} /> : null);
   function modelRow(model: string, ids: string[]) {
     return <li key={model} className={styles.modelRow}>
-      <span>{model}</span>
+      <span title={model}>{shortModelName(model)}</span>
       {provider && <Switch checked={ids.some(id => isModelVisible(hiddenModels, provider.id, id))}
         aria-label={t.providers.modelVisible(model)} onChange={event => {
           for (const id of ids) setModelVisible(provider.id, id, event.target.checked);

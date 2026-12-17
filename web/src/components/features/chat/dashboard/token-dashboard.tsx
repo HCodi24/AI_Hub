@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { chatText } from "@/text/chat";
 import { chatTokenReplies, chatTokenSeries, chatTokenUsage, formatCompact, formatTokens } from "@/lib/chat-token-usage";
 import type { TokenSample } from "@/lib/chat-token-timeline";
+import { shortModelName } from "@/lib/model-display-label";
 import { useChatStore } from "../chat-store";
 import { useTokenTimeline, type TokenTimelineStatus } from "./use-token-timeline";
 import styles from "./token-dashboard.module.css";
@@ -10,7 +11,7 @@ import styles from "./token-dashboard.module.css";
 const COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#8b5cf6", "#e87ba4", "#eda100", "#0e7490", "#e34948"];
 const appearance = (model: string, order: string[]) => ({ color: COLORS[Math.max(0, order.indexOf(model)) % COLORS.length] });
 const timeLabel = (at: number) => new Date(at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-const modelName = (model: string) => model || chatText.tokenDashboard.unknownModel;
+const modelName = (model: string) => (model && shortModelName(model)) || chatText.tokenDashboard.unknownModel;
 
 /**
  * Main chart: cumulative tokens per model in reply order, built from the chat logs only.

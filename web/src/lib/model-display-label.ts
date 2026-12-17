@@ -2,7 +2,20 @@ import { antigravityModel } from "./antigravity-models";
 
 const capitalize = (name: string) => name[0].toUpperCase() + name.slice(1);
 
+/** `deepseek-ai/deepseek-v4.1-flash-1214` -> `DeepSeek-V4.1-Flash · 1214`; undefined for any other model id. */
+export function deepseekLabel(model: string): string | undefined {
+  const match = /^(?:[\w.-]+\/)?deepseek-(v\d+(?:\.\d+)*)-([a-z]+)(?:-(\d{3,8}))?$/i.exec(model);
+  if (!match) return undefined;
+  const [, version, family, build] = match;
+  return `DeepSeek-${version.toUpperCase()}-${capitalize(family)}${build ? ` · ${build}` : ""}`;
+}
+
+/** Compact name for lists that show raw ids: shortened when a rule applies, the id itself otherwise. */
+export const shortModelName = (model: string) => deepseekLabel(model) ?? model;
+
 export function modelDisplayLabel(model: string, provider?: string): string {
+  const deepseek = deepseekLabel(model);
+  if (deepseek) return deepseek;
   if (provider === "codex_cli") {
     return model.replace(/^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/i, (_, version: string, family: string) => `${capitalize(family)}-${version}`);
   }

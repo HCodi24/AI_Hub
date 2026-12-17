@@ -99,6 +99,14 @@ pub(super) fn add_question_rules(request: &mut ProviderRequest) {
     }
 }
 
+/// Every turn of a single-model chat, API or CLI: the reply opens with the task list the app draws as a board.
+/// MutiS replies already have the worker board.
+pub(super) fn add_task_rule(request: &mut ProviderRequest) {
+    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
+        message.content = format!("{}\n\n{}", crate::core::rule::task_list::RULE, message.content);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_rules(
     provider_request: &mut ProviderRequest,
@@ -113,6 +121,9 @@ pub(super) async fn apply_rules(
 ) {
     if !is_plan_task {
         add_question_rules(provider_request);
+        if !is_mutis {
+            add_task_rule(provider_request);
+        }
         if is_mutis {
             let rule = crate::core::rule::mutis_delegation::for_chat(
                 is_mutis,

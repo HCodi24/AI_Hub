@@ -2,10 +2,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { Check, ChevronRight } from "lucide-react";
 import { chatText } from "@/text/chat";
+import { deepseekLabel } from "@/lib/model-display-label";
 import styles from "./model-menu.module.css";
 
 function formatModelLabel(label: string) {
-  return label.replace(/\bgpt\b/gi, "GPT").replace(/\b[a-z]/g, letter => letter.toUpperCase());
+  return deepseekLabel(label) ?? label.replace(/\bgpt\b/gi, "GPT").replace(/\b[a-z]/g, letter => letter.toUpperCase());
 }
 
 type Props = {

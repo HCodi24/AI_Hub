@@ -280,3 +280,15 @@ fn question_rules_reach_only_the_current_user_message() {
         .starts_with(crate::core::rule::chat_questions::RULE));
     assert!(turn.messages[2].content.ends_with("follow up"));
 }
+
+#[test]
+fn the_task_list_rule_goes_in_front_of_the_latest_user_message() {
+    let mut provider_request = request(json!([]));
+    provider_request.messages = serde_json::from_value(json!([
+        {"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "second"}
+    ])).unwrap();
+    super::rules::add_task_rule(&mut provider_request);
+    assert_eq!(provider_request.messages[0].content, "first");
+    assert!(provider_request.messages[2].content.starts_with("- For a request that takes three or more steps"));
+    assert!(provider_request.messages[2].content.ends_with("second"));
+}

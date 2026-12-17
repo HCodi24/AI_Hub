@@ -36,6 +36,7 @@ fn first_request_rules_reports_a_missing_index_after_a_failed_build() {
 }
 
 #[test]
-fn first_request_rules_ask_for_a_task_list() {
-    assert!(first_request_rules(true, true).contains("mutis-tasks"));
+fn the_task_list_rule_is_not_a_first_request_rule() {
+    assert!(!first_request_rules(true, true).contains("mutis-tasks"));
+    assert!(task_list::RULE.contains("mutis-tasks"));
 }

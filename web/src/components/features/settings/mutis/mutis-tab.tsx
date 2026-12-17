@@ -17,6 +17,7 @@ import styles from "../settings.module.css";
 import { useSettingsAutosave } from "../use-settings-autosave";
 import { roleEffortOptions } from "@/constants/chat";
 import { antigravityModel, antigravityVariants, ANTIGRAVITY_EFFORTS } from "@/lib/antigravity-models";
+import { shortModelName } from "@/lib/model-display-label";
 const DEFAULT_SETTINGS = MutisSchema.parse({});
 type RoleKey = "lead" | "worker" | "checker";
 type Permission = Mutis["worker"]["permission"];
@@ -40,8 +41,8 @@ const PRESETS = [
 const modelsOf = (providers: Provider[], id: string) => providers.find(p => p.id === id)?.models || [];
 /** Model options for a select: the provider's models, plus the saved value when it is not in that list so it is never lost. */
 const modelOptions = (models: string[], current: string) => {
-  return <>{current && !models.includes(current) && <option value={current}>{current}</option>}{!current && <option value="">{t.mutis.modelPlaceholder}</option>}
-    {models.map(m => <option key={m} value={m}>{m}</option>)}</>;
+  return <>{current && !models.includes(current) && <option value={current}>{shortModelName(current)}</option>}{!current && <option value="">{t.mutis.modelPlaceholder}</option>}
+    {models.map(m => <option key={m} value={m}>{shortModelName(m)}</option>)}</>;
 };
 const effortLabel = (effort: keyof typeof t.efforts | "thinking") => effort === "thinking" ? "Suy luận" : t.efforts[effort];
 function RoleRow({ title, control, providers, value, disabled = false, change, children }: {
