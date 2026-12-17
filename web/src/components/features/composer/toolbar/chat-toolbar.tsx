@@ -13,6 +13,7 @@ import { usePopupFit } from "@/lib/use-popup-fit";
 import type { Config } from "@/schema/config.schema";
 import styles from "./chat-toolbar.module.css";
 import { CliLimits } from "@/components/limits/cli-limits";
+import { ApiTokenMeter } from "@/components/limits/api-token-meter";
 import { useQuery } from "@tanstack/react-query";
 import { SourceMenu } from "./source-menu";
 import { ModelMenu } from "./model-menu";
@@ -156,6 +157,9 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
   const limitProviders = isMutis
     ? mutisProviders.filter(entry => entry.kind.endsWith("_cli"))
     : provider && cli ? [provider] : [];
+  const apiTokenProviders = isMutis
+    ? (limitProviders.length === 0 ? mutisProviders.filter(entry => !entry.kind.endsWith("_cli")) : [])
+    : provider && !cli ? [provider] : [];
   return <><ChatPermission supportsCommands={!!cli || isAgentSource(provider)} limit={permissionLimit} scope={permissionScope} menuRef={permissions} otherMenuRef={picker} />
   {afterPermission}
   <div data-glass="model-group" className={styles.modelGroup}>
@@ -189,5 +193,6 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
     {limitProviders.map(({ id, name, kind }) => (
       <CliLimits key={id} providerId={id} name={name} kind={kind} />
     ))}
+    {apiTokenProviders.length > 0 && <ApiTokenMeter name={isMutis ? mutisName : provider?.name} providers={apiTokenProviders} selectedModel={isMutis ? undefined : settings.model} />}
   </div></>;
 }
