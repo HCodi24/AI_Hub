@@ -80,6 +80,29 @@ function rememberActiveChat(id: string) {
     if (id) sessionStorage.setItem(ACTIVE_CHAT_KEY, id);
     else sessionStorage.removeItem(ACTIVE_CHAT_KEY);
   } catch { /* Storage unavailable. */ }
+  try {
+    if (id) localStorage.setItem(ACTIVE_CHAT_KEY, id);
+    else localStorage.removeItem(ACTIVE_CHAT_KEY);
+  } catch { /* Storage unavailable. */ }
+}
+export function readRememberedActiveChat(): string | null {
+  try {
+    const tabChat = sessionStorage.getItem(ACTIVE_CHAT_KEY);
+    if (tabChat) return tabChat;
+  } catch { /* Storage unavailable. */ }
+  try {
+    return localStorage.getItem(ACTIVE_CHAT_KEY);
+  } catch {
+    return null;
+  }
+}
+export function forgetActiveChat(id: string) {
+  try {
+    if (sessionStorage.getItem(ACTIVE_CHAT_KEY) === id) sessionStorage.removeItem(ACTIVE_CHAT_KEY);
+  } catch { /* Storage unavailable. */ }
+  try {
+    if (localStorage.getItem(ACTIVE_CHAT_KEY) === id) localStorage.removeItem(ACTIVE_CHAT_KEY);
+  } catch { /* Storage unavailable. */ }
 }
 const parkedChats = new Map<string, StoreApi<ChatState>>();
 

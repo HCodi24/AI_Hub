@@ -8,7 +8,7 @@ import { Sidebar } from "@/components/sidebar/sidebar";
 import { Spinner } from "@/components/spinner/spinner";
 import { Composer } from "@/components/features/composer/composer";
 import { ChatHeader } from "@/components/features/composer/toolbar/chat-toolbar";
-import { ACTIVE_CHAT_KEY, useChatStore } from "./chat-store";
+import { readRememberedActiveChat, useChatStore } from "./chat-store";
 import { useChat } from "./use-chat";
 import { useDashboardPreference } from "./dashboard/use-dashboard-preference";
 import { useTaskBoardPreference } from "./task_board/use-task-board-preference";
@@ -79,14 +79,15 @@ export function ChatScreen() {
       cancelAnimationFrame(overflowFrame);
     };
   }, [state.selection]);
-  // Restore the chat that was open before the page reload.
+  // Restore the chat that was open before reload or closing the app.
   useEffect(() => {
     let id: string | null = null;
     try {
-      id = sessionStorage.getItem(RESUME_KEY) || sessionStorage.getItem(ACTIVE_CHAT_KEY);
+      id = sessionStorage.getItem(RESUME_KEY);
       sessionStorage.removeItem(RESUME_KEY);
     } catch { /* storage unavailable */ }
-    if (id) void load(id);
+    id ||= readRememberedActiveChat();
+    if (id) void load(id, { silent: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
   }, []);
   const queryError = config.error || chats.error;

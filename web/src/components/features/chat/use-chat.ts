@@ -7,7 +7,8 @@ import { desktopAttention } from "@/lib/desktop-attention";
 import { useRef } from "react";
 import { chatApi } from "@/apis/chat.api";
 import { configApi } from "@/apis/config.api";
-import { chatStoreFor, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
+import { ApiError } from "@/lib/http";
+import { chatStoreFor, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { clearChatPreview } from "../preview/preview-file-store";
 import { chatText } from "@/text/chat";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
@@ -139,20 +140,24 @@ export function useChat() {
       chatStoreFor(id)?.setState({ error: error instanceof Error ? error.message : chatText.requestError });
     }
   }
-  async function load(id: string) {
+  async function load(id: string, options?: { silent?: boolean }) {
     if (deleting.current) return;
     const request = ++loadRequest.current;
     if (useChatStore.getState().id === id) return;
     const selection = useChatStore.getState().selection;
     const current = () => !deleting.current && request === loadRequest.current && selection === useChatStore.getState().selection;
-    if (restoreRunningChat(id)) { companionReact("switchChat"); return; }
+    if (restoreRunningChat(id)) { if (!options?.silent) companionReact("switchChat"); return; }
     useChatStore.setState({ error: "" });
     try {
       const record = await client.fetchQuery({ queryKey: ["chat", id], queryFn: ({ signal }) => chatApi.get(id, signal), staleTime: 0 });
       if (!current()) return;
       if (!restoreRunningChat(id)) useChatStore.getState().load(record);
-      companionReact("switchChat");
+      if (!options?.silent) companionReact("switchChat");
     } catch (error: unknown) {
+      if (options?.silent) {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 400)) forgetActiveChat(id);
+        return;
+      }
       if (current()) useChatStore.setState({ error: error instanceof Error ? error.message : chatText.requestError });
     }
   }
@@ -163,6 +168,7 @@ export function useChat() {
       await client.cancelQueries({ queryKey: ["chat", id] });
       await chatApi.delete(id, { keepData });
       if (useChatStore.getState().id === id) useChatStore.getState().reset();
+      forgetActiveChat(id);
       clearChatPreview(id);
       companionReact("deleted");
       client.removeQueries({ queryKey: ["chat", id] });

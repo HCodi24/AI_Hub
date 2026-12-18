@@ -1,1 +1,190 @@
-.toast { position: fixed; z-index: var(--z-toast); bottom: 24px; right: 16px; max-width: calc(100vw - 32px); display: flex; flex-wrap: wrap; gap: 8px; padding: 16px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-3); overflow-wrap: anywhere; }
+.viewport {
+  position: fixed;
+  z-index: 1100;
+  top: calc(var(--titlebar-height, 40px) + var(--space-2));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+.stack[data-stacked="true"] {
+  width: min(368px, calc(100vw - 24px));
+}
+
+.stack[data-stacked="true"][data-expanded="false"] {
+  display: block;
+  min-height: 68px;
+}
+
+.toast {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: fit-content;
+  min-width: min(220px, calc(100vw - 24px));
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 10px 10px 10px 13px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 10px 28px rgb(0 0 0 / 0.16),
+    0 2px 6px rgb(0 0 0 / 0.08),
+    var(--shadow-edge);
+  font-size: var(--font-13);
+  line-height: 1.42;
+  transition:
+    transform 220ms var(--ease-out),
+    opacity 220ms var(--ease-out),
+    box-shadow 180ms var(--ease-out);
+  animation: toastEnterTop 220ms var(--ease-out) both;
+}
+
+.stack[data-stacked="true"] .toast {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.stack[data-stacked="true"][data-expanded="false"] .toast {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transform-origin: top center;
+  transform: translateY(calc(var(--index) * 10px)) scale(calc(1 - var(--index) * 0.05));
+  z-index: calc(10 - var(--index));
+  opacity: calc(1 - var(--index) * 0.15);
+}
+
+.stack[data-stacked="true"][data-expanded="false"] .toast[data-front="false"] {
+  max-height: 46px;
+  overflow: hidden;
+}
+
+.toast[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+}
+
+.icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.icon[data-tone="success"] {
+  color: var(--green);
+}
+
+.icon[data-tone="error"] {
+  color: var(--danger);
+}
+
+.icon[data-tone="info"] {
+  color: var(--color-info);
+}
+
+.message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 450;
+  letter-spacing: -0.005em;
+}
+
+.actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -3px -2px -3px 0;
+}
+
+.actionBtn {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--font-12);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.actionBtn:hover {
+  opacity: 0.88;
+}
+
+.closeBtn {
+  min-width: 24px;
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.closeBtn:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+@keyframes toastEnterTop {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .viewport {
+    top: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+    transition: none;
+  }
+}
