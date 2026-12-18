@@ -1,0 +1,305 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.titleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.card .titleGroup h3 {
+  margin: 0;
+  font-size: var(--font-16);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  margin-left: auto;
+}
+
+.homepage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-13);
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.homepage:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.homepage:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-14);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.inlineActions[data-align-end="true"] {
+  margin-left: auto;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--color-muted);
+  color: var(--muted);
+  font-size: var(--font-12);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.badge[data-on="true"] {
+  border-color: color-mix(in srgb, var(--green) 42%, transparent);
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+  color: var(--green);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 12px var(--space-4);
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  color: var(--text);
+  font-size: var(--font-14);
+  line-height: 1.45;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.switchRow:hover {
+  background: color-mix(in srgb, var(--color-muted) 55%, transparent);
+}
+
+.switchLabel {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.switchRow > :last-child {
+  flex: none;
+}
+
+.card .actionBtn {
+  min-height: 32px;
+  padding: 5px 10px;
+  gap: 6px;
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--border) 85%, transparent);
+  font-size: var(--font-13);
+  font-weight: 500;
+}
+
+.card .actionBtn > svg {
+  flex: none;
+  color: var(--muted);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.card .actionBtn:hover:enabled {
+  background: var(--color-muted);
+}
+
+.card .actionBtn:hover:enabled > svg {
+  color: var(--text);
+}
+
+.card .iconDanger {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.card .iconDanger > svg {
+  flex: none;
+}
+
+.card .iconDanger:hover:enabled,
+.card .iconDanger:focus-visible:enabled {
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.card .stopBtn {
+  min-height: 32px;
+  padding: 5px 10px;
+  gap: 6px;
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  font-size: var(--font-13);
+  font-weight: 500;
+}
+
+.card .stopBtn > svg {
+  flex: none;
+}
+
+.confirmWrap {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.logSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.page .logSection h3 {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-16);
+  font-weight: 600;
+}
+
+.logBox {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+:global([data-style="glass"]) .card {
+  background: rgb(255 255 255 / 0.06);
+  border-color: rgb(255 255 255 / 0.14);
+}
+
+:global([data-style="glass"][data-theme="light"]) .card {
+  background: rgb(255 255 255 / 0.56);
+  border-color: rgb(15 23 42 / 0.1);
+}
+
+@media (prefers-color-scheme: light) {
+  :global([data-style="glass"][data-theme="system"]) .card {
+    background: rgb(255 255 255 / 0.56);
+    border-color: rgb(15 23 42 / 0.1);
+  }
+}
+
+@media (max-width: 540px) {
+  .body {
+    padding: var(--space-3);
+  }
+
+  .switchRow {
+    padding: 12px var(--space-3);
+  }
+
+  .card .actionBtn,
+  .card .stopBtn {
+    min-height: 40px;
+  }
+
+  .card .iconDanger {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .inlineActions[data-align-end="true"] {
+    margin-left: 0;
+  }
+
+  .confirmWrap {
+    padding: var(--space-3);
+  }
+}

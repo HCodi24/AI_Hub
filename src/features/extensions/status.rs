@@ -1,4 +1,4 @@
-use super::catalog::CATALOG;
+use super::{catalog::CATALOG, version};
 use crate::providers::cli_support;
 use serde::Serialize;
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
@@ -12,6 +12,8 @@ pub struct Card {
     pub homepage: &'static str,
     pub installed: bool,
     pub version: Option<String>,
+    /// Newer version available for upgrade when strictly greater than `version`.
+    pub update_version: Option<String>,
     pub codex: bool,
     pub claude: bool,
     pub folder_indexed: Option<bool>,
@@ -38,14 +40,32 @@ pub async fn status(folder: Option<&str>) -> Vec<Card> {
                 None
             };
         let home = dirs::home_dir().unwrap_or_default();
-        let codex = std::fs::read_to_string(home.join(".codex/config.toml"))
+        let is_codegraph = definition.id == "codegraph";
+        // For an engine card `enabled` says whether it is running right now.
+        let engine = if definition.id == "docker" {
+            match cli_support::resolve_executable(definition.executable, None) {
+                Some(path) => Some(engine_running(&path).await),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let codex = is_codegraph && std::fs::read_to_string(home.join(".codex/config.toml"))
             .map(|contents| contents.contains("[mcp_servers.codegraph"))
             .unwrap_or(false);
-        let claude = std::fs::read_to_string(home.join(".claude.json"))
+        let claude = is_codegraph && std::fs::read_to_string(home.join(".claude.json"))
             .map(|contents| {
                 contents.contains("\"mcpServers\"") && contents.contains("\"codegraph\"")
             })
             .unwrap_or(false);
+
+        let update_version = match (definition.npm_package, version.as_deref()) {
+            (Some(package), Some(installed_version)) => {
+                let latest = version::latest_npm_version(package).await;
+                version::update_version_for(installed_version, latest.as_deref())
+            }
+            _ => None,
+        };
 
         cards.push(Card {
             id: definition.id,
@@ -54,14 +74,15 @@ pub async fn status(folder: Option<&str>) -> Vec<Card> {
             homepage: definition.homepage,
             installed: version.is_some(),
             version,
+            update_version,
             codex,
             claude,
-            folder_indexed: folder.map(|folder| {
+            folder_indexed: folder.filter(|_| is_codegraph).map(|folder| {
                 PathBuf::from(folder)
                     .join(".codegraph/codegraph.db")
                     .is_file()
             }),
-            enabled: None,
+            enabled: engine,
             actions: definition
                 .actions
                 .iter()
@@ -90,6 +111,7 @@ pub fn docsift_card(server: Option<&crate::config::McpServerConfig>) -> Card {
         homepage: "",
         installed,
         version: None,
+        update_version: None,
         // The app hands the server to every Codex and Claude chat while it is on.
         codex: enabled,
         claude: enabled,
@@ -97,6 +119,22 @@ pub fn docsift_card(server: Option<&crate::config::McpServerConfig>) -> Card {
         enabled: server.filter(|_| installed).map(|server| server.enabled),
         actions: Vec::new(),
     }
+}
+
+/// Whether a container engine (Docker Desktop, Kiri...) answers the `docker` command right now.
+pub async fn engine_ready() -> bool {
+    match cli_support::resolve_executable("docker", None) {
+        Some(path) => engine_running(&path).await,
+        None => false,
+    }
+}
+
+/// The engine answers `docker info` only while it runs; a stopped one fails fast, a stuck one is cut at 8 s.
+async fn engine_running(path: &std::path::Path) -> bool {
+    let arguments = [OsString::from("info"), "--format".into(), "{{.ServerVersion}}".into()];
+    let mut command = cli_support::command_for(path, &arguments);
+    command.stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    matches!(timeout(Duration::from_secs(8), command.status()).await, Ok(Ok(status)) if status.success())
 }
 
 async fn run_version(path: &std::path::Path, args: &[&str]) -> Option<String> {

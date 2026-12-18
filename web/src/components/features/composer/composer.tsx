@@ -13,6 +13,7 @@ import { notify } from "@/components/toast/toast";
 import { useCardStore } from "@/components/features/chat/card-store";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { ChatToolbar } from "./toolbar/chat-toolbar";
+import { GitBranchMenu } from "./toolbar/git-branch-menu";
 import { AttachmentMenu } from "./box/attachment-menu";
 import { SendButton } from "./box/send-button";
 import { SkillSuggestions } from "./skill-suggestions";
@@ -426,12 +427,13 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
       />
     </div>
     <div data-glass="toolbar" className={styles.toolbar}>
-      <ChatToolbar config={config} afterPermission={folder ? (
-        <span className={styles.folderChip} title={chatText.workingFolder(folder)} aria-label={chatText.workingFolder(folder)}>
+      <ChatToolbar config={config} afterPermission={<>
+        {folder && <span className={styles.folderChip} title={chatText.workingFolder(folder)} aria-label={chatText.workingFolder(folder)}>
           <Folder size={16} aria-hidden="true" />
           <span>{folderName(folder)}</span>
-        </span>
-      ) : null} />
+        </span>}
+        {folder && <GitBranchMenu folder={folder} />}
+      </>} />
     </div>
     {(uploading || dragging) && <p className={styles.fileHint} role="status">{uploading ? chatText.importingFiles : chatText.dropFiles}</p>}
   </form>{previewIndex >= 0 && <ImageLightbox items={previewItems} initialIndex={previewIndex} onClose={() => setPreviewId(null)} />}{memory && <MemoryPanel folder={folder} close={() => setMemory(false)}

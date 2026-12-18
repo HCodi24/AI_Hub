@@ -16,6 +16,7 @@ pub struct Definition {
     pub homepage: &'static str,
     pub executable: &'static str,
     pub version_args: &'static [&'static str],
+    pub npm_package: Option<&'static str>,
     pub actions: &'static [Action],
 }
 
@@ -76,6 +77,12 @@ const ACTIONS: &[Action] = &[
     },
 ];
 
+/// `docker desktop start|stop` belongs to Docker Desktop 4.37+; another engine (Kiri...) is only reported, never driven.
+const DOCKER_ACTIONS: &[Action] = &[
+    Action { id: "start", label: "Bật", command: "docker", args: &["desktop", "start"], modifies: "Docker Desktop (khởi động engine)", needs_folder: false, backup: None },
+    Action { id: "stop", label: "Tắt", command: "docker", args: &["desktop", "stop"], modifies: "Docker Desktop (dừng engine và mọi container)", needs_folder: false, backup: None },
+];
+
 pub const CATALOG: &[Definition] = &[Definition {
     id: "codegraph",
     name: "CodeGraph",
@@ -83,7 +90,17 @@ pub const CATALOG: &[Definition] = &[Definition {
     homepage: "https://github.com/colbymchenry/codegraph",
     executable: "codegraph",
     version_args: &["--version"],
+    npm_package: Some("@colbymchenry/codegraph"),
     actions: ACTIONS,
+}, Definition {
+    id: "docker",
+    name: "Docker / Kiri",
+    description: "Chạy container (database, cache...) cho test tích hợp của dự án. Nhận mọi engine dùng lệnh docker, như Docker Desktop hoặc Kiri; nút Bật/Tắt chỉ dùng được với Docker Desktop.",
+    homepage: "https://github.com/libracoder/kiri",
+    executable: "docker",
+    version_args: &["--version"],
+    npm_package: None,
+    actions: DOCKER_ACTIONS,
 }];
 
 pub fn action(id: &str, action_id: &str) -> Option<(&'static Definition, &'static Action)> {

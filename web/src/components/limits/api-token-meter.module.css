@@ -1,4 +1,4 @@
-.meter { position: relative; }
+.meter { position: relative; flex: none; }
 .meter > summary {
   height: 36px;
   min-height: 36px;

@@ -219,7 +219,8 @@ export const settingsText = {
   } satisfies Record<import("@/constants/chat").ChatEffort, string>) as Record<string, string>,
   extensions: {
     installed: "Đã cài", notInstalled: "Chưa cài", codex: "Codex", claude: "Claude", indexed: "Thư mục đã lập chỉ mục",
-    homepage: "Trang chủ", log: "Nhật ký", stop: "Dừng", done: "Hoàn tất", failed: "Lệnh thất bại",
+    engineOn: "Đang chạy", engineOff: "Đang tắt", homepage: "Trang chủ", log: "Nhật ký", stop: "Dừng", done: "Hoàn tất", failed: "Lệnh thất bại",
+    upgradeTo: (version: string) => `Nâng cấp ${version}`,
     autoIndex: "Tự dùng CodeGraph khi bắt đầu chat: lập hoặc đồng bộ chỉ mục dự án và đưa ngữ cảnh cho AI", autoIndexSaved: "Đã lưu",
     docsiftUse: "Cho AI dùng docsift trong chat để đọc PDF và Word (.docx)",
     confirm: (label: string, command: string, modifies: string) => `Thực hiện: ${label}\nLệnh: ${command}\nCó thể sửa: ${modifies}`,

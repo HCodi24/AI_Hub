@@ -4,6 +4,7 @@ export function usePopupFit(
   anchorRef: RefObject<HTMLDetailsElement | null>,
   panelRef: RefObject<HTMLElement | null>,
   onOpenChange?: (open: boolean) => void,
+  align: "start" | "end" = "end",
 ) {
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -12,7 +13,9 @@ export function usePopupFit(
     if (!anchor || !box) return;
 
     let frame: number | undefined;
-    let offset = -(Number.parseFloat(box.style.getPropertyValue("--popup-right")) || 0);
+    let offset = align === "start"
+      ? (Number.parseFloat(box.style.getPropertyValue("--popup-left")) || 0)
+      : -(Number.parseFloat(box.style.getPropertyValue("--popup-right")) || 0);
     const updatePosition = () => {
       const viewport = window.visualViewport;
       let left = viewport?.offsetLeft ?? 0;
@@ -33,12 +36,13 @@ export function usePopupFit(
         }
         return;
       }
-      const anchorRight = anchor.getBoundingClientRect().right;
-      const preferredLeft = anchorRight - width;
+      const anchorRect = anchor.getBoundingClientRect();
+      const preferredLeft = align === "start" ? anchorRect.left : anchorRect.right - width;
       const fittedLeft = Math.max(left, Math.min(preferredLeft, right - width));
       const nextOffset = fittedLeft - preferredLeft;
       if (nextOffset !== offset) {
-        box.style.setProperty("--popup-right", `${-nextOffset}px`);
+        if (align === "start") box.style.setProperty("--popup-left", `${nextOffset}px`);
+        else box.style.setProperty("--popup-right", `${-nextOffset}px`);
         offset = nextOffset;
       }
       if (!box.dataset.positioned) box.dataset.positioned = "true";
@@ -71,5 +75,5 @@ export function usePopupFit(
       observer.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [anchorRef, panelRef, onOpenChange]);
+  }, [anchorRef, panelRef, onOpenChange, align]);
 }

@@ -1,4 +1,4 @@
-.limits { position: relative; }
+.limits { position: relative; flex: none; }
 .limits > summary { height: 36px; display: grid; place-items: center; width: 36px; min-height: 36px; padding: 4px; list-style: none; border-radius: 50%; }
 .limits > summary::-webkit-details-marker { display: none; }
 .limits > summary:focus-visible { outline: none; background: var(--color-muted); }

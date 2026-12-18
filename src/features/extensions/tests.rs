@@ -33,6 +33,22 @@ fn catalog_actions_are_fixed_and_resolvable() {
 }
 
 #[test]
+fn the_docker_card_only_offers_fixed_desktop_commands() {
+    let (definition, start) = action("docker", "start").expect("docker start");
+    assert_eq!((definition.executable, start.args), ("docker", ["desktop", "start"].as_slice()));
+    assert_eq!(action("docker", "stop").unwrap().1.args, ["desktop", "stop"]);
+    assert!(action("docker", "run").is_none() && action("docker", "install").is_none());
+}
+
+#[tokio::test]
+async fn only_the_codegraph_card_reports_codegraph_state() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    for card in status(Some(&folder)).await.into_iter().filter(|card| card.id != "codegraph") {
+        assert!(!card.codex && !card.claude && card.folder_indexed.is_none(), "{}", card.id);
+    }
+}
+
+#[test]
 fn catalog_strings_do_not_contain_mojibake() {
     for definition in CATALOG {
         assert!(!definition.name.contains('\u{00c3}'));

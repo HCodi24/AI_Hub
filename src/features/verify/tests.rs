@@ -175,3 +175,20 @@ async fn changed_files_includes_untracked_git_files() {
     assert!(changed_files(&root).await.contains(&new_file));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Without a running engine a container project is reported as not verified instead of running tests that cannot pass.
+#[tokio::test]
+async fn container_tests_are_skipped_while_no_engine_runs() {
+    if crate::extensions::engine_ready().await {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("mutis-no-engine-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("compose.yaml"), "services: {}").unwrap();
+    let marker = root.join("ran");
+    let command = format!("cmd /c echo x> \"{}\"", marker.display());
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    let report = run(&root, &command, &[], tx).await;
+    assert!(report.unverified && report.summary_lines[0].contains("CHƯA KIỂM TRA") && !marker.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}

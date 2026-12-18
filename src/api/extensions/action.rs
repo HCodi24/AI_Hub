@@ -30,7 +30,7 @@ pub(crate) async fn extension_action(
     Path((id, action_id)): Path<(String, String)>,
     Json(input): Json<ExtensionActionInput>,
 ) -> ApiResult<Response> {
-    let Some((_, action)) = crate::extensions::action(&id, &action_id) else {
+    let Some((definition, action)) = crate::extensions::action(&id, &action_id) else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             "Không tìm thấy tiện ích hoặc thao tác",
@@ -78,6 +78,8 @@ pub(crate) async fn extension_action(
     let configured_backups = crate::core::paths::backups_dir(&state.config_path).ok();
     let modify = action.modifies.to_owned();
     let command = action.command;
+    let npm_package = definition.npm_package;
+    let invalidate_version = matches!(action_id.as_str(), "install" | "upgrade");
     let job_guard = JobGuard::new(state.active_jobs.clone());
     tokio::spawn(async move {
         let _job_guard = job_guard;
@@ -95,6 +97,11 @@ pub(crate) async fn extension_action(
             },
         )
         .await;
+        if invalidate_version {
+            if let Some(package) = npm_package {
+                crate::extensions::invalidate_version_cache(package);
+            }
+        }
         let _ = tx.send(Err(result.err().unwrap_or_default())).await;
         release(&state2, &id2).await;
     });

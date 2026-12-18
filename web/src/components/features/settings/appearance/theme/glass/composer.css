@@ -51,6 +51,7 @@
   align-items: center;
   gap: 2px;
   margin-left: auto;
+  min-width: 0;
   padding: 2px 4px;
   position: relative;
   z-index: var(--z-toolbar);

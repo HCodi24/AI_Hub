@@ -196,13 +196,18 @@ function isCustomConfig(config: DefaultThemeConfig): boolean {
 
 function buildModeVars(palette: ThemePalette, mode: ResolvedColorMode): string {
   const { background: bg, foreground: fg } = palette;
-  // Keep white/very-light accent legible when the user switches to a light background.
+  // Keep white/very-light accent legible on light backgrounds and black/very-dark accent legible on dark backgrounds.
   const accent = mode === "light" && relativeLuminance(palette.accent) > 0.85 && relativeLuminance(bg) > 0.8
     ? "#181818"
-    : palette.accent;
-  const link = mode === "light" && relativeLuminance(palette.link ?? palette.accent) > 0.85 && relativeLuminance(bg) > 0.8
+    : mode === "dark" && relativeLuminance(palette.accent) < 0.05 && relativeLuminance(bg) < 0.15
+      ? "#f5f5f5"
+      : palette.accent;
+  const rawLink = palette.link ?? palette.accent;
+  const link = mode === "light" && relativeLuminance(rawLink) > 0.85 && relativeLuminance(bg) > 0.8
     ? "#181818"
-    : (palette.link ?? accent);
+    : mode === "dark" && relativeLuminance(rawLink) < 0.05 && relativeLuminance(bg) < 0.15
+      ? "#f5f5f5"
+      : rawLink;
   const onAccent = contrastingInk(accent);
   if (mode === "dark") {
     return [

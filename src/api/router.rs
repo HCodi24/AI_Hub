@@ -179,6 +179,42 @@ pub fn router(state: AppState) -> Router {
         .route("/api/folder-file", get(crate::api::folder::read_file))
         .route("/api/folder-image", get(crate::api::folder::read_image))
         .route(
+            "/api/folder/git-branch",
+            get(crate::api::folder::git_branch).post(crate::api::folder::switch_git_branch),
+        )
+        .route(
+            "/api/folder/git-branch/fetch",
+            post(crate::api::folder::fetch_git_branch),
+        )
+        .route(
+            "/api/folder/git-branch/pull",
+            post(crate::api::folder::pull_git_branch),
+        )
+        .route(
+            "/api/folder/git-branch/push",
+            post(crate::api::folder::push_git_branch),
+        )
+        .route(
+            "/api/folder/git-commit/status",
+            get(crate::api::folder::git_commit_status),
+        )
+        .route(
+            "/api/folder/git-commit/diff",
+            get(crate::api::folder::git_commit_diff),
+        )
+        .route(
+            "/api/folder/git-commit/history",
+            get(crate::api::folder::git_commit_history),
+        )
+        .route(
+            "/api/folder/git-commit/commit-files",
+            get(crate::api::folder::git_commit_files),
+        )
+        .route(
+            "/api/folder/git-commit",
+            post(crate::api::folder::git_commit),
+        )
+        .route(
             "/api/demo",
             get(crate::api::demo::list).delete(crate::api::demo::delete),
         )
