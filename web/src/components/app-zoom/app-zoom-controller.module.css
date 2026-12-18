@@ -1,0 +1,79 @@
+.hud {
+  position: fixed;
+  top: calc(var(--titlebar-height, 40px) + var(--space-2));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--color-surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  font-size: var(--font-13);
+  line-height: 1;
+  user-select: none;
+  animation: hudIn var(--duration-fast) var(--ease-out);
+}
+
+.iconBtn {
+  min-height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.iconBtn:hover:enabled {
+  background: var(--color-muted);
+}
+
+.value {
+  min-width: 44px;
+  text-align: center;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--space-1);
+}
+
+.divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--border);
+}
+
+.resetBtn {
+  min-height: 26px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--font-12);
+  font-weight: 500;
+}
+
+.resetBtn:hover:enabled {
+  background: var(--color-muted);
+  color: var(--text);
+}
+
+@keyframes hudIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}

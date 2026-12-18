@@ -7,7 +7,7 @@ mod record;
 mod store;
 
 pub use message::{ChatAttachment, ChatMessage, STOPPED_NOTE};
-pub(crate) use message::{document_prompt, pdf_prompt, DOCX_MIME, PDF_MIME};
+pub(crate) use message::{document_prompt, DOCX_MIME, PDF_MIME};
 pub use permission::{agent_permission, file_tools_for, parse_effort, Effort, FileTools, Permission};
 pub use record::{new_record, thread_key, ChatRecord, ChatRequest, ChatSummary};
 pub use store::{config_chat_dir, save_record, valid_id, ChatStore};

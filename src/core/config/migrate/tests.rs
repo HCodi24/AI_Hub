@@ -177,5 +177,27 @@ fn the_bundled_docsift_is_registered_and_a_dead_path_is_repointed() {
     let fixed = config.mcp_servers.iter().find(|server| server.name == "docsift").unwrap();
     assert_eq!(fixed.command, bundled.to_string_lossy());
     assert!(!fixed.enabled, "the user's switch is kept");
+
+    // Once tools/docsift/docsift.exe exists, a legacy root bundled path migrates to it while keeping enabled=false.
+    let nested_dir = dir.join("tools").join("docsift");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    let nested = nested_dir.join("docsift.exe");
+    std::fs::write(&nested, "").unwrap();
+    super::add_bundled_docsift(&mut config, &dir);
+    let migrated = config.mcp_servers.iter().find(|server| server.name == "docsift").unwrap();
+    assert_eq!(migrated.command, nested.to_string_lossy());
+    assert!(!migrated.enabled, "the user's switch is still kept");
+
+    // A separate user-updated binary that still exists is never overwritten by the bundled one.
+    let custom_dir = dir.join("custom");
+    std::fs::create_dir_all(&custom_dir).unwrap();
+    let custom = custom_dir.join("docsift.exe");
+    std::fs::write(&custom, "").unwrap();
+    config.mcp_servers.iter_mut().find(|server| server.name == "docsift").unwrap().command =
+        custom.to_string_lossy().into_owned();
+    super::add_bundled_docsift(&mut config, &dir);
+    let kept = config.mcp_servers.iter().find(|server| server.name == "docsift").unwrap();
+    assert_eq!(kept.command, custom.to_string_lossy());
+
     std::fs::remove_dir_all(dir).unwrap();
 }

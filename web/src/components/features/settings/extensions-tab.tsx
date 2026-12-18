@@ -69,7 +69,16 @@ export function ExtensionsTab({ folder }: { folder: string }) {
         if (event === "done" && typeof data === "object" && data && "ok" in data && data.ok) notify(t.extensions.done);
       });
     } catch (error) { const message = errorText(error, t.error); notify(message); setLog(current => `${current}${message}\n`); }
-    finally { setRunning(""); await client.invalidateQueries({ queryKey: ["extensions"] }); }
+    finally {
+      setRunning("");
+      await client.invalidateQueries({ queryKey: ["extensions"] });
+      if (card.id === "docsift") {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ["settings-config"] }),
+          client.invalidateQueries({ queryKey: ["config"] }),
+        ]);
+      }
+    }
   }
   return <div className={ext.page}>
     {list.isPending && <Skeleton card />}{list.error && <p role="alert">{list.error.message}</p>}

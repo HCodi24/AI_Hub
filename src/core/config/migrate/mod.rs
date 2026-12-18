@@ -122,18 +122,26 @@ pub(super) fn migrate_mutis(config: &mut Config) {
 #[cfg(test)]
 mod tests;
 
-/// Registers the docsift that the installer puts beside the server. An entry that still works is left as the user set it,
-/// one whose path does not exist on this machine is repointed.
+/// Registers the docsift that the installer puts under `tools/docsift/` (or beside the server in legacy layouts).
+/// An entry that still works is left as the user set it (including user-updated installs under AppData and their
+/// enabled/disabled switch); a dead path or legacy root bundled path is repointed to the current bundled binary.
 pub(super) fn add_bundled_docsift(config: &mut Config, app_dir: &std::path::Path) {
-    let bundled = app_dir.join("docsift.exe");
-    if !bundled.is_file() {
+    let nested = app_dir.join("tools").join("docsift").join("docsift.exe");
+    let legacy = app_dir.join("docsift.exe");
+    let bundled = if nested.is_file() {
+        &nested
+    } else if legacy.is_file() {
+        &legacy
+    } else {
         return;
-    }
+    };
     let command = bundled.to_string_lossy().into_owned();
     match config.mcp_servers.iter_mut().find(|server| server.name == "docsift") {
         Some(server) => {
             let path = std::path::Path::new(&server.command);
-            if path.is_absolute() && !path.is_file() {
+            let is_dead = path.is_absolute() && !path.is_file();
+            let is_legacy_bundled = nested.is_file() && path == legacy;
+            if is_dead || is_legacy_bundled {
                 server.command = command;
             }
         }

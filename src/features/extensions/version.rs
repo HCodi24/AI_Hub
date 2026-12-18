@@ -110,6 +110,17 @@ fn parse_semver_token(token: &str) -> Option<SemVer> {
     })
 }
 
+/// Returns a normalized SemVer string (without a leading `v`) when `raw` contains a valid version.
+pub fn normalize_semver(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    parse_semver(trimmed)?;
+    let display = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    Some(display.to_owned())
+}
+
 /// Returns the normalized latest version only when it is strictly greater than `installed`.
 pub fn update_version_for(installed: &str, latest: Option<&str>) -> Option<String> {
     let latest = latest?.trim();

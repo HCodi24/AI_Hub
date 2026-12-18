@@ -61,14 +61,33 @@ fn catalog_strings_do_not_contain_mojibake() {
 
 #[test]
 fn the_docsift_card_follows_the_app_mcp_entry() {
-    let missing = super::docsift_card(None);
+    let missing = super::status::docsift_card_from_parts(None, false, None, None);
     assert!(!missing.installed && missing.enabled.is_none());
-    let program = std::env::current_exe().unwrap().to_string_lossy().into_owned();
-    let mut server = crate::config::McpServerConfig { name: "docsift".into(), command: program, args: vec![], env: Default::default(), enabled: false };
-    let off = super::docsift_card(Some(&server));
+    assert_eq!(missing.homepage, super::docsift::HOMEPAGE);
+    assert!(missing.actions.iter().any(|a| a.id == "install"));
+    assert!(missing.actions.iter().any(|a| a.id == "upgrade"));
+
+    let mut server = crate::config::McpServerConfig {
+        name: "docsift".into(),
+        command: "C:/MutiS/tools/docsift/docsift.exe".into(),
+        args: vec![],
+        env: Default::default(),
+        enabled: false,
+    };
+    let off = super::status::docsift_card_from_parts(
+        Some(&server),
+        true,
+        Some("0.1.3".into()),
+        Some("0.1.4".into()),
+    );
     assert!(off.installed && off.enabled == Some(false) && !off.codex);
+    assert_eq!(off.version.as_deref(), Some("0.1.3"));
+    assert_eq!(off.update_version.as_deref(), Some("0.1.4"));
+
     server.enabled = true;
-    assert!(super::docsift_card(Some(&server)).claude);
-    server.command = "Z:/nowhere/docsift.exe".into();
-    assert!(!super::docsift_card(Some(&server)).installed);
+    let on = super::status::docsift_card_from_parts(Some(&server), true, Some("0.1.3".into()), None);
+    assert!(on.claude && on.codex && on.update_version.is_none());
+
+    let broken = super::status::docsift_card_from_parts(Some(&server), false, None, None);
+    assert!(!broken.installed && broken.enabled.is_none());
 }

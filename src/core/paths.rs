@@ -31,3 +31,7 @@ pub fn mutis_dir(config_path: &Path) -> Result<PathBuf> {
 pub fn backups_dir(config_path: &Path) -> Result<PathBuf> {
     Ok(data_dir(config_path)?.join("backups"))
 }
+
+pub fn docsift_dir(config_path: &Path) -> Result<PathBuf> {
+    Ok(data_dir(config_path)?.join("tools").join("docsift"))
+}

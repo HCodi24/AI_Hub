@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, GitCommitHorizontal, RefreshCw } from "lucide-react";
 import { gitBranchApi, type GitBranch, type GitRepoBranch } from "@/apis/git-branch.api";
 import { notify } from "@/components/toast/toast";
+import type { TooltipRow, TooltipStat } from "@/components/tooltip/tooltip-layer";
 import { usePopupFit } from "@/lib/use-popup-fit";
 import { chatText } from "@/text/chat";
 import { GitCommitDialog } from "./git-commit-dialog";
@@ -129,7 +130,7 @@ export function GitBranchMenu({ folder }: Props) {
       const running = Boolean(
         current?.ci?.state === "running" || current?.repos.some(repo => repo.ci?.state === "running"),
       );
-      return running ? 15_000 : 30_000;
+      return running ? 8_000 : 15_000;
     },
     refetchIntervalInBackground: false,
     staleTime: 0,
@@ -589,9 +590,63 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     totalDirty > 0 ? chatText.gitBranch.dirtyCount(totalDirty) : null,
   ].filter(Boolean).join(" · ");
 
-  const tooltipTitle = multi
-    ? `${chatText.gitBranch.title} · ${chatText.gitBranch.repoCount(repos.length)}`
-    : chatText.gitBranch.title;
+  const tooltipTitle = chatText.gitBranch.title;
+  const tooltipMeta = multi
+    ? chatText.gitBranch.repoCount(repos.length)
+    : singleRepo
+      ? (singleRepo.branch ?? chatText.gitBranch.detachedTooltip(singleRepo.detachedHead ?? ""))
+      : undefined;
+
+  const tooltipRows = useMemo<TooltipRow[] | null>(() => {
+    if (singleRepo) {
+      const rows: TooltipRow[] = [];
+      if (triggerCiState && triggerCiLabel) {
+        rows.push({
+          label: singleRepo.ci?.workflowName || "GitHub Actions",
+          stats: [{
+            text: triggerCiLabel,
+            tone: triggerCiState === "failure" ? "danger" : "warning",
+            dot: triggerCiState,
+          }],
+        });
+      }
+      const syncStats: TooltipStat[] = [];
+      if (singleRepo.behind > 0) syncStats.push({ text: `↓${singleRepo.behind}`, tone: "accent" });
+      if (singleRepo.ahead > 0) syncStats.push({ text: `↑${singleRepo.ahead}`, tone: "mono" });
+      if (singleRepo.dirtyCount > 0) syncStats.push({ text: chatText.gitBranch.dirtyCount(singleRepo.dirtyCount), tone: "muted" });
+      if (syncStats.length > 0) {
+        rows.push({
+          label: repoDisplayName(singleRepo),
+          stats: syncStats,
+        });
+      }
+      return rows.length > 0 ? rows : null;
+    }
+
+    const MAX_TOOLTIP_REPOS = 6;
+    const rows: TooltipRow[] = repos.slice(0, MAX_TOOLTIP_REPOS).map(repo => {
+      const stats: TooltipStat[] = [];
+      if (repo.behind > 0) stats.push({ text: `↓${repo.behind}`, tone: "accent" });
+      if (repo.ahead > 0) stats.push({ text: `↑${repo.ahead}`, tone: "mono" });
+      if (repo.dirtyCount > 0) stats.push({ text: chatText.gitBranch.dirtyCount(repo.dirtyCount), tone: "muted" });
+      const ciTone = repo.ci?.state === "running" || repo.ci?.state === "failure" ? repo.ci.state : undefined;
+      return {
+        label: repoDisplayName(repo),
+        badge: repoBranchLabel(repo),
+        dot: ciTone,
+        stats: stats.length > 0 ? stats : undefined,
+      };
+    });
+    if (repos.length > MAX_TOOLTIP_REPOS) {
+      rows.push({ label: `+${repos.length - MAX_TOOLTIP_REPOS} repo khác`, muted: true });
+    }
+    return rows;
+  }, [repos, singleRepo, triggerCiLabel, triggerCiState]);
+
+  const tooltipRowsJson = useMemo(
+    () => (tooltipRows ? JSON.stringify(tooltipRows) : undefined),
+    [tooltipRows],
+  );
 
   const tooltipBody = useMemo(() => {
     if (singleRepo) {
@@ -603,9 +658,9 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         repo.behind > 0 ? `↓${repo.behind}` : null,
         repo.ahead > 0 ? `↑${repo.ahead}` : null,
         repo.dirtyCount > 0 ? chatText.gitBranch.dirtyCount(repo.dirtyCount) : null,
-      ].filter(Boolean).join(" ");
-      return `${repoDisplayName(repo)}: ${repoBranchLabel(repo)}${counts ? ` (${counts})` : ""}`;
-    }).join(" · ");
+      ].filter(Boolean).join(" · ");
+      return `${repoDisplayName(repo)} · ${repoBranchLabel(repo)}${counts ? ` · ${counts}` : ""}`;
+    }).join("\n");
   }, [repos, singleRepo, triggerSyncDetails]);
 
   const ariaLabel = useMemo(() => {
@@ -807,7 +862,14 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
       event.preventDefault();
       buttons[event.key === "ArrowDown" ? 0 : buttons.length - 1]?.focus();
     }}>
-      <summary aria-label={ariaLabel} title={open ? undefined : tooltipBody} data-tooltip-title={open ? undefined : tooltipTitle}>
+      <summary
+        aria-label={ariaLabel}
+        title={open ? undefined : tooltipBody}
+        data-tooltip-title={open ? undefined : tooltipTitle}
+        data-tooltip-meta={open ? undefined : tooltipMeta}
+        data-tooltip-meta-mono={!open && !multi ? "true" : undefined}
+        data-tooltip-rows={open ? undefined : tooltipRowsJson}
+      >
         <span
           className={styles.iconWrap}
           data-ci={triggerCiState ?? undefined}

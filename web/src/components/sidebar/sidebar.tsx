@@ -354,10 +354,10 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
       </div>
       <div id="sidebar-content" data-glass="sidebar-content" className={styles.content}>
         <div className={styles.brand}><img className={styles.logo} src={LOGO} alt="" aria-hidden="true" /><strong>{chatText.brand}</strong>
-          {!treeOpen && <IconButton aria-label={chatText.searchChats} aria-expanded={searching} aria-controls="sidebar-search" onClick={() => { setSearching(!searching); setQuery(""); }}><Search size={20} /></IconButton>}
-          <div className={styles.close}><IconButton aria-label={chatText.close} onClick={() => setDrawer(false)}><X size={20} /></IconButton></div>
+          {!treeOpen && <IconButton className={styles.brandAction} aria-label={chatText.searchChats} aria-expanded={searching} aria-controls="sidebar-search" onClick={() => { setSearching(!searching); setQuery(""); }}><Search size={17} /></IconButton>}
+          <div className={styles.close}><IconButton className={styles.brandAction} aria-label={chatText.close} onClick={() => setDrawer(false)}><X size={18} /></IconButton></div>
         </div>
-        <button className={styles.newChat} onClick={() => { reset(); companionReact("newChat"); }}><PenSquare size={18} aria-hidden="true" />{chatText.newChat}</button>
+        <button className={styles.newChat} onClick={() => { reset(); companionReact("newChat"); }}><PenSquare size={16} aria-hidden="true" /><span>{chatText.newChat}</span></button>
         {treeOpen ? <section id="sidebar-files" tabIndex={-1} className={styles.files} aria-label={chatText.projectTree}>
           {settingsFolder ? <FolderTree key={settingsFolder} folder={settingsFolder} />
             : <><h2>{chatText.projectTree}</h2><p>{chatText.treeNoFolder}</p></>}
@@ -399,24 +399,27 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
                   </IconButton>
                 </>}
               </div>
-              {open && items.map((chat) => <div key={chat.id}>
-                <div className={styles.chatRow} data-active={chat.id === id || undefined} data-selected={selecting && selected.has(chat.id) || undefined} onContextMenu={event => {
-                  event.preventDefault();
-                  if (selecting) return;
-                  const fromKeyboard = (event.detail === 0 && event.button !== 2) || (event.clientX === 0 && event.clientY === 0);
-                  const row = event.currentTarget;
-                  const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
-                  setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
-                }}>
-                  {selecting && <input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={runningChatIds.has(chat.id) || deleting}
-                    aria-label={chat.title || chatText.newChat} onChange={() => toggleSelected(chat.id)} />}
-                  <button className={styles.chatItem} disabled={deleting} aria-busy={runningChatIds.has(chat.id)} aria-current={chat.id === id ? "page" : undefined} title={chat.title || chatText.newChat}
-                    onClick={() => { if (selecting) { if (!runningChatIds.has(chat.id)) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{chat.title || chatText.newChat}</span></button>
-                  <div className={styles.chatStatus}>
-                    {runningChatIds.has(chat.id) && <span className={styles.chatRunning} role="img" aria-label={chatText.chatRunning} />}
-                  </div>
-                </div>
-              </div>)}
+              {open && items.length > 0 && <div className={styles.groupItems}>
+                {items.map((chat) => {
+                  const isRunning = runningChatIds.has(chat.id);
+                  return <div key={chat.id} className={styles.chatRow} data-active={chat.id === id || undefined} data-selected={selecting && selected.has(chat.id) || undefined} onContextMenu={event => {
+                    event.preventDefault();
+                    if (selecting) return;
+                    const fromKeyboard = (event.detail === 0 && event.button !== 2) || (event.clientX === 0 && event.clientY === 0);
+                    const row = event.currentTarget;
+                    const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
+                    setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
+                  }}>
+                    {selecting && <input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={isRunning || deleting}
+                      aria-label={chat.title || chatText.newChat} onChange={() => toggleSelected(chat.id)} />}
+                    <button className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined} title={chat.title || chatText.newChat}
+                      onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{chat.title || chatText.newChat}</span></button>
+                    {isRunning && <div className={styles.chatStatus}>
+                      <span className={styles.chatRunning} role="img" aria-label={chatText.chatRunning} />
+                    </div>}
+                  </div>;
+                })}
+              </div>}
             </section>;
           })}
         </ScrollArea>

@@ -9,10 +9,10 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::Command};
 
-const CI_RUNNING_TTL: Duration = Duration::from_secs(20);
-const CI_IDLE_TTL: Duration = Duration::from_secs(75);
-const CI_UNAUTH_IDLE_TTL: Duration = Duration::from_secs(180);
-const CI_FORCE_MIN_GAP: Duration = Duration::from_secs(5);
+const CI_RUNNING_TTL: Duration = Duration::from_secs(10);
+const CI_IDLE_TTL: Duration = Duration::from_secs(20);
+const CI_UNAUTH_IDLE_TTL: Duration = Duration::from_secs(45);
+const CI_FORCE_MIN_GAP: Duration = Duration::from_secs(3);
 const CI_HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 const TOKEN_CMD_TIMEOUT: Duration = Duration::from_secs(3);
 const TOKEN_CACHE_TTL: Duration = Duration::from_secs(10 * 60);

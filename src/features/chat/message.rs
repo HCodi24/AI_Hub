@@ -49,10 +49,6 @@ pub(crate) fn document_prompt<'a>(attachments: impl IntoIterator<Item = &'a Chat
     prompt
 }
 
-pub(crate) fn pdf_prompt<'a>(attachments: impl IntoIterator<Item = &'a ChatAttachment>) -> String {
-    document_prompt(attachments)
-}
-
 /// `error` saved on an assistant reply the user stopped (or whose connection dropped): a reload still shows it was cut short.
 pub const STOPPED_NOTE: &str = "Đã dừng";
 

@@ -17,7 +17,7 @@ pub(crate) async fn extension_list(
 ) -> Json<Vec<crate::extensions::Card>> {
     let mut cards = crate::extensions::status(q.folder.as_deref()).await;
     let docsift = state.config.read().await.mcp_servers.iter().find(|server| server.name == "docsift").cloned();
-    cards.push(crate::extensions::docsift_card(docsift.as_ref()));
+    cards.push(crate::extensions::docsift_card(docsift.as_ref()).await);
     Json(cards)
 }
 pub(crate) async fn extension_stop(

@@ -5,6 +5,7 @@ export const settingsText = {
   tabs: {
     providers: "Nguồn AI", general: "Chung",
     appearance: "Giao diện",
+    shortcuts: "Phím tắt",
     sound: "Âm thanh", mutis: "MutiS", addons: "Plugin & Skill", extensions: "Tiện ích", pets: "Pet", dev: "Phát triển", dashboard: "Dashboard",
   },
   save: "Lưu", saved: "Đã lưu", delete: "Xoá", cancel: "Hủy", loading: "Đang tải…", error: "Có lỗi xảy ra",
@@ -55,6 +56,164 @@ export const settingsText = {
     resetThickness: "Đặt lại độ dày kính mặc định",
     background: "Hình nền", changeBackground: "Đổi hình nền", resetBackground: "Mặc định",
     backgroundError: "Không thể lưu hình nền này.",
+  },
+  shortcuts: {
+    lead: "Tổng hợp các phím tắt và thao tác chuột đang được hỗ trợ trong ứng dụng.",
+    searchLabel: "Tìm kiếm phím tắt hoặc thao tác",
+    searchPlaceholder: "Tìm thao tác hoặc phím (vd: zoom, terminal, git, ctrl…)",
+    clearSearch: "Xóa từ khóa tìm kiếm",
+    or: "/",
+    noMatch: (query: string) => `Không tìm thấy thao tác nào khớp “${query}”.`,
+    groups: [
+      {
+        id: "display",
+        title: "Hiển thị & cửa sổ",
+        items: [
+          {
+            id: "app-zoom-wheel",
+            action: "Phóng to / thu nhỏ ứng dụng",
+            description: "Thu phóng toàn bộ giao diện (50% – 200%, tự lưu lại mức đã chọn). Cũng hỗ trợ chụm/tách trên touchpad.",
+            combos: [["Ctrl", "Lăn chuột"]],
+          },
+          {
+            id: "app-zoom-in",
+            action: "Phóng to thêm một nấc",
+            combos: [["Ctrl", "+"], ["Ctrl", "="]],
+          },
+          {
+            id: "app-zoom-out",
+            action: "Thu nhỏ một nấc",
+            combos: [["Ctrl", "-"]],
+          },
+          {
+            id: "app-zoom-reset",
+            action: "Đặt lại mức thu phóng về 100%",
+            combos: [["Ctrl", "0"]],
+          },
+          {
+            id: "window-maximize",
+            action: "Phóng to / khôi phục kích thước cửa sổ",
+            description: "Áp dụng khi nhấp đúp vào thanh tiêu đề trên cùng (bản desktop).",
+            combos: [["Nhấp đúp", "Thanh tiêu đề"]],
+          },
+        ],
+      },
+      {
+        id: "chat",
+        title: "Soạn tin & trò chuyện",
+        items: [
+          {
+            id: "chat-send",
+            action: "Gửi tin nhắn",
+            description: "Cũng dùng để chọn nhanh mục đang nổi bật trong menu gợi ý skill.",
+            combos: [["Enter"]],
+          },
+          {
+            id: "chat-newline",
+            action: "Xuống dòng trong ô soạn tin",
+            combos: [["Shift", "Enter"]],
+          },
+          {
+            id: "chat-skill-menu",
+            action: "Mở menu gợi ý skill",
+            description: "Gõ dấu gạch chéo ở đầu ô soạn tin để chọn skill nhanh.",
+            combos: [["/"]],
+          },
+          {
+            id: "chat-skill-nav",
+            action: "Di chuyển giữa các skill gợi ý",
+            combos: [["↑"], ["↓"]],
+          },
+          {
+            id: "chat-paste-drop",
+            action: "Đính kèm ảnh, tệp hoặc thư mục",
+            description: "Dán trực tiếp từ clipboard hoặc kéo thả tệp, thư mục vào khung chat.",
+            combos: [["Ctrl", "V"], ["Kéo thả"]],
+          },
+          {
+            id: "chat-escape",
+            action: "Đóng hộp thoại, menu hoặc gợi ý đang mở",
+            combos: [["Esc"]],
+          },
+        ],
+      },
+      {
+        id: "dev-git",
+        title: "Terminal & Git",
+        items: [
+          {
+            id: "terminal-toggle",
+            action: "Mở hoặc đóng bảng Terminal",
+            combos: [["Ctrl", "`"]],
+          },
+          {
+            id: "git-commit-submit",
+            action: "Commit ngay các thay đổi đã chọn",
+            description: "Hoạt động khi đang mở hộp thoại Commit trong menu nhánh Git.",
+            combos: [["Ctrl", "Enter"]],
+          },
+          {
+            id: "git-branch-nav",
+            action: "Điều hướng và chọn nhánh trong menu Git",
+            combos: [["↑"], ["↓"], ["Enter"]],
+          },
+        ],
+      },
+      {
+        id: "lightbox",
+        title: "Xem ảnh phóng to",
+        items: [
+          {
+            id: "lightbox-zoom",
+            action: "Phóng to / thu nhỏ ảnh theo vị trí con trỏ",
+            description: "Hỗ trợ thu phóng mượt từ 100% đến 800%.",
+            combos: [["Lăn chuột"]],
+          },
+          {
+            id: "lightbox-pan",
+            action: "Di chuyển vùng ảnh đang phóng to",
+            combos: [["Kéo chuột trái"]],
+          },
+          {
+            id: "lightbox-reset",
+            action: "Đặt lại kích thước ảnh về 100%",
+            combos: [["Nhấp đúp"], ["0"]],
+          },
+          {
+            id: "lightbox-nav",
+            action: "Chuyển sang ảnh trước / ảnh tiếp theo",
+            description: "Hoạt động khi tin nhắn hoặc bộ xem có nhiều ảnh.",
+            combos: [["←"], ["→"]],
+          },
+          {
+            id: "lightbox-close",
+            action: "Đóng trình xem ảnh",
+            combos: [["Esc"]],
+          },
+        ],
+      },
+      {
+        id: "preview",
+        title: "Bảng xem trước",
+        items: [
+          {
+            id: "preview-resize",
+            action: "Điều chỉnh độ rộng bảng xem trước",
+            description: "Kéo thanh chia giữa hai khung hoặc chọn thanh chia rồi bấm phím mũi tên.",
+            combos: [["←"], ["→"]],
+          },
+        ],
+      },
+    ] as ReadonlyArray<{
+      id: string;
+      title: string;
+      items: ReadonlyArray<{
+        id: string;
+        action: string;
+        description?: string;
+        combos: ReadonlyArray<ReadonlyArray<string>>;
+      }>;
+    }>,
   },
   sound: {
     title: "Âm báo",
@@ -222,7 +381,7 @@ export const settingsText = {
     engineOn: "Đang chạy", engineOff: "Đang tắt", homepage: "Trang chủ", log: "Nhật ký", stop: "Dừng", done: "Hoàn tất", failed: "Lệnh thất bại",
     upgradeTo: (version: string) => `Nâng cấp ${version}`,
     autoIndex: "Tự dùng CodeGraph khi bắt đầu chat: lập hoặc đồng bộ chỉ mục dự án và đưa ngữ cảnh cho AI", autoIndexSaved: "Đã lưu",
-    docsiftUse: "Cho AI dùng docsift trong chat để đọc PDF và Word (.docx)",
+    docsiftUse: "Cho AI dùng docsift trong chat để đọc PDF, Word, Excel và PowerPoint",
     confirm: (label: string, command: string, modifies: string) => `Thực hiện: ${label}\nLệnh: ${command}\nCó thể sửa: ${modifies}`,
     run: "Chạy", empty: "Chưa có hoạt động.",
   },

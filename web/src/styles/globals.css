@@ -1,6 +1,7 @@
 @import "./tokens.css";
 * { box-sizing: border-box; }
 html, body, #__next { margin: 0; height: 100%; width: 100%; }
+html[data-app-css-zoom="true"] { zoom: var(--app-zoom, 1); overflow: hidden; }
 body { background: var(--bg); color: var(--text); font: var(--font-body)/1.5 var(--font-sans); }
 ::selection { background: var(--color-selection); color: var(--text); }
 button, input, select, textarea { font: inherit; color: inherit; }

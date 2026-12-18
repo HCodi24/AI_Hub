@@ -93,7 +93,7 @@ async fn pdf_upload_validates_and_resolves_only_within_its_chat() {
     assert_eq!(files[0].name, "Báo cáo.PDF");
     assert!(FsPath::new(&files[0].path).is_absolute());
     assert_eq!(fs::read(&files[0].path).unwrap(), pdf);
-    let prompt = crate::chat::pdf_prompt(&files);
+    let prompt = crate::chat::document_prompt(&files);
     assert!(prompt.contains("docsift") && prompt.contains("Báo cáo.PDF"));
     assert!(prompt.contains(&serde_json::to_string(&files[0].path).unwrap()));
     assert!(!prompt.contains("private test content"));

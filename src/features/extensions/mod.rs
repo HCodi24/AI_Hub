@@ -1,4 +1,5 @@
 mod catalog;
+pub mod docsift;
 mod index;
 mod status;
 mod version;

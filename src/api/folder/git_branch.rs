@@ -499,6 +499,7 @@ fn parse_ahead_behind(stdout: &[u8]) -> (u32, u32) {
     (ahead, behind)
 }
 
+#[cfg(test)]
 async fn git_branch_info(path: &str) -> GitBranchInfo {
     let Some(dir) = valid_workdir(path) else {
         return GitBranchInfo::default();

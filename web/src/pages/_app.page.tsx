@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AppProps } from "next/app";
 import { useEffect, useState } from "react";
+import { AppZoomController } from "@/components/app-zoom/app-zoom-controller";
 import { TooltipLayer } from "@/components/tooltip/tooltip-layer";
 import { applyDefaultTheme, loadDefaultTheme } from "@/components/features/settings/appearance/theme/default-theme";
 import { GlassyLensEngine } from "@/components/features/settings/appearance/theme/glass/glassy-lens-engine";
@@ -18,6 +19,7 @@ export default function App({ Component, pageProps }: AppProps) {
   return (
     <QueryClientProvider client={queryClient}>
       <Component {...pageProps} />
+      <AppZoomController />
       <TooltipLayer />
       <GlassyLensEngine />
     </QueryClientProvider>

@@ -6,7 +6,11 @@
 # signed and dist\latest.json is written; upload the installer, its .sig and latest.json to a GitHub Release tagged v<version>.
 # Without a key the build still works, it just makes no update package.
 # First run needs network: npm packages for the Tauri CLI, Rust crates, and Tauri downloads NSIS once.
-param([ValidateSet('build', 'check', 'publish')][string]$Action = 'build')
+param(
+  [ValidateSet('build', 'check', 'publish')][string]$Action = 'build',
+  [string]$DocsiftVersion = 'v0.1.3',
+  [switch]$LocalDocsift
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -81,20 +85,65 @@ Invoke-Step 'Giao diện (npm run build)' (Join-Path $repo 'web') { npm run buil
 # The installer bundles target\release\ai-hub.exe, so the server is always built into the default target folder.
 Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
 Invoke-Step 'Server (cargo build --release)' $repo { cargo build --release }
-# docsift (PDF reader for the AI) ships beside the server, so every installed machine has it. Static CRT: no VC++ runtime needed there.
-$docsift = if ($env:MUTIS_DOCSIFT) { $env:MUTIS_DOCSIFT } else { Join-Path (Split-Path -Parent $repo) 'docsift_mcp' }
-$pdfium = Join-Path $docsift 'target\release\pdfium.dll'
-foreach ($need in @((Join-Path $docsift 'Cargo.toml'), $pdfium)) {
-  if (-not (Test-Path $need)) { throw "Thiếu $need (đặt MUTIS_DOCSIFT trỏ tới thư mục docsift_mcp)" }
+# docsift (document reader MCP) ships in tools\docsift\ beside the server, fetched from HCodi24/docsift_mcp Releases and cached locally.
+# Pass -LocalDocsift to build from a sibling ..\docsift_mcp checkout instead.
+$docsiftRepo = 'HCodi24/docsift_mcp'
+$docsiftVer = if ($env:MUTIS_DOCSIFT_VERSION) { $env:MUTIS_DOCSIFT_VERSION.Trim() } else { $DocsiftVersion.Trim() }
+if ($docsiftVer -and $docsiftVer -ne 'latest' -and -not $docsiftVer.StartsWith('v')) { $docsiftVer = "v$docsiftVer" }
+if ($LocalDocsift) {
+  $docsift = if ($env:MUTIS_DOCSIFT) { $env:MUTIS_DOCSIFT } else { Join-Path (Split-Path -Parent $repo) 'docsift_mcp' }
+  $pdfium = Join-Path $docsift 'target\release\pdfium.dll'
+  foreach ($need in @((Join-Path $docsift 'Cargo.toml'), $pdfium)) {
+    if (-not (Test-Path $need)) { throw "Thiếu $need (đặt MUTIS_DOCSIFT trỏ tới thư mục docsift_mcp)" }
+  }
+  # Own target folder: a running AI keeps docsift\target\release\docsift.exe open, and Windows cannot replace it.
+  $docsiftOut = Join-Path $docsift 'target\bundle'
+  $oldFlags = $env:RUSTFLAGS
+  $env:RUSTFLAGS = '-C target-feature=+crt-static'
+  try { Invoke-Step 'docsift (local cargo build --release)' $docsift { cargo build --release --target-dir $docsiftOut } }
+  finally { $env:RUSTFLAGS = $oldFlags }
+  $docsiftExe = Join-Path $docsiftOut 'release\docsift.exe'
+  $docsiftPdfium = $pdfium
+} else {
+  if (-not $docsiftVer -or $docsiftVer -eq 'latest') {
+    Write-Host "== Kiểm tra bản phát hành mới nhất của $docsiftRepo"
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$docsiftRepo/releases/latest" -Headers @{ 'User-Agent' = 'mutis-build'; 'Accept' = 'application/vnd.github+json' }
+    $docsiftVer = [string]$rel.tag_name
+    if (-not $docsiftVer) { throw "Không đọc được tag bản phát hành mới nhất của $docsiftRepo." }
+  }
+  $docsiftCache = Join-Path $repo "target\vendor\docsift\$docsiftVer"
+  $docsiftExe = Join-Path $docsiftCache 'docsift.exe'
+  $docsiftPdfium = Join-Path $docsiftCache 'pdfium.dll'
+  if (-not ((Test-Path -LiteralPath $docsiftExe -PathType Leaf) -and (Test-Path -LiteralPath $docsiftPdfium -PathType Leaf))) {
+    $assetName = "docsift-$docsiftVer-windows-x64.zip"
+    $assetUrl = "https://github.com/$docsiftRepo/releases/download/$docsiftVer/$assetName"
+    $tmpRoot = Join-Path $env:TEMP ("mutis-docsift-" + [guid]::NewGuid().ToString('N'))
+    $tmpZip = Join-Path $tmpRoot $assetName
+    $tmpStage = Join-Path $tmpRoot 'extract'
+    New-Item -ItemType Directory -Force $tmpStage | Out-Null
+    try {
+      Write-Host "== Tải docsift $docsiftVer ($assetName)"
+      Invoke-WebRequest -Uri $assetUrl -OutFile $tmpZip -Headers @{ 'User-Agent' = 'mutis-build' } -UseBasicParsing
+      Expand-Archive -LiteralPath $tmpZip -DestinationPath $tmpStage -Force
+      $foundExe = Get-ChildItem -Path $tmpStage -Filter 'docsift.exe' -File -Recurse | Select-Object -First 1
+      $foundPdfium = Get-ChildItem -Path $tmpStage -Filter 'pdfium.dll' -File -Recurse | Select-Object -First 1
+      if (-not $foundExe -or -not $foundPdfium) {
+        throw "Gói $assetName thiếu docsift.exe hoặc pdfium.dll."
+      }
+      New-Item -ItemType Directory -Force $docsiftCache | Out-Null
+      Copy-Item -LiteralPath $foundExe.FullName -Destination $docsiftExe -Force
+      Copy-Item -LiteralPath $foundPdfium.FullName -Destination $docsiftPdfium -Force
+    } finally {
+      Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } else {
+    Write-Host "== docsift $docsiftVer (dùng bản cache sẵn)"
+  }
 }
-# Own target folder: a running AI keeps docsift\target\release\docsift.exe open, and Windows cannot replace it.
-$docsiftOut = Join-Path $docsift 'target\bundle'
-$oldFlags = $env:RUSTFLAGS
-$env:RUSTFLAGS = '-C target-feature=+crt-static'
-try { Invoke-Step 'docsift (cargo build --release)' $docsift { cargo build --release --target-dir $docsiftOut } }
-finally { $env:RUSTFLAGS = $oldFlags }
-$extras = @((Join-Path $docsiftOut 'release\docsift.exe'), $pdfium)
-Copy-Item $extras (Join-Path $repo 'target\release') -Force
+$docsiftReleaseDir = Join-Path $repo 'target\release\tools\docsift'
+New-Item -ItemType Directory -Force $docsiftReleaseDir | Out-Null
+$extras = @($docsiftExe, $docsiftPdfium)
+Copy-Item $extras $docsiftReleaseDir -Force
 if (-not (Test-Path (Join-Path $desktop 'node_modules\@tauri-apps\cli'))) {
   Invoke-Step 'Tauri CLI (npm install)' $desktop { npm install --no-audit --no-fund }
 }
@@ -111,7 +160,10 @@ if (-not $setup) { throw 'Missing installer in desktop\target\release\bundle\nsi
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $server (Join-Path $out 'ai-hub.exe') -Force
 Copy-Item $window (Join-Path $out 'MutiS.exe') -Force
-Copy-Item $extras $out -Force
+$outDocsift = Join-Path $out 'tools\docsift'
+New-Item -ItemType Directory -Force $outDocsift | Out-Null
+Copy-Item $extras $outDocsift -Force
+Remove-Item (Join-Path $out 'docsift.exe'), (Join-Path $out 'pdfium.dll') -Force -ErrorAction SilentlyContinue
 Copy-Item $setup.FullName (Join-Path $dist $setup.Name) -Force
 $sig = "$($setup.FullName).sig"
 if ($signing -and (Test-Path $sig)) {
@@ -131,4 +183,6 @@ if ($signing -and (Test-Path $sig)) {
   Write-Host "Gói cập nhật: $dist\latest.json + $($setup.Name).sig (tải cả ba lên Release v$version)"
 }
 Write-Host "Xong: $dist"
-Get-ChildItem $out, (Join-Path $dist $setup.Name) | ForEach-Object { '{0,-32} {1,8:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+Get-ChildItem $out -File | ForEach-Object { '{0,-32} {1,8:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+Get-ChildItem $outDocsift -File | ForEach-Object { '{0,-32} {1,8:N1} MB' -f ("tools\docsift\$($_.Name)"), ($_.Length / 1MB) }
+Get-Item (Join-Path $dist $setup.Name) | ForEach-Object { '{0,-32} {1,8:N1} MB' -f $_.Name, ($_.Length / 1MB) }

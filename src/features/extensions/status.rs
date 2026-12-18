@@ -1,4 +1,4 @@
-use super::{catalog::CATALOG, version};
+use super::{catalog::CATALOG, docsift, version};
 use crate::providers::cli_support;
 use serde::Serialize;
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
@@ -98,27 +98,69 @@ pub async fn status(folder: Option<&str>) -> Vec<Card> {
     cards
 }
 
-/// docsift ships with the desktop app, so its card reads the app's own MCP entry instead of installing anything.
-pub fn docsift_card(server: Option<&crate::config::McpServerConfig>) -> Card {
-    let installed = server.is_some_and(|server| {
-        std::path::Path::new(&server.command).is_file() || cli_support::resolve_executable(&server.command, None).is_some()
-    });
+fn resolve_docsift_exe(server: Option<&crate::config::McpServerConfig>) -> Option<PathBuf> {
+    let server = server?;
+    let direct = PathBuf::from(&server.command);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    cli_support::resolve_executable(&server.command, None)
+}
+
+pub(super) fn docsift_card_from_parts(
+    server: Option<&crate::config::McpServerConfig>,
+    installed: bool,
+    installed_version: Option<String>,
+    update_version: Option<String>,
+) -> Card {
     let enabled = installed && server.is_some_and(|server| server.enabled);
     Card {
         id: "docsift",
         name: "docsift",
-        description: "Giúp AI đọc tài liệu PDF và Word (.docx) mà tốn ít token: xem mục lục, đọc đúng trang, xem đúng vùng ảnh.",
-        homepage: "",
+        description: "Giúp AI đọc tài liệu PDF, Word (.docx), Excel (.xlsx) và PowerPoint (.pptx) mà tốn ít token: xem mục lục, đọc đúng trang, xem đúng vùng ảnh.",
+        homepage: docsift::HOMEPAGE,
         installed,
-        version: None,
-        update_version: None,
+        version: installed_version,
+        update_version,
         // The app hands the server to every Codex and Claude chat while it is on.
         codex: enabled,
         claude: enabled,
         folder_indexed: None,
         enabled: server.filter(|_| installed).map(|server| server.enabled),
-        actions: Vec::new(),
+        actions: vec![
+            ActionView {
+                id: "install",
+                label: "Cài đặt",
+                command: format!("Tải docsift từ GitHub Releases ({})", docsift::REPO),
+                modifies: "%APPDATA%\\ai-hub\\tools\\docsift\\",
+            },
+            ActionView {
+                id: "upgrade",
+                label: "Nâng cấp",
+                command: format!("Tải bản mới docsift từ GitHub Releases ({})", docsift::REPO),
+                modifies: "%APPDATA%\\ai-hub\\tools\\docsift\\",
+            },
+        ],
     }
+}
+
+/// docsift ships under `tools/docsift/` with the desktop app (enabled by default, optional to toggle)
+/// and can also be checked/updated independently from GitHub Releases into AppData.
+pub async fn docsift_card(server: Option<&crate::config::McpServerConfig>) -> Card {
+    let exe = resolve_docsift_exe(server);
+    let installed = exe.is_some();
+    let installed_version = match exe.as_deref() {
+        Some(path) => docsift::probe_version(path).await,
+        None => None,
+    };
+    let update_version = match installed_version.as_deref() {
+        Some(current) => {
+            let latest = docsift::latest_release(false).await;
+            version::update_version_for(current, latest.as_ref().map(|rel| rel.version.as_str()))
+        }
+        None => None,
+    };
+    docsift_card_from_parts(server, installed, installed_version, update_version)
 }
 
 /// Whether a container engine (Docker Desktop, Kiri...) answers the `docker` command right now.

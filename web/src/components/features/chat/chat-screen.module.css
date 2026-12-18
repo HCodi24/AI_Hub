@@ -1,4 +1,4 @@
-.shell { height: 100dvh; display: flex; overflow: hidden; background: var(--surface); }
+.shell { height: 100%; display: flex; overflow: hidden; background: var(--surface); }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; background: var(--bg); }
 .chatFrame { container: chatframe / inline-size; position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .chatFrame[data-pet-size="small"] { --chat-pet-width: 28px; }

@@ -30,6 +30,9 @@ pub(crate) async fn extension_action(
     Path((id, action_id)): Path<(String, String)>,
     Json(input): Json<ExtensionActionInput>,
 ) -> ApiResult<Response> {
+    if id == "docsift" && matches!(action_id.as_str(), "install" | "upgrade") {
+        return docsift_release_action(state, id).await;
+    }
     let Some((definition, action)) = crate::extensions::action(&id, &action_id) else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
@@ -105,6 +108,89 @@ pub(crate) async fn extension_action(
         let _ = tx.send(Err(result.err().unwrap_or_default())).await;
         release(&state2, &id2).await;
     });
+    let stream = ReceiverStream::new(rx).flat_map(|item| {
+        tokio_stream::iter(events(item).into_iter().map(Ok::<_, Infallible>))
+    });
+    Ok(Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response())
+}
+
+async fn docsift_release_action(state: AppState, id: String) -> ApiResult<Response> {
+    let mut running = state.extension_running.lock().await;
+    if running.contains_key(&id) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Extension đang có tác vụ",
+        ));
+    }
+    let token = CancellationToken::new();
+    running.insert(id.clone(), token.clone());
+    drop(running);
+
+    let tools_root = match crate::core::paths::docsift_dir(&state.config_path) {
+        Ok(dir) => dir,
+        Err(error) => {
+            release(&state, &id).await;
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Không xác định được thư mục cài docsift: {error}"),
+            ));
+        }
+    };
+
+    let (tx, rx) = mpsc::channel::<Result<String, String>>(64);
+    let state2 = state.clone();
+    let id2 = id.clone();
+    let job_guard = JobGuard::new(state.active_jobs.clone());
+    tokio::spawn(async move {
+        let _job_guard = job_guard;
+        let result =
+            crate::extensions::docsift::install_latest(&tx, token, tools_root).await;
+        match result {
+            Ok((version, exe_path)) => {
+                let save_result = {
+                    let mut config = state2.config.write().await;
+                    let command = exe_path.to_string_lossy().into_owned();
+                    match config
+                        .mcp_servers
+                        .iter_mut()
+                        .find(|server| server.name == "docsift")
+                    {
+                        Some(server) => server.command = command,
+                        None => config.mcp_servers.push(crate::config::McpServerConfig {
+                            name: "docsift".into(),
+                            command,
+                            args: Vec::new(),
+                            env: Default::default(),
+                            enabled: true,
+                        }),
+                    }
+                    crate::config::save(&state2.config_path, &config)
+                };
+                match save_result {
+                    Ok(()) => {
+                        let _ = tx
+                            .send(Ok(format!(
+                                "Đã cập nhật cấu hình MCP sang docsift v{version}."
+                            )))
+                            .await;
+                        let _ = tx.send(Err(String::new())).await;
+                    }
+                    Err(error) => {
+                        let _ = tx
+                            .send(Err(format!("Không lưu được cấu hình MCP: {error}")))
+                            .await;
+                    }
+                }
+            }
+            Err(error) => {
+                let _ = tx.send(Err(error)).await;
+            }
+        }
+        release(&state2, &id2).await;
+    });
+
     let stream = ReceiverStream::new(rx).flat_map(|item| {
         tokio_stream::iter(events(item).into_iter().map(Ok::<_, Infallible>))
     });
