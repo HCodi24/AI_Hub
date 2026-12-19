@@ -84,12 +84,8 @@ pub(super) async fn save_and_register(
         &avatar_source(provider_config, &request.model),
         request.model.clone(),
     ));
-    chat::save_record(&state.chats, &mut record).map_err(|_| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Không thể lưu lịch sử chat",
-        )
-    })?;
+    chat::save_record(&state.chats, &mut record)
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let cancel = CancellationToken::new();
     let request_id = Uuid::new_v4();
     {

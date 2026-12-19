@@ -79,6 +79,7 @@ pub(super) async fn finish(
     }
     if let Err(error) = chat::save_record(&task_state.chats, record) {
         eprintln!("Could not save chat record: {error:#}");
+        let _ = sse_sender.send(chat::sse_event("error", &json!({"text": format!("{error} Lịch sử chat chưa được lưu.")}))).await;
     }
     if log_enabled {
         log_task_end(record, task_state, started, task_kind, make_event);

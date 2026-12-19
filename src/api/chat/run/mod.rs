@@ -75,6 +75,7 @@ impl Run {
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut received_delta = false;
         let mut received_error = false;
+        let mut save_warned = false;
         loop {
             tokio::select! {
                 _ = task_cancel.cancelled() => break,
@@ -171,10 +172,15 @@ impl Run {
                         ));
                     }
                     if event.name == "done" { continue; }
-                    persist_event(&task_state.chats, &mut record, &event, &mut last_persist);
+                    let save_failed = persist_event(&task_state.chats, &mut record, &event, &mut last_persist);
                     if sse_sender.send(chat::sse_event(event.name, &event.data)).await.is_err() {
                         task_cancel.cancel();
                         break;
+                    }
+                    // The run goes on, but the history is not being saved: say so once in the chat instead of only in the log.
+                    if let Some(why) = save_failed.filter(|_| !save_warned) {
+                        save_warned = true;
+                        let _ = sse_sender.send(chat::sse_event("error", &json!({"text": format!("{why} Phần trả lời vẫn hiện ở đây nhưng chưa được lưu.")}))).await;
                     }
                 }
             }

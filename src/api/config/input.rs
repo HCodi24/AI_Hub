@@ -35,6 +35,8 @@ pub(crate) struct ConfigInput {
     #[serde(default)]
     pub(super) thread_token_budget: Option<u64>,
     #[serde(default)]
+    pub(super) api_thread_token_budget: Option<u64>,
+    #[serde(default)]
     pub(super) approval_wait_seconds: Option<u32>,
 }
 

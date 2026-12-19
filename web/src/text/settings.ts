@@ -264,6 +264,7 @@ export const settingsText = {
   },
   general: {
     idle: "Dừng lượt chạy khi AI im lặng quá (phút, 0 = không dừng)",
+    apiThreadBudget: "Nén ngữ cảnh worker API (DeepSeek…) khi lần gọi gần nhất đã đọc quá (token, 0 = không tự nén; hoặc 20.000–2.000.000). Phần cũ được tóm tắt, phần mới nhất giữ nguyên; tách riêng với ngưỡng thread ở trên",
     threadBudget: "Nén ngữ cảnh thread Codex khi thread đã đọc quá (token, 0 = không tự nén; hoặc 20.000–2.000.000). Chỉ khi gấp đôi mức này mà nén không giảm thì mới mở thread mới",
     claudeUsageApi: "Lấy hạn mức Claude từ Anthropic bằng đăng nhập của Claude Code (hiện ngay khi mở app; tắt thì chỉ cập nhật sau mỗi lượt chat)",
     approvalWait: "Chờ bạn cho phép lệnh ghi (giây, 10–3600); hết giờ mà chưa trả lời thì lệnh bị từ chối",

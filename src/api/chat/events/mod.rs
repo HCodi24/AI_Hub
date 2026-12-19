@@ -19,7 +19,8 @@ fn turn_provider(kind: &str) -> Option<&str> {
 }
 
 /// Strip memory protocol blocks from assistant messages on disk while preserving the in-memory record.
-fn persist_clean(store: &ChatStore, record: &mut ChatRecord) {
+/// Saves the record; the error text (already readable, e.g. "Ổ đĩa đầy: …") when it could not be saved.
+fn persist_clean(store: &ChatStore, record: &mut ChatRecord) -> Option<String> {
     let has_memory_block =
         |message: &ChatMessage| message.role == "assistant" && message.content.contains("<memory>");
     let result = if record.messages.iter().any(has_memory_block) {
@@ -38,14 +39,16 @@ fn persist_clean(store: &ChatStore, record: &mut ChatRecord) {
         record.updated_at = updated_at;
         result
     };
-    if let Err(error) = result {
+    result.err().map(|error| {
         eprintln!("Could not save chat record: {error:#}");
-    }
+        error.to_string()
+    })
 }
 
-fn save_now(store: &ChatStore, record: &mut ChatRecord, last_persist: &mut Instant) {
-    persist_clean(store, record);
+fn save_now(store: &ChatStore, record: &mut ChatRecord, last_persist: &mut Instant) -> Option<String> {
+    let failed = persist_clean(store, record);
     *last_persist = Instant::now();
+    failed
 }
 
 const WORKER_SESSION: &str = "worker_session";
@@ -60,12 +63,13 @@ const DIFF: &str = "diff";
 const CHECKS: &str = "checks";
 const ERROR: &str = "error";
 
+/// Applies one streamed event to the record and saves it when due; returns why the save failed, if it did.
 pub(super) fn persist_event(
     store: &ChatStore,
     record: &mut ChatRecord,
     event: &ProviderEvent,
     last_persist: &mut Instant,
-) {
+) -> Option<String> {
     if event.name == WORKER_SESSION {
         if let (Some(worker), Some(id)) = (
             event.data["worker_id"].as_str(),
@@ -79,16 +83,16 @@ pub(super) fn persist_event(
                     .thread_tokens
                     .insert(format!("worker:{worker}"), tokens);
             }
-            save_now(store, record, last_persist);
+            return save_now(store, record, last_persist);
         }
-        return;
+        return None;
     }
     // Size of the main thread after its last model call; saved with the next write of the record.
     if event.name == THREAD_TOKENS {
         if let Some(tokens) = event.data["text"].as_str().and_then(|t| t.parse().ok()) {
             record.thread_tokens.insert("main".to_owned(), tokens);
         }
-        return;
+        return None;
     }
     if matches!(event.name, self::SESSION | self::CHECKER_SESSION) {
         if let Some(session_id) = event.data["session_id"]
@@ -101,14 +105,14 @@ pub(super) fn persist_event(
             } else {
                 record.session_id = Some(session_id.to_owned());
             }
-            save_now(store, record, last_persist);
+            return save_now(store, record, last_persist);
         }
-        return;
+        return None;
     }
     // A turn boundary comes before the message lookup: it decides which assistant message the next events land in.
     if event.name == TURN {
         let Some(kind) = event.data["provider_kind"].as_str().and_then(turn_provider) else {
-            return;
+            return None;
         };
         // The turn's own model, never the previous turn's: a missing model stays unknown (empty).
         let model = event.data["model"].as_str().unwrap_or_default().to_owned();
@@ -133,15 +137,14 @@ pub(super) fn persist_event(
         } else {
             record.messages.push(ChatMessage::assistant(kind, model));
         }
-        save_now(store, record, last_persist);
-        return;
+        return save_now(store, record, last_persist);
     }
     let Some(message) = record
         .messages
         .last_mut()
         .filter(|message| message.role == "assistant")
     else {
-        return;
+        return None;
     };
     let text = event.data["text"].as_str().unwrap_or_default();
     let force_persist = match event.name {
@@ -176,12 +179,13 @@ pub(super) fn persist_event(
             message.error = Some(text.to_owned());
             true
         }
-        _ => return,
+        _ => return None,
     };
     if force_persist || last_persist.elapsed() >= Duration::from_secs(1) {
         // Keep raw streamed text in RAM until final extraction; never persist protocol blocks.
-        save_now(store, record, last_persist);
+        return save_now(store, record, last_persist);
     }
+    None
 }
 
 #[cfg(test)]

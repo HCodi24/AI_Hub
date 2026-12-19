@@ -44,6 +44,10 @@ pub struct Config {
     /// 0 = never.
     #[serde(default = "default_thread_token_budget")]
     pub thread_token_budget: u64,
+    /// The same idea for the API worker (DeepSeek and other API agents), kept apart from the CLI threads above: a saved worker session
+    /// whose last model call read this many input tokens is summarised before its next run. 0 = never.
+    #[serde(default = "default_api_thread_token_budget")]
+    pub api_thread_token_budget: u64,
     /// Seconds a run waits for the user to allow or refuse a command it paused on; no answer counts as "no".
     #[serde(default = "default_approval_wait_seconds")]
     pub approval_wait_seconds: u32,
@@ -94,6 +98,18 @@ pub(crate) fn default_approval_wait_seconds() -> u32 {
 
 fn default_thread_token_budget() -> u64 {
     150_000
+}
+
+pub(crate) fn default_api_thread_token_budget() -> u64 {
+    400_000
+}
+
+/// Read straight from the config file, as the CLI threads' budget is: the agent loop has no handle on the live config.
+pub(crate) fn api_thread_token_budget(config_path: &std::path::Path) -> u64 {
+    std::fs::read(config_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Config>(&bytes).ok())
+        .map_or(0, |config| config.api_thread_token_budget)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -42,6 +42,23 @@ pub fn save(root: &Path, key: &str, history: &[Value]) {
     }
 }
 
+/// Input tokens of the last model call of a session, kept beside it (`<name>.size`): the real size of the conversation, which the
+/// compaction budget is compared with. Missing means unknown (a session saved before this existed).
+pub fn load_size(root: &Path, key: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(file(root, key)?.with_extension("size")).ok()?;
+    text.trim().parse().ok().filter(|tokens| *tokens > 0)
+}
+
+/// 0 forgets the size (the session was just rewritten, so the old number no longer describes it).
+pub fn save_size(root: &Path, key: &str, tokens: u64) {
+    let Some(path) = file(root, key).map(|path| path.with_extension("size")) else { return };
+    if tokens == 0 {
+        let _ = std::fs::remove_file(path);
+    } else if path.parent().is_some_and(|parent| parent.is_dir()) {
+        let _ = std::fs::write(path, tokens.to_string());
+    }
+}
+
 pub fn remove_chat(root: &Path, chat_id: &str) {
     if crate::chat::valid_id(chat_id) {
         let _ = std::fs::remove_dir_all(dir(root).join(chat_id));
@@ -52,6 +69,20 @@ pub fn remove_chat(root: &Path, chat_id: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_measured_size_is_kept_beside_the_session_and_zero_forgets_it() {
+        let root = std::env::temp_dir().join(format!("worker-session-{}", uuid::Uuid::new_v4()));
+        let key = format!("{PREFIX}{}:deepseek:flash-1.2", uuid::Uuid::new_v4());
+        assert_eq!(load_size(&root, &key), None);
+        save(&root, &key, &[json!({"role":"user","content":"x"})]);
+        save_size(&root, &key, 123_456);
+        assert_eq!(load_size(&root, &key), Some(123_456));
+        assert_eq!(load(&root, &key).len(), 1, "the size file does not disturb the session");
+        save_size(&root, &key, 0);
+        assert_eq!(load_size(&root, &key), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_session_is_read_back_only_by_its_own_chat_source_and_model() {
@@ -70,6 +101,21 @@ mod tests {
         // A key that is not a chat uuid never becomes a path.
         save(&root, &format!("{PREFIX}../evil:a:b"), &history);
         assert!(!root.join("evil").exists() && std::fs::read_dir(dir(&root)).map_or(0, |entries| entries.count()) == 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod real_key_tests {
+    use super::*;
+
+    #[test]
+    fn the_size_is_kept_for_a_real_provider_and_model_key() {
+        let root = std::env::temp_dir().join(format!("worker-session-{}", uuid::Uuid::new_v4()));
+        let key = format!("{PREFIX}{}:deploy-deepseek:deepseek-ai/deepseek-v4.1-flash-1214", uuid::Uuid::new_v4());
+        save(&root, &key, &[serde_json::json!({"role":"user","content":"x"})]);
+        save_size(&root, &key, 26_718);
+        assert_eq!(load_size(&root, &key), Some(26_718));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod compact;
 mod history;
 mod prompt;
 #[cfg(test)]
@@ -14,7 +15,7 @@ mod tests;
 mod usage;
 pub(super) mod vision;
 
-use history::{chats_root, drop_unanswered_calls, trim_history};
+use history::{chats_root, compacted, drop_unanswered_calls, history_cap, needs_compaction, split_for_compaction, trim_history};
 use usage::Usage;
 pub use prompt::parse_edit_only;
 use prompt::{build_messages, strip_dsml, system_prompt};
@@ -68,10 +69,29 @@ impl Provider for DeepSeekAgentProvider {
         let files = request.provider.kind != "mcp_agent";
         let system = system_prompt(&request, files);
         let mut messages = build_messages(&request, &root, task, excerpts, system)?;
+        let client = reqwest::Client::builder()
+            // One reply arrives whole (no streaming): at max effort it can think well past five minutes.
+            .timeout(std::time::Duration::from_secs(900))
+            .build()?;
+        // The API worker's own budget (Cài đặt › Chung), apart from the CLI threads'; 0 turns compaction off.
+        let thread_budget = crate::config::config_file_path().map_or(0, |path| crate::config::api_thread_token_budget(&path));
         let session_key = request.session_id.clone().filter(|id| id.starts_with(super::worker_session::PREFIX));
         let root_dir = chats_root();
         if let (Some(key), Some(dir)) = (&session_key, &root_dir) {
-            let prior = super::worker_session::load(dir, key);
+            let mut prior = super::worker_session::load(dir, key);
+            // Over the size limit the older part is summarised instead of cut off; if that fails the session is used as it is.
+            let measured = super::worker_session::load_size(dir, key);
+            let split = if needs_compaction(&prior, measured, thread_budget) { split_for_compaction(&prior, thread_budget) } else { None };
+            if let Some((older, recent)) = split {
+                let before = prior.len();
+                match compact::summarize(&client, base, &request.provider, &request.model, &request.mutis, older, &events, &cancel).await {
+                    Ok(summary) => {
+                        prior = compacted(&summary, recent);
+                        emit_text(&events, "log", format!("Đã nén ngữ cảnh phiên DeepSeek: {before} → {} tin", prior.len())).await?;
+                    }
+                    Err(error) => emit_text(&events, "log", format!("Không nén được ngữ cảnh phiên DeepSeek, dùng tiếp như cũ: {error}")).await?,
+                }
+            }
             if !prior.is_empty() {
                 let mut newest = messages.pop().unwrap_or_default();
                 if let Some(text) = newest["content"].as_str() {
@@ -99,10 +119,6 @@ impl Provider for DeepSeekAgentProvider {
         if tools.is_empty() {
             bail!("Không có công cụ nào dùng được (kiểm tra MCP trong Cài đặt)");
         }
-        let client = reqwest::Client::builder()
-            // One reply arrives whole (no streaming): at max effort it can think well past five minutes.
-            .timeout(std::time::Duration::from_secs(900))
-            .build()?;
         let mut steps = 0;
         let mut usage = Usage::default();
         let mut final_text = String::new();
@@ -278,7 +294,10 @@ impl Provider for DeepSeekAgentProvider {
                 history.push(json!({"role":"assistant","content":final_text}));
             }
             drop_unanswered_calls(&mut history);
-            super::worker_session::save(&dir, &key, &trim_history(&history));
+            super::worker_session::save(&dir, &key, &trim_history(&history, history_cap(thread_budget)));
+            // The real size of what the next run will start from (its last call's input plus the reply), for the compaction check.
+            super::worker_session::save_size(&dir, &key, usage.last_prompt());
+            emit_text(&events, "log", format!("Cỡ phiên DeepSeek đã lưu: {} token (ngưỡng nén {thread_budget})", usage.last_prompt())).await?;
         }
         if !final_text.is_empty() {
             emit_text(&events, "delta", final_text).await?;

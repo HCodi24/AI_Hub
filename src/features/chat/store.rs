@@ -98,7 +98,7 @@ impl ChatStore {
     pub fn save(&self, chat: &ChatRecord) -> Result<()> {
         fs::create_dir_all(&self.directory).with_context(|| {
             format!(
-                "Could not create chat directory {}",
+                "Không tạo được thư mục lịch sử chat {}",
                 self.directory.display()
             )
         })?;

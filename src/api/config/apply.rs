@@ -44,6 +44,9 @@ pub(super) fn apply(config: &mut Config, input: ConfigInput) {
     if let Some(tokens) = input.thread_token_budget {
         config.thread_token_budget = tokens;
     }
+    if let Some(tokens) = input.api_thread_token_budget {
+        config.api_thread_token_budget = tokens;
+    }
     if let Some(seconds) = input.approval_wait_seconds {
         config.approval_wait_seconds = seconds;
     }

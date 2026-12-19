@@ -31,6 +31,16 @@ pub(super) fn validate(input: &ConfigInput) -> ApiResult<()> {
             "Ngưỡng token của thread phải là 0 (tắt) hoặc từ 20.000 đến 2.000.000",
         ));
     }
+    // 0 = never compact; below 20k a session would be summarised on almost every run.
+    if input
+        .api_thread_token_budget
+        .is_some_and(|tokens| tokens != 0 && !(20_000..=2_000_000).contains(&tokens))
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Ngưỡng token của worker API phải là 0 (tắt) hoặc từ 20.000 đến 2.000.000",
+        ));
+    }
     if input
         .theme
         .as_deref()

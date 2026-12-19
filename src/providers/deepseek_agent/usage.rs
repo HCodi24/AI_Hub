@@ -7,10 +7,19 @@ pub(super) struct Usage {
     output: u64,
     cached: u64,
     reasoning: u64,
+    /// Input tokens of the most recent call: the real size of the conversation at that point.
+    last_prompt: u64,
 }
 
 impl Usage {
+    pub(super) fn last_prompt(&self) -> u64 {
+        self.last_prompt
+    }
+
     pub(super) fn add(&mut self, usage: &Value) {
+        if let Some(tokens) = usage["prompt_tokens"].as_u64().filter(|tokens| *tokens > 0) {
+            self.last_prompt = tokens;
+        }
         self.input = self.input.saturating_add(usage["prompt_tokens"].as_u64().unwrap_or(0));
         self.output = self.output.saturating_add(usage["completion_tokens"].as_u64().unwrap_or(0));
         // DeepSeek reports `prompt_cache_hit_tokens`; OpenAI-style hosts use `prompt_tokens_details.cached_tokens`.

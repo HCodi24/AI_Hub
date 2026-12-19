@@ -43,7 +43,7 @@ pub(crate) struct CompactResponse {
     failed: Vec<String>,
 }
 
-/// The "Nén ngữ cảnh" button: compacts every Codex thread of the chat (lead, workers, tester). Never while the chat is running.
+/// The "Nén ngữ cảnh" button: compacts every CLI thread of the chat (lead, workers, tester) and the saved sessions of the API worker. Never while the chat is running.
 pub(crate) async fn compact_chat(
     State(state): State<AppState>,
     Path(chat_id): Path<String>,
@@ -139,6 +139,23 @@ pub(crate) async fn compact_chat(
             {
                 Ok(()) => compacted += 1,
                 Err(error) => failed.push(error.to_string()),
+            }
+        }
+    }
+    // The API worker (DeepSeek) keeps its own saved sessions, one per worker slot: summarise the older part of each.
+    let (worker, mutis, budget) = {
+        let config = state.config.read().await;
+        (crate::config::resolve_provider_id(&providers, &config.mutis.worker.provider_id).cloned().zip(Some(config.mutis.worker.model.clone())), config.mutis.clone(), config.api_thread_token_budget)
+    };
+    if let (Some((provider, model)), Ok(root)) = (worker, crate::chat::config_chat_dir(&state.config_path)) {
+        let model = if model.trim().is_empty() { provider.models.first().cloned().unwrap_or_default() } else { model };
+        let base = format!("{}{}:{}:{}", crate::providers::worker_session::PREFIX, chat_id, provider.id, model);
+        for slot in 0..crate::providers::delegate::WORKER_SLOTS {
+            let key = crate::providers::delegate::slot_key(&base, slot);
+            match crate::providers::deepseek_agent::compact::compact_saved(&root, &key, &provider, &model, &mutis, budget).await {
+                Ok(Some(_)) => compacted += 1,
+                Ok(None) => {}
+                Err(error) => failed.push(format!("Không nén được phiên worker: {error}")),
             }
         }
     }

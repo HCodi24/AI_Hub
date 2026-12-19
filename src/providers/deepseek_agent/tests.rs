@@ -17,10 +17,10 @@ fn a_stop_between_tool_calls_and_results_leaves_no_dangling_call() {
 #[test]
 fn history_is_trimmed_from_the_front_and_starts_at_a_user_message() {
     let small = vec![json!({"role":"user","content":"a"}), json!({"role":"assistant","content":"b"})];
-    assert_eq!(trim_history(&small), small);
+    assert_eq!(trim_history(&small, KEEP_HISTORY_CHARS), small);
     let big = "x".repeat(KEEP_HISTORY_CHARS / 2);
     let long = vec![json!({"role":"user","content":"old"}), json!({"role":"assistant","content":big}), json!({"role":"tool","content":big}), json!({"role":"user","content":"new"}), json!({"role":"assistant","content":"ok"})];
-    let kept = trim_history(&long);
+    let kept = trim_history(&long, KEEP_HISTORY_CHARS);
     assert_eq!(kept[0]["content"], "new");
     assert_eq!(kept.len(), 2);
 }
@@ -90,4 +90,77 @@ async fn a_lost_reply_body_is_asked_for_again() {
         seen.push('\n');
     }
     assert!(seen.contains("gửi lại (1/2)") && seen.contains("xong"), "{seen}");
+}
+
+mod compaction_tests {
+    use super::super::history::{compacted, history_cap, keep_recent_chars, needs_compaction, split_for_compaction, transcript, KEEP_HISTORY_CHARS};
+    use serde_json::{json, Value};
+
+    fn turns(count: usize, chars: usize) -> Vec<Value> {
+        (0..count)
+            .flat_map(|i| {
+                [
+                    json!({"role":"user","content":format!("việc {i}")}),
+                    json!({"role":"assistant","content":null,"tool_calls":[{"id":format!("c{i}"),"type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}]}),
+                    json!({"role":"tool","tool_call_id":format!("c{i}"),"content":"x".repeat(chars)}),
+                    json!({"role":"assistant","content":format!("xong {i}")}),
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_measured_token_size_decides_and_zero_turns_it_off() {
+        let history = turns(2, 100);
+        assert!(needs_compaction(&history, Some(400_000), 400_000));
+        assert!(!needs_compaction(&history, Some(399_999), 400_000), "a small estimate would say yes, the measure says no");
+        assert!(!needs_compaction(&history, Some(900_000), 0), "budget 0 never compacts");
+        assert!(!needs_compaction(&history, None, 400_000), "a small unmeasured session is left alone");
+    }
+
+    #[test]
+    fn an_unmeasured_session_is_estimated_from_its_text() {
+        let big = turns(40, 4_000);
+        assert!(needs_compaction(&big, None, 20_000));
+        assert!(!needs_compaction(&big, None, 400_000));
+    }
+
+    #[test]
+    fn the_hard_cap_sits_above_the_budget() {
+        assert!(history_cap(400_000) >= 2_400_000);
+        assert_eq!(history_cap(0), KEEP_HISTORY_CHARS);
+        assert_eq!(keep_recent_chars(400_000), 120_000);
+    }
+
+    #[test]
+    fn compaction_splits_at_a_user_message_and_keeps_the_newest_part() {
+        let history = turns(40, 4_000);
+        let (older, recent) = split_for_compaction(&history, 20_000).expect("older than the kept part");
+        assert!(!older.is_empty() && !recent.is_empty());
+        assert_eq!(recent[0]["role"], "user", "a tool result must keep its call");
+        assert_eq!(older.len() + recent.len(), history.len());
+        assert_eq!(recent.last(), history.last(), "the newest message stays word for word");
+        assert!(recent.iter().map(|m| m.to_string().len()).sum::<usize>() <= keep_recent_chars(20_000) + 4_500);
+        assert!(split_for_compaction(&turns(2, 500), 20_000).is_none(), "all recent: nothing to summarise");
+    }
+
+    #[test]
+    fn a_newest_turn_bigger_than_the_kept_size_is_summarised_with_the_rest() {
+        let mut history = turns(3, 100);
+        history.extend(turns(1, 50_000));
+        let (older, recent) = split_for_compaction(&history, 20_000).expect("everything can be summarised");
+        assert_eq!(older.len(), 16);
+        assert!(recent.is_empty(), "the huge turn does not stay verbatim");
+    }
+
+    #[test]
+    fn the_summary_text_cuts_tool_results_and_the_compacted_history_alternates_roles() {
+        let text = transcript(&turns(1, 50_000));
+        assert!(text.contains("user: việc 0") && text.contains("[gọi read_file") && text.len() < 3_000, "{}", text.len());
+        let history = compacted("tóm tắt", &turns(1, 10));
+        assert_eq!(history[0]["role"], "user");
+        assert_eq!(history[1]["role"], "assistant");
+        assert_eq!(history[2]["role"], "user");
+        assert!(history[0]["content"].as_str().unwrap().contains("tóm tắt"));
+    }
 }

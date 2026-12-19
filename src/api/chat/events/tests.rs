@@ -398,3 +398,23 @@ fn stored_totals_are_cumulative_and_never_added_snapshots() {
     assert!(history[1].at > history[0].at);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_failed_save_is_reported_and_a_good_one_is_not() {
+    let base = std::env::temp_dir().join(format!("mutis-save-fail-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let mut record: ChatRecord = serde_json::from_value(serde_json::json!({
+        "id": uuid::Uuid::new_v4().to_string(), "title": "t", "provider_id": "codex", "model": "m", "folder": "",
+        "updated_at": 0, "messages": [{"role":"user","content":"task"}, {"role":"assistant","provider":"codex_cli","model":"m","content":""}]
+    })).unwrap();
+    let event = ProviderEvent { name: ERROR, data: serde_json::json!({"text": "x"}) };
+    // The "chat directory" is a plain file, so every save fails.
+    let blocker = base.join("not-a-dir");
+    std::fs::write(&blocker, "x").unwrap();
+    let mut last = Instant::now();
+    let failed = persist_event(&ChatStore::new(blocker), &mut record, &event, &mut last);
+    assert!(failed.is_some_and(|why| why.contains("Không tạo được") || why.contains("Không lưu được") || why.contains("Ổ đĩa đầy")));
+    let ok = persist_event(&ChatStore::new(base.join("chats")), &mut record, &event, &mut last);
+    assert!(ok.is_none());
+    let _ = std::fs::remove_dir_all(base);
+}
