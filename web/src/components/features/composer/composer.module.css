@@ -41,6 +41,36 @@
 .folderChip { display: inline-flex; align-items: center; gap: var(--space-1); height: 36px; flex: 0 1 auto; min-width: 0; max-width: 180px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--text); font-size: var(--font-13); white-space: nowrap; }
 .folderChip > svg { flex: none; }
 .folderChip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folderPicker { position: relative; flex: 0 1 auto; min-width: 0; max-width: 180px; }
+.folderPicker > summary { max-width: 100%; list-style: none; border-radius: var(--radius-small); }
+.folderPicker > summary::-webkit-details-marker { display: none; }
+.folderPicker[open] > summary { background: var(--color-muted); }
+.folderPicker > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.folderMenu {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  left: var(--popup-left, 0px);
+  z-index: var(--z-toolbar);
+  width: min(224px, var(--popup-max-width, calc(100vw - 32px)));
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.folderMenu:not([data-positioned]) { visibility: hidden; }
+.folderMenu .folderOption {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0 var(--space-2);
+  text-align: left;
+  font-weight: 400;
+}
+.folderOption > svg { flex: none; }
+.folderOption > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folderMenu .browseFolder { color: var(--muted); }
+.folderMenuDivider { height: 1px; margin: 4px; background: var(--border); }
 .compactButton { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-13); border-color: transparent; background: transparent; }
 @container chatframe (width <= 600px) {
   .folderChip { padding: 0 var(--space-1); }

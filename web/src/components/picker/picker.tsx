@@ -21,6 +21,7 @@ export type PickerProps = FilePickerProps | FolderPickerProps;
 /** Shared native file and folder picker. The trigger stays in the caller's markup. */
 export function Picker(props: PickerProps) {
   const input = useRef<HTMLInputElement>(null);
+  const pickingFolder = useRef(false);
 
   if (props.mode === "file") {
     const open = () => input.current?.click();
@@ -36,12 +37,16 @@ export function Picker(props: PickerProps) {
   }
 
   const open = async () => {
-    props.onOpen?.();
+    if (pickingFolder.current) return;
+    pickingFolder.current = true;
     try {
+      props.onOpen?.();
       const path = await configApi.pickFolder();
       if (path) await props.onPick(path);
     } catch (error) {
       props.onError?.(error);
+    } finally {
+      pickingFolder.current = false;
     }
   };
   return props.children(() => { void open(); });

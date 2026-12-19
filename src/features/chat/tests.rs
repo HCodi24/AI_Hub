@@ -341,3 +341,33 @@ mod delete_chat_tests {
         let _ = std::fs::remove_dir_all(directory);
     }
 }
+
+mod unreadable_chat_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_or_damaged_file_says_what_happened_and_a_save_leaves_no_temp_file() {
+        let directory = std::env::temp_dir().join(format!("ai-hub-chat-damaged-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = ChatStore::new(directory.clone());
+        let id = uuid::Uuid::new_v4().to_string();
+        std::fs::write(directory.join(format!("{id}.json")), "").unwrap();
+        let empty = store.get(&id).unwrap_err().to_string();
+        assert!(empty.contains("rỗng (0 byte)") && empty.contains("ổ đĩa đầy"), "{empty}");
+        std::fs::write(directory.join(format!("{id}.json")), "{not json").unwrap();
+        assert!(store.get(&id).unwrap_err().to_string().contains("bị hỏng"));
+        let chat: ChatRecord = serde_json::from_value(serde_json::json!({
+            "id": id, "title": "t", "provider_id": "p", "model": "m", "folder": "f", "updated_at": 0, "messages": []
+        })).unwrap();
+        store.save(&chat).unwrap();
+        assert_eq!(store.get(&id).unwrap().unwrap().title, "t");
+        assert!(!directory.join(format!("{id}.tmp")).exists(), "the temp file is renamed away");
+        let other = uuid::Uuid::new_v4().to_string();
+        std::fs::write(directory.join(format!("{other}.json")), "").unwrap();
+        let listed = store.search("").unwrap();
+        assert!(listed.iter().any(|chat| chat.id == other && chat.title.contains("hỏng hoặc rỗng")), "a damaged chat stays listed");
+        assert!(listed.iter().any(|chat| chat.id == id && chat.title == "t"));
+        assert!(store.search("zzz").unwrap().is_empty(), "a text search never lists damaged files");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

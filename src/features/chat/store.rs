@@ -58,6 +58,20 @@ impl ChatStore {
                     dev_chat: chat.dev_chat,
                     folder: chat.folder,
                 });
+            } else if query.is_empty() {
+                // A damaged or empty file stays in the list: opening it shows why (see `get`), instead of the chat just vanishing.
+                let path = entry.path();
+                let Some(id) = path.file_stem().and_then(|stem| stem.to_str()).filter(|id| super::valid_id(id)) else { continue };
+                let modified = entry.metadata().and_then(|meta| meta.modified()).ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |elapsed| elapsed.as_secs());
+                chats.push(ChatSummary {
+                    id: id.to_owned(),
+                    title: "⚠ Chat bị hỏng hoặc rỗng (mở để xem lý do)".to_owned(),
+                    updated_at: modified as _,
+                    dev_chat: false,
+                    folder: String::new(),
+                });
             }
         }
         chats.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
@@ -69,10 +83,15 @@ impl ChatStore {
         if !path.exists() {
             return Ok(None);
         }
+        // The messages are shown to the user as they are (the API passes the outer message on), so they say what happened and what to do.
         let content = fs::read_to_string(&path)
-            .with_context(|| format!("Could not read chat {}", path.display()))?;
-        let chat = serde_json::from_str(&content)
-            .with_context(|| format!("Could not parse chat {}", path.display()))?;
+            .with_context(|| format!("Không mở được file lịch sử chat {id}.json"))?;
+        if content.trim().is_empty() {
+            anyhow::bail!("File lịch sử chat {id}.json đang rỗng (0 byte): lần ghi trước bị dở, thường do ổ đĩa đầy. Giải phóng dung lượng ổ đĩa; nội dung cũ chỉ lấy lại được từ bản sao nếu có.");
+        }
+        let chat = serde_json::from_str(&content).with_context(|| {
+            format!("File lịch sử chat {id}.json bị hỏng, không đọc được dữ liệu (kiểm tra ổ đĩa còn trống và bản sao của file)")
+        })?;
         Ok(Some(chat))
     }
 
@@ -85,7 +104,18 @@ impl ChatStore {
         })?;
         let path = self.file_path(&chat.id);
         let json = serde_json::to_string_pretty(chat).context("Could not encode chat")?;
-        fs::write(&path, json).with_context(|| format!("Could not save chat {}", path.display()))
+        // Write beside the file and rename: a full disk then fails the write and leaves the previous history intact.
+        let temp = path.with_extension("tmp");
+        let written = fs::write(&temp, json).and_then(|()| fs::rename(&temp, &path));
+        written.map_err(|error| {
+            let _ = fs::remove_file(&temp);
+            // 112 = ERROR_DISK_FULL on Windows, 28 = ENOSPC elsewhere.
+            if matches!(error.raw_os_error(), Some(112 | 28)) {
+                anyhow::anyhow!("Ổ đĩa đầy: không lưu được lịch sử chat {}. Giải phóng dung lượng ổ đĩa rồi gửi lại.", chat.id)
+            } else {
+                anyhow::Error::new(error).context(format!("Không lưu được lịch sử chat {}", chat.id))
+            }
+        })
     }
 
     /// Append this chat's current cumulative token totals to its own history file, if they changed.

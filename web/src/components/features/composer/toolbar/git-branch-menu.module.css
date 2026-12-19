@@ -109,6 +109,14 @@
   color: var(--muted);
   opacity: 0.75;
 }
+.ciLogAction {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  color: var(--link);
+  font-size: var(--font-12);
+}
 .syncCounts {
   display: inline-flex;
   align-items: center;
@@ -179,7 +187,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
   padding: 6px 6px 4px 12px;
   min-width: 0;
 }
@@ -198,16 +207,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.multiHeaderMeta small {
+.multiHeaderMeta small,
+.headerSummary {
   font-size: var(--font-12);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bulkPullWrap {
-  padding: 4px 2px 2px;
-}
+.headerSummary { flex: 0 0 100%; min-width: 0; }
+.multiHeader > .repoPullBtn,
+.detailHeader > .repoPullBtn { white-space: nowrap; }
 .repoList {
   overflow-y: auto;
   max-height: min(300px, 42dvh);
@@ -338,6 +348,12 @@
 }
 .detailHeader[data-with-back="true"] {
   padding: 4px 10px 6px 4px;
+}
+.detailHeader[data-with-remote="true"] {
+  flex-wrap: wrap;
+  row-gap: 0;
+  border-bottom: 0;
+  margin-bottom: 0;
 }
 .detailHeader strong {
   flex: 1;
@@ -510,6 +526,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.picker > summary > .dirtyBadge {
+  min-width: 16px;
+  padding: 2px 4px;
+  line-height: 12px;
+  text-align: center;
+}
 .syncBar {
   display: flex;
   align-items: center;
@@ -664,10 +686,12 @@
   .picker { flex: none; }
   .picker > summary { justify-content: center; width: 32px; padding: 0; }
   .picker > summary > .label,
+  .picker > summary > .dirtyBadge,
   .triggerCiDot,
   .syncCounts { display: none; }
   .iconWrap[data-has-pull="true"]::after,
   .iconWrap[data-has-push="true"]::after,
+  .iconWrap[data-dirty="true"]::after,
   .iconWrap[data-missing="true"]::after,
   .iconWrap[data-ci="running"]::after,
   .iconWrap[data-ci="failure"]::after {
@@ -681,7 +705,8 @@
     box-shadow: 0 0 0 1.5px var(--bg);
   }
   .iconWrap[data-has-pull="true"]::after { background: var(--accent); }
-  .iconWrap[data-has-push="true"]::after { background: var(--muted); }
+  .iconWrap[data-has-push="true"]::after,
+  .iconWrap[data-dirty="true"]::after { background: var(--muted); }
   .iconWrap[data-missing="true"]::after { background: var(--color-warning); }
   .iconWrap[data-ci="failure"]::after { background: #ef4444; }
   .iconWrap[data-ci="running"]::after {

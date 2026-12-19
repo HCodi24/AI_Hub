@@ -4,6 +4,7 @@ import { parseChatQuestions } from "@/lib/chat-questions";
 import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
 import { playChatSound } from "@/lib/chat-sound";
 import { desktopAttention } from "@/lib/desktop-attention";
+import { writeComposerDraft } from "@/lib/composer-draft";
 import { useRef } from "react";
 import { chatApi } from "@/apis/chat.api";
 import { configApi } from "@/apis/config.api";
@@ -170,6 +171,7 @@ export function useChat() {
       if (useChatStore.getState().id === id) useChatStore.getState().reset();
       forgetActiveChat(id);
       clearChatPreview(id);
+      writeComposerDraft(id, "");
       companionReact("deleted");
       client.removeQueries({ queryKey: ["chat", id] });
       client.setQueryData<NonNullable<typeof chats.data>>(["chats"], current => current?.filter(chat => chat.id !== id));

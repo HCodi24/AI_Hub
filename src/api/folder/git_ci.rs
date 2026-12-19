@@ -17,6 +17,7 @@ const CI_HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 const TOKEN_CMD_TIMEOUT: Duration = Duration::from_secs(3);
 const TOKEN_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_RATE_LIMIT_BACKOFF: Duration = Duration::from_secs(15 * 60);
+const CI_JOBS_RETRY: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +28,25 @@ pub(super) struct GitCiStatus {
     pub(super) workflow_name: String,
     pub(super) html_url: String,
     pub(super) updated_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure_step: Option<GitCiFailureStep>,
+    #[serde(skip)]
+    failed_run: Option<FailedRun>,
+    #[serde(skip)]
+    jobs_retry_at: Option<Instant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GitCiFailureStep {
+    name: String,
+    log_url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FailedRun {
+    id: u64,
+    attempt: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +112,8 @@ struct WorkflowRunsResponse {
 
 #[derive(Debug, Deserialize)]
 struct WorkflowRun {
+    id: Option<u64>,
+    run_attempt: Option<u64>,
     #[serde(default)]
     workflow_id: Option<u64>,
     #[serde(default)]
@@ -106,6 +128,27 @@ struct WorkflowRun {
     html_url: Option<String>,
     #[serde(default)]
     updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowJobsResponse {
+    total_count: u64,
+    jobs: Vec<WorkflowJob>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowJob {
+    conclusion: Option<String>,
+    html_url: Option<String>,
+    #[serde(default)]
+    steps: Vec<WorkflowStep>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowStep {
+    name: String,
+    conclusion: Option<String>,
+    number: u64,
 }
 
 fn http_client() -> Option<&'static reqwest::Client> {
@@ -172,11 +215,12 @@ pub(super) fn ci_status_for(
     };
 
     if should_spawn {
+        let previous = cached_status.clone();
         let dir_owned = dir.to_path_buf();
         let branch_owned = branch.to_owned();
         let remote_owned = remote.map(str::to_owned);
         tokio::spawn(async move {
-            refresh_ci_entry(dir_owned, branch_owned, remote_owned, etag).await;
+            refresh_ci_entry(dir_owned, branch_owned, remote_owned, etag, previous).await;
         });
     }
 
@@ -193,6 +237,7 @@ async fn refresh_ci_entry(
     branch: String,
     remote: Option<String>,
     etag: Option<String>,
+    previous: Option<GitCiStatus>,
 ) {
     let key = (dir.clone(), branch.clone());
     let Some(repo) = resolve_github_repo(&dir, remote.as_deref()).await else {
@@ -200,13 +245,12 @@ async fn refresh_ci_entry(
         return;
     };
 
-    let outcome = fetch_github_ci(&repo, &branch, etag.as_deref()).await;
+    let outcome = fetch_github_ci(&repo, &branch, etag, previous).await;
     finish_ci_entry(&key, outcome);
 }
 
 enum CiFetchOutcome {
     NoGitHubRepo,
-    NotModified { authenticated: bool },
     Updated {
         status: Option<GitCiStatus>,
         etag: Option<String>,
@@ -234,10 +278,6 @@ fn finish_ci_entry(key: &(PathBuf, String), outcome: CiFetchOutcome) {
             entry.etag = None;
             entry.authenticated = false;
             entry.backoff_until = Some(now + Duration::from_secs(300));
-        }
-        CiFetchOutcome::NotModified { authenticated } => {
-            entry.authenticated = authenticated;
-            entry.backoff_until = None;
         }
         CiFetchOutcome::Updated {
             status,
@@ -427,50 +467,133 @@ fn parse_git_credential_password(stdout: &str) -> Option<String> {
 async fn fetch_github_ci(
     repo: &GitHubRepo,
     branch: &str,
-    etag: Option<&str>,
+    mut etag: Option<String>,
+    previous: Option<GitCiStatus>,
 ) -> CiFetchOutcome {
-    let token = resolve_github_token().await;
-    let first = send_github_runs_request(repo, branch, token.as_deref(), etag).await;
-    match first {
-        RawGitHubResponse::Unauthorized if token.is_some() => {
-            invalidate_token_cache();
-            // Retry once without a token in case the repo is public and the local token expired.
-            match send_github_runs_request(repo, branch, None, None).await {
-                RawGitHubResponse::NotModified => CiFetchOutcome::NotModified {
-                    authenticated: false,
-                },
-                RawGitHubResponse::Ok { runs, etag } => CiFetchOutcome::Updated {
-                    status: summarize_workflow_runs(&runs),
-                    etag,
-                    authenticated: false,
-                },
-                RawGitHubResponse::RateLimited(backoff) => CiFetchOutcome::RateLimited { backoff },
-                RawGitHubResponse::NotFound | RawGitHubResponse::Unauthorized => {
-                    CiFetchOutcome::Updated {
-                        status: None,
-                        etag: None,
-                        authenticated: false,
-                    }
-                }
-                RawGitHubResponse::Error => CiFetchOutcome::TransientError,
-            }
-        }
-        RawGitHubResponse::NotModified => CiFetchOutcome::NotModified {
-            authenticated: token.is_some(),
-        },
-        RawGitHubResponse::Ok { runs, etag } => CiFetchOutcome::Updated {
-            status: summarize_workflow_runs(&runs),
-            etag,
-            authenticated: token.is_some(),
-        },
-        RawGitHubResponse::RateLimited(backoff) => CiFetchOutcome::RateLimited { backoff },
-        RawGitHubResponse::NotFound | RawGitHubResponse::Unauthorized => CiFetchOutcome::Updated {
-            status: None,
-            etag: None,
-            authenticated: token.is_some(),
-        },
-        RawGitHubResponse::Error => CiFetchOutcome::TransientError,
+    let mut token = resolve_github_token().await;
+    let mut response =
+        send_github_runs_request(repo, branch, token.as_deref(), etag.as_deref()).await;
+    if matches!(response, RawGitHubResponse::Unauthorized) && token.is_some() {
+        invalidate_token_cache();
+        // Retry once without a token in case the repo is public and the local token expired.
+        token = None;
+        etag = None;
+        response = send_github_runs_request(repo, branch, None, None).await;
     }
+
+    let (mut status, next_etag) = match response {
+        RawGitHubResponse::NotModified => (previous, etag),
+        RawGitHubResponse::Ok { runs, etag } => {
+            let mut status = summarize_workflow_runs(&runs);
+            if let Some(status) = status.as_mut() {
+                reuse_failure_step(status, previous.as_ref());
+            }
+            (status, etag)
+        }
+        RawGitHubResponse::RateLimited(backoff) => return CiFetchOutcome::RateLimited { backoff },
+        RawGitHubResponse::NotFound | RawGitHubResponse::Unauthorized => (None, None),
+        RawGitHubResponse::Error => return CiFetchOutcome::TransientError,
+    };
+    if let Some(status) = status.as_mut() {
+        refresh_failure_step(repo, status, token.as_deref()).await;
+    }
+    CiFetchOutcome::Updated {
+        status,
+        etag: next_etag,
+        authenticated: token.is_some(),
+    }
+}
+
+fn reuse_failure_step(status: &mut GitCiStatus, previous: Option<&GitCiStatus>) {
+    if let Some(previous) = previous
+        .filter(|previous| status.failed_run.is_some() && status.failed_run == previous.failed_run)
+    {
+        status.failure_step.clone_from(&previous.failure_step);
+        status.jobs_retry_at = previous.jobs_retry_at;
+    }
+}
+
+async fn refresh_failure_step(repo: &GitHubRepo, status: &mut GitCiStatus, token: Option<&str>) {
+    let Some(run) = status.failed_run else {
+        return;
+    };
+    if status.failure_step.is_some() || status.jobs_retry_at.is_some_and(|at| Instant::now() < at) {
+        return;
+    }
+    let result = tokio::time::timeout(CI_HTTP_TIMEOUT, fetch_failure_step(repo, run, token))
+        .await
+        .unwrap_or(Err(CI_JOBS_RETRY));
+    match result {
+        Ok(Some(step)) => {
+            status.failure_step = Some(step);
+            status.jobs_retry_at = None;
+        }
+        Ok(None) => status.jobs_retry_at = Some(Instant::now() + CI_JOBS_RETRY),
+        Err(backoff) => status.jobs_retry_at = Some(Instant::now() + backoff),
+    }
+}
+
+async fn fetch_failure_step(
+    repo: &GitHubRepo,
+    run: FailedRun,
+    token: Option<&str>,
+) -> Result<Option<GitCiFailureStep>, Duration> {
+    let client = http_client().ok_or(CI_JOBS_RETRY)?;
+    let url = format!(
+        "https://api.github.com/repos/{}/{}/actions/runs/{}/attempts/{}/jobs",
+        repo.owner, repo.name, run.id, run.attempt
+    );
+    let mut page = 1_u64;
+    let mut checked = 0_u64;
+    loop {
+        let response = github_get(client, &url, token)
+            .query(&[("per_page", 100_u64), ("page", page)])
+            .send()
+            .await
+            .map_err(|_| CI_JOBS_RETRY)?;
+        if !response.status().is_success() {
+            let backoff = if github_rate_limited(&response) {
+                CI_JOBS_RETRY.max(rate_limit_backoff(response.headers()))
+            } else {
+                CI_JOBS_RETRY
+            };
+            return Err(backoff);
+        }
+        let body = response
+            .json::<WorkflowJobsResponse>()
+            .await
+            .map_err(|_| CI_JOBS_RETRY)?;
+        if let Some(step) = find_failure_step(&body.jobs) {
+            return Ok(Some(step));
+        }
+        checked += body.jobs.len() as u64;
+        if body.jobs.is_empty() || checked >= body.total_count {
+            return Ok(None);
+        }
+        page += 1;
+    }
+}
+
+fn find_failure_step(jobs: &[WorkflowJob]) -> Option<GitCiFailureStep> {
+    jobs.iter()
+        .filter(|job| is_failure_conclusion(job.conclusion.as_deref()))
+        .find_map(|job| {
+            let url = job
+                .html_url
+                .as_deref()
+                .filter(|url| is_safe_github_url(url))?;
+            let mut url = reqwest::Url::parse(url).ok()?;
+            let step = job.steps.iter().find(|step| {
+                is_failure_conclusion(step.conclusion.as_deref())
+                    && step.number > 0
+                    && !step.name.trim().is_empty()
+            })?;
+            url.set_fragment(Some(&format!("step:{}:1", step.number)));
+            Some(GitCiFailureStep {
+                name: step.name.trim().to_owned(),
+                log_url: url.to_string(),
+            })
+        })
 }
 
 enum RawGitHubResponse {
@@ -483,6 +606,17 @@ enum RawGitHubResponse {
     NotFound,
     RateLimited(Duration),
     Error,
+}
+
+fn github_get(client: &reqwest::Client, url: &str, token: Option<&str>) -> reqwest::RequestBuilder {
+    let request = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28");
+    match token {
+        Some(token) => request.bearer_auth(token),
+        None => request,
+    }
 }
 
 async fn send_github_runs_request(
@@ -498,14 +632,8 @@ async fn send_github_runs_request(
         "https://api.github.com/repos/{}/{}/actions/runs",
         repo.owner, repo.name
     );
-    let mut request = client
-        .get(&url)
-        .query(&[("branch", branch), ("per_page", "10")])
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28");
-    if let Some(token) = token {
-        request = request.bearer_auth(token);
-    }
+    let mut request =
+        github_get(client, &url, token).query(&[("branch", branch), ("per_page", "10")]);
     if let Some(etag) = etag {
         request = request.header("If-None-Match", etag);
     }
@@ -524,14 +652,7 @@ async fn send_github_runs_request(
     if status == reqwest::StatusCode::NOT_FOUND {
         return RawGitHubResponse::NotFound;
     }
-    if status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        || (status == reqwest::StatusCode::FORBIDDEN
-            && response
-                .headers()
-                .get("x-ratelimit-remaining")
-                .and_then(|v| v.to_str().ok())
-                == Some("0"))
-    {
+    if github_rate_limited(&response) {
         return RawGitHubResponse::RateLimited(rate_limit_backoff(response.headers()));
     }
     if !status.is_success() {
@@ -552,6 +673,16 @@ async fn send_github_runs_request(
         runs: body.workflow_runs,
         etag: next_etag,
     }
+}
+
+fn github_rate_limited(response: &reqwest::Response) -> bool {
+    response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || (response.status() == reqwest::StatusCode::FORBIDDEN
+            && response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|value| value.to_str().ok())
+                == Some("0"))
 }
 
 fn rate_limit_backoff(headers: &reqwest::header::HeaderMap) -> Duration {
@@ -617,6 +748,9 @@ fn summarize_workflow_runs(runs: &[WorkflowRun]) -> Option<GitCiStatus> {
                 workflow_name: run_workflow_label(primary),
                 html_url,
                 updated_at: primary.updated_at.clone(),
+                failure_step: None,
+                failed_run: None,
+                jobs_retry_at: None,
             });
         }
     }
@@ -652,6 +786,12 @@ fn summarize_workflow_runs(runs: &[WorkflowRun]) -> Option<GitCiStatus> {
                 workflow_name: run_workflow_label(failed),
                 html_url,
                 updated_at: failed.updated_at.clone(),
+                failure_step: None,
+                failed_run: failed
+                    .id
+                    .zip(failed.run_attempt)
+                    .map(|(id, attempt)| FailedRun { id, attempt }),
+                jobs_retry_at: None,
             });
         }
     }
@@ -668,6 +808,9 @@ fn summarize_workflow_runs(runs: &[WorkflowRun]) -> Option<GitCiStatus> {
                 workflow_name: run_workflow_label(passed),
                 html_url,
                 updated_at: passed.updated_at.clone(),
+                failure_step: None,
+                failed_run: None,
+                jobs_retry_at: None,
             });
         }
     }
@@ -687,6 +830,8 @@ mod tests {
         conclusion: Option<&str>,
     ) -> WorkflowRun {
         WorkflowRun {
+            id: Some(workflow_id),
+            run_attempt: Some(1),
             workflow_id: Some(workflow_id),
             name: Some(name.to_owned()),
             head_sha: Some(sha.to_owned()),
@@ -796,6 +941,64 @@ mod tests {
             )]),
             None
         );
+    }
+
+    #[test]
+    fn finds_first_failed_step_with_a_github_log_link() {
+        let body: WorkflowJobsResponse = serde_json::from_value(serde_json::json!({
+            "total_count": 4,
+            "jobs": [
+                {"conclusion": "success", "html_url": "https://github.com/acme/app/actions/runs/1/job/2",
+                 "steps": [{"name": "Allowed to fail", "conclusion": "failure", "number": 2}]},
+                {"conclusion": "failure", "html_url": "https://example.com/job",
+                 "steps": [{"name": "Unexpected host", "conclusion": "failure", "number": 2}]},
+                {"conclusion": "failure", "html_url": "https://github.com/acme/app/actions/runs/1/job/3"},
+                {"conclusion": "failure", "html_url": "https://github.com/acme/app/actions/runs/1/job/4",
+                 "steps": [
+                    {"name": "Setup", "conclusion": "success", "number": 1},
+                    {"name": " Typecheck ", "conclusion": "failure", "number": 3},
+                    {"name": "Tests", "conclusion": "skipped", "number": 4}
+                 ]}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(find_failure_step(&body.jobs[..3]), None);
+        assert_eq!(
+            find_failure_step(&body.jobs),
+            Some(GitCiFailureStep {
+                name: "Typecheck".into(),
+                log_url: "https://github.com/acme/app/actions/runs/1/job/4#step:3:1".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn reuses_failure_details_only_for_the_same_run_attempt() {
+        let mut run = sample_run(1, "Web CI", "abc", "completed", Some("failure"));
+        let mut previous = summarize_workflow_runs(std::slice::from_ref(&run)).unwrap();
+        let mut same = previous.clone();
+        previous.failure_step = Some(GitCiFailureStep {
+            name: "Typecheck".into(),
+            log_url: "https://github.com/acme/app/actions/runs/1/job/4#step:3:1".into(),
+        });
+        reuse_failure_step(&mut same, Some(&previous));
+        let json = serde_json::to_value(&same).unwrap();
+        assert_eq!(json["failureStep"]["name"], "Typecheck");
+        assert_eq!(
+            json["failureStep"]["logUrl"],
+            "https://github.com/acme/app/actions/runs/1/job/4#step:3:1"
+        );
+        assert!(json.get("failedRun").is_none());
+        assert!(json.get("jobsRetryAt").is_none());
+
+        run.run_attempt = Some(2);
+        let mut rerun = summarize_workflow_runs(&[run]).unwrap();
+        reuse_failure_step(&mut rerun, Some(&previous));
+        assert!(rerun.failure_step.is_none());
+        assert!(serde_json::to_value(&rerun)
+            .unwrap()
+            .get("failureStep")
+            .is_none());
     }
 
     #[test]

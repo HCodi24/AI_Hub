@@ -56,12 +56,10 @@ pub(super) async fn resolve_request(
     } else {
         None
     };
-    let existing = state.chats.get(&request.chat_id).map_err(|_| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Không thể đọc lịch sử chat",
-        )
-    })?;
+    let existing = state
+        .chats
+        .get(&request.chat_id)
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let dev_chat = request.dev_chat || existing.as_ref().is_some_and(|chat| chat.dev_chat);
     let folder = request::resolve_folder(state, request, dev_chat)?;
     let plain_chat = !dev_chat && request.folder.trim().is_empty();

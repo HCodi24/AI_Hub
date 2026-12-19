@@ -1,5 +1,7 @@
 import { create, createStore, type StateCreator, type StoreApi } from "zustand";
 import { ChatMessageSchema, PermissionSchema, type ChatAttachmentInput, type ChatMessage, type ChatRecord, type ChatRequest, type ChatSummary, type CheckerActivity, type StreamData, type TaskRow } from "@/schema/chat.schema";
+import { moveNewChatDraft, readComposerDraft, writeComposerDraft } from "@/lib/composer-draft";
+import { rememberRecentFolder } from "@/lib/recent-folders";
 import { clearChatPreview, openReplyPreview, saveDraftPreview } from "../preview/preview-file-store";
 type Settings = Omit<ChatRequest, "chat_id" | "messages">;
 type ModelSelection = Pick<Settings, "provider_id" | "model"> & Partial<Pick<Settings, "permission">>;
@@ -40,6 +42,8 @@ type ChatState = {
   id: string; messages: ChatMessage[]; settings: Settings; streaming: boolean; drawer: boolean;
   status: StreamData; error: string; initialized: boolean;
   selection: number;
+  draftChatId: string;
+  draftText: string;
   runningChats: ChatSummary[];
   /** Live task board of the current MutiS run. Archived snapshots live on assistant messages. */
   tasks: TaskRow[];
@@ -54,6 +58,8 @@ type ChatState = {
   enqueue: (item: QueuedMessage) => void; dequeue: () => QueuedMessage | undefined; unqueue: (index: number) => void; clearQueue: () => void;
   configure: (settings: Partial<Settings>) => void;
   initialize: (folder: string, provider_id: string, model: string) => void;
+  setDraftText: (text: string) => void;
+  setDraftFolder: (folder: string, selection: number) => void;
   load: (chat: ChatRecord) => void; reset: () => void;
   begin: (text: string, attachments?: ChatAttachmentInput[], initialProvider?: string, initialModel?: string) => void; event: (event: string, data: StreamData) => void;
   finish: (error?: string) => void; setDrawer: (open: boolean) => void;
@@ -61,6 +67,9 @@ type ChatState = {
 const defaults: Settings = { provider_id: "", model: "", folder: "", permission: "write", effort: "medium", file_tools: "none", dev_chat: false };
 const DRAFT_ID = "draft";
 export const ACTIVE_CHAT_KEY = "ai-hub-active-chat";
+export function canChangeDraftFolder(state: ChatState): boolean {
+  return !state.draftChatId && !state.streaming && state.messages.length === 0 && !state.settings.dev_chat;
+}
 function readModelSelection(id: string): ModelSelection | undefined {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(`ai-hub-chat-selection:${id}`) || "null");
@@ -108,19 +117,29 @@ const parkedChats = new Map<string, StoreApi<ChatState>>();
 
 const createChatState: StateCreator<ChatState> = (set, get) => ({
   id: "", messages: [], settings: defaults, streaming: false, drawer: false, status: {}, error: "", initialized: false, selection: 0, runningChats: [], tasks: [], checkers: [], queue: [], denied: null, approval: null,
+  draftChatId: "", draftText: "",
+  setDraftText: (draftText) => set(state => {
+    writeComposerDraft(state.draftChatId, draftText);
+    return { draftText };
+  }),
+  setDraftFolder: (folder, selection) => {
+    const state = get();
+    if (state.selection === selection && canChangeDraftFolder(state)) state.configure({ folder });
+  },
   enqueue: (item) => set(state => ({ queue: [...state.queue, item] })),
   dequeue: () => { const [next, ...rest] = get().queue; if (next) set({ queue: rest }); return next; },
   unqueue: (index) => set(state => ({ queue: state.queue.filter((_, i) => i !== index) })),
   clearQueue: () => set({ queue: [] }),
   configure: (settings) => set((state) => {
     const next = { ...state.settings, ...settings };
+    if (settings.folder && !next.dev_chat && canChangeDraftFolder(state)) rememberRecentFolder(settings.folder);
     saveModelSelection(state.id || DRAFT_ID, next);
     return { settings: next };
   }),
   initialize: (folder, provider_id, model) => set((state) => {
     if (state.initialized) return {};
     const selected = readModelSelection(DRAFT_ID);
-    return { initialized: true, settings: { ...state.settings, folder,
+    return { initialized: true, settings: { ...state.settings, folder: state.settings.folder || folder,
       provider_id: selected?.provider_id ?? provider_id, model: selected?.model ?? model,
       permission: selected?.permission ?? state.settings.permission } };
   }),
@@ -139,7 +158,8 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
         file_tools: chat.file_tools, dev_chat: chat.dev_chat,
       };
       saveModelSelection(chat.id, settings);
-      return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1 };
+      return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1,
+        draftChatId: chat.id, draftText: readComposerDraft(chat.id) };
     });
   },
   reset: () => {
@@ -147,7 +167,8 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
     set((state) => {
       const settings = { ...state.settings, dev_chat: false };
       saveModelSelection(DRAFT_ID, settings);
-      return { id: "", messages: [], streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings, selection: state.selection + 1 };
+      return { id: "", messages: [], streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings, selection: state.selection + 1,
+        draftChatId: "", draftText: readComposerDraft("") };
     });
   },
   begin: (text, attachments = [], initialProvider = "", initialModel = "") => set((state) => {
@@ -256,12 +277,18 @@ export function trackRunningChat(id: string) {
   const parked = createStore(createChatState);
   parked.subscribe(syncReplyPreview);
   parkedChats.set(id, parked);
-  useChatStore.setState(state => ({
-    runningChats: [{
-      id, title: state.messages.find(message => message.role === "user")?.content.trim().slice(0, 80) ?? "",
-      folder: state.settings.folder, dev_chat: state.settings.dev_chat, updated_at: Date.now() / 1000,
-    }, ...state.runningChats],
-  }));
+  useChatStore.setState(state => {
+    // Only a started conversation takes ownership. Attachments can assign an ID before the first send.
+    if (!state.draftChatId) moveNewChatDraft(id, state.draftText);
+    if (!state.settings.dev_chat) rememberRecentFolder(state.settings.folder);
+    return {
+      draftChatId: id,
+      runningChats: [{
+        id, title: state.messages.find(message => message.role === "user")?.content.trim().slice(0, 80) ?? "",
+        folder: state.settings.folder, dev_chat: state.settings.dev_chat, updated_at: Date.now() / 1000,
+      }, ...state.runningChats],
+    };
+  });
 }
 
 export function releaseRunningChat(id: string) {
@@ -283,6 +310,7 @@ export function restoreRunningChat(id: string) {
   rememberActiveChat(id);
   useChatStore.setState(state => ({
     ...chatSnapshot(store.getState()), drawer: false, initialized: true, selection: state.selection + 1,
+    draftChatId: id, draftText: readComposerDraft(id),
   }));
   return true;
 }

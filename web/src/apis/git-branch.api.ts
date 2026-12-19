@@ -7,6 +7,10 @@ export const GitCiStatusSchema = z.object({
   workflowName: z.string(),
   htmlUrl: z.string(),
   updatedAt: z.string().nullable().default(null),
+  failureStep: z.object({
+    name: z.string().min(1),
+    logUrl: z.string().startsWith("https://github.com/"),
+  }).nullable().optional().catch(null),
 });
 export type GitCiStatus = z.infer<typeof GitCiStatusSchema>;
 

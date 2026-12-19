@@ -10,6 +10,12 @@ fn prompt_carries_the_task_the_criteria_and_the_diff_and_asks_for_json_only() {
 }
 
 #[test]
+fn a_check_that_could_not_run_is_marked_unverified_but_is_not_a_fail() {
+    let text = prompt("T", &[], &[], "", "", &[], true, "");
+    assert!(text.contains("that alone is not a FAIL") && text.contains("start notes with \"Chưa xác minh:\""));
+}
+
+#[test]
 fn prompt_asks_for_vietnamese_prose_but_keeps_the_json_contract() {
     let text = prompt("T", &["a.rs".into()], &["builds".into()], "done", "+line", &[], true, "");
     assert!(text.contains("Write the values of notes, problem and fix in Vietnamese"));

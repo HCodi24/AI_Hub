@@ -587,7 +587,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     triggerCiLabel,
     totalBehind > 0 ? chatText.gitBranch.behindCount(totalBehind) : null,
     totalAhead > 0 ? chatText.gitBranch.aheadCount(totalAhead) : null,
-    totalDirty > 0 ? chatText.gitBranch.dirtyCount(totalDirty) : null,
+    totalDirty > 0 ? chatText.gitBranch.uncommittedCount(totalDirty) : null,
   ].filter(Boolean).join(" · ");
 
   const tooltipTitle = chatText.gitBranch.title;
@@ -613,7 +613,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
       const syncStats: TooltipStat[] = [];
       if (singleRepo.behind > 0) syncStats.push({ text: `↓${singleRepo.behind}`, tone: "accent" });
       if (singleRepo.ahead > 0) syncStats.push({ text: `↑${singleRepo.ahead}`, tone: "mono" });
-      if (singleRepo.dirtyCount > 0) syncStats.push({ text: chatText.gitBranch.dirtyCount(singleRepo.dirtyCount), tone: "muted" });
+      if (singleRepo.dirtyCount > 0) syncStats.push({ text: chatText.gitBranch.uncommittedCount(singleRepo.dirtyCount), tone: "muted" });
       if (syncStats.length > 0) {
         rows.push({
           label: repoDisplayName(singleRepo),
@@ -628,7 +628,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
       const stats: TooltipStat[] = [];
       if (repo.behind > 0) stats.push({ text: `↓${repo.behind}`, tone: "accent" });
       if (repo.ahead > 0) stats.push({ text: `↑${repo.ahead}`, tone: "mono" });
-      if (repo.dirtyCount > 0) stats.push({ text: chatText.gitBranch.dirtyCount(repo.dirtyCount), tone: "muted" });
+      if (repo.dirtyCount > 0) stats.push({ text: chatText.gitBranch.uncommittedCount(repo.dirtyCount), tone: "muted" });
       const ciTone = repo.ci?.state === "running" || repo.ci?.state === "failure" ? repo.ci.state : undefined;
       return {
         label: repoDisplayName(repo),
@@ -657,7 +657,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
       const counts = [
         repo.behind > 0 ? `↓${repo.behind}` : null,
         repo.ahead > 0 ? `↑${repo.ahead}` : null,
-        repo.dirtyCount > 0 ? chatText.gitBranch.dirtyCount(repo.dirtyCount) : null,
+        repo.dirtyCount > 0 ? chatText.gitBranch.uncommittedCount(repo.dirtyCount) : null,
       ].filter(Boolean).join(" · ");
       return `${repoDisplayName(repo)} · ${repoBranchLabel(repo)}${counts ? ` · ${counts}` : ""}`;
     }).join("\n");
@@ -707,23 +707,31 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     const isPushingThis = pushingRepoPath === repo.path;
     const isFetchingThis = fetchingRepoPath === repo.path || repo.fetching;
     const fetchedLabel = isFetchingThis ? chatText.gitBranch.checkingRemote : formatFetchedAt(repo.lastFetchedAt);
+    const detailTitle = multi ? repoDisplayName(repo) : repoBranchLabel(repo);
     const syncSummary = ahead > 0
       ? chatText.gitBranch.aheadCount(ahead)
       : behind > 0
-        ? chatText.gitBranch.behindCount(behind)
+        ? remoteName
         : chatText.gitBranch.synced(remoteName);
+    const remoteSummary = fetchedLabel ? `${syncSummary} · ${fetchedLabel}` : syncSummary;
 
     const ci = repo.ci;
+    const failureStep = ci?.state === "failure" ? ci.failureStep : null;
     const ciTitle = ci
       ? ci.state === "running"
         ? (ci.activeCount > 1 ? chatText.gitBranch.ci.runningCount(ci.activeCount) : chatText.gitBranch.ci.running)
         : ci.state === "failure"
-          ? chatText.gitBranch.ci.failure
+          ? (failureStep ? chatText.gitBranch.ci.stepFailed(failureStep.name) : chatText.gitBranch.ci.failure)
           : chatText.gitBranch.ci.success
       : null;
+    const ciAction = failureStep ? chatText.gitBranch.ci.openStepLog : chatText.gitBranch.ci.openRun;
 
     return <>
-      {multi && <div className={styles.detailHeader} data-with-back={showBack ? "true" : undefined}>
+      {(multi || upstream) && <div
+        className={styles.detailHeader}
+        data-with-back={showBack ? "true" : undefined}
+        data-with-remote={upstream ? "true" : undefined}
+      >
         {showBack && <button
           type="button"
           className={styles.backBtn}
@@ -734,21 +742,38 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         >
           <ChevronLeft size={15} aria-hidden="true" />
         </button>}
-        <strong title={repoDisplayName(repo)}>{repoDisplayName(repo)}</strong>
+        <strong title={detailTitle}>{detailTitle}</strong>
+        {upstream && behind > 0 && <button
+          type="button"
+          className={styles.repoPullBtn}
+          disabled={busy}
+          aria-busy={isPullingThis}
+          aria-label={chatText.gitBranch.pullCommitsFrom(behind, remoteName)}
+          title={isPullingThis ? chatText.gitBranch.pulling : chatText.gitBranch.pullHint}
+          onClick={() => void pullRepo(repo, !sideBySide)}
+        >
+          {isPullingThis
+            ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
+            : <ArrowDown size={12} aria-hidden="true" />}
+          {chatText.gitBranch.pullCommits(behind)}
+        </button>}
+        {upstream && <button
+          type="button"
+          className={styles.refreshBtn}
+          disabled={busy}
+          title={chatText.gitBranch.checkRemote}
+          aria-label={chatText.gitBranch.checkRemote}
+          onClick={() => void fetchSingleRemote(repo)}
+        >
+          <RefreshCw size={14} className={isFetchingThis ? styles.spin : undefined} aria-hidden="true" />
+        </button>}
+        {upstream && <small className={styles.headerSummary} title={remoteSummary}>{remoteSummary}</small>}
       </div>}
       {detachedHead && <div className={styles.detached}>
         <span>{chatText.gitBranch.detached}</span>
         <code>{detachedHead}</code>
       </div>}
       {upstream && <div className={styles.remoteSection}>
-        {behind > 0 && <button type="button" className={styles.pullButton} disabled={busy} onClick={() => void pullRepo(repo, !sideBySide)}>
-          <ArrowDown size={15} className={styles.pullIcon} aria-hidden="true" />
-          <span className={styles.pullText}>
-            <strong>{isPullingThis ? chatText.gitBranch.pulling : chatText.gitBranch.pullRemote(remoteName)}</strong>
-            <small>{fetchedLabel ? `${chatText.gitBranch.pullHint} · ${fetchedLabel}` : chatText.gitBranch.pullHint}</small>
-          </span>
-          <span className={styles.pullBadge}>{behind} ↓</span>
-        </button>}
         {ahead > 0 && branch && <button type="button" className={styles.pushButton} disabled={busy} onClick={() => void pushRepo(repo, !sideBySide)}>
           <ArrowUp size={15} className={styles.pushIcon} aria-hidden="true" />
           <span className={styles.pullText}>
@@ -757,38 +782,28 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
           </span>
           <span className={styles.pushBadge}>{ahead} ↑</span>
         </button>}
-        <div className={styles.syncBar}>
-          <span className={styles.syncMeta}>
-            <span>{syncSummary}</span>
-            {behind === 0 && fetchedLabel && <small>{fetchedLabel}</small>}
-          </span>
-          <button
-            type="button"
-            className={styles.refreshBtn}
-            disabled={busy}
-            title={chatText.gitBranch.checkRemote}
-            aria-label={chatText.gitBranch.checkRemote}
-            onClick={() => void fetchSingleRemote(repo)}
-          >
-            <RefreshCw size={14} className={isFetchingThis ? styles.spin : undefined} aria-hidden="true" />
-          </button>
-        </div>
         <div className={styles.divider} role="separator" />
       </div>}
       {ci && ciTitle && <>
         <a
           className={styles.ciRow}
-          href={ci.htmlUrl}
+          href={failureStep?.logUrl ?? ci.htmlUrl}
           target="_blank"
           rel="noopener noreferrer"
-          title={`${ciTitle} · ${ci.workflowName} (${chatText.gitBranch.ci.openRun})`}
+          title={`${ciTitle} · ${ci.workflowName} (${ciAction})`}
+          aria-label={`${ciTitle} · ${ci.workflowName} · ${ciAction}`}
         >
           <span className={styles.ciDot} data-state={ci.state} aria-hidden="true" />
           <span className={styles.ciRowText}>
             <strong>{ciTitle}</strong>
             <small>{ci.workflowName}</small>
           </span>
-          <ExternalLink size={13} className={styles.ciExternalIcon} aria-hidden="true" />
+          {failureStep
+            ? <span className={styles.ciLogAction} aria-hidden="true">
+                {chatText.gitBranch.ci.viewLog}
+                <ExternalLink size={13} />
+              </span>
+            : <ExternalLink size={13} className={styles.ciExternalIcon} aria-hidden="true" />}
         </a>
         <div className={styles.divider} role="separator" />
       </>}
@@ -850,6 +865,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
 
   const showOverview = multi && (sideBySide || !activeRepo);
   const showSideSubmenu = multi && sideBySide && activeRepo !== null;
+  const overviewSummary = triggerSyncDetails || multiFetchedLabel || chatText.gitBranch.syncedAll;
 
   return <>
     <details ref={popup} className={styles.picker} onToggle={event => {
@@ -874,11 +890,13 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
           className={styles.iconWrap}
           data-ci={triggerCiState ?? undefined}
           data-has-pull={totalBehind > 0 ? "true" : undefined}
-          data-has-push={totalBehind === 0 && (totalAhead > 0 || totalDirty > 0) ? "true" : undefined}
+          data-has-push={totalBehind === 0 && totalAhead > 0 ? "true" : undefined}
+          data-dirty={totalDirty > 0 ? "true" : undefined}
         >
           <GitBranchIcon />
         </span>
         <span className={styles.label}>{triggerLabel}</span>
+        {totalDirty > 0 && <span className={styles.dirtyBadge} aria-hidden="true">{totalDirty}</span>}
         {triggerCiState && <span className={`${styles.ciDot} ${styles.triggerCiDot}`} data-state={triggerCiState} aria-hidden="true" />}
         {(totalBehind > 0 || totalAhead > 0) && <span className={styles.syncCounts} aria-hidden="true">
           {totalBehind > 0 && <span className={styles.behindCount}>↓{totalBehind}</span>}
@@ -904,8 +922,20 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
             <div className={styles.multiHeader}>
               <span className={styles.multiHeaderMeta}>
                 <strong>{chatText.gitBranch.repoCount(repos.length)}</strong>
-                <small>{triggerSyncDetails || multiFetchedLabel || chatText.gitBranch.syncedAll}</small>
               </span>
+              {pullableRepos.length >= 2 && <button
+                type="button"
+                className={styles.repoPullBtn}
+                disabled={busy}
+                aria-busy={pullingAll}
+                title={pullingAll ? chatText.gitBranch.pullingAll : chatText.gitBranch.pullHint}
+                onClick={() => void pullAllRepos()}
+              >
+                {pullingAll
+                  ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
+                  : <ArrowDown size={12} aria-hidden="true" />}
+                {chatText.gitBranch.pullRepos(pullableRepos.length)}
+              </button>}
               {fetchableRepos.length > 0 && <button
                 type="button"
                 className={styles.refreshBtn}
@@ -916,17 +946,8 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
               >
                 <RefreshCw size={14} className={fetchingAll || anyBackgroundFetching ? styles.spin : undefined} aria-hidden="true" />
               </button>}
+              <small className={styles.headerSummary} title={overviewSummary}>{overviewSummary}</small>
             </div>
-            {pullableRepos.length >= 2 && <div className={styles.bulkPullWrap}>
-              <button type="button" className={styles.pullButton} disabled={busy} onClick={() => void pullAllRepos()}>
-                <ArrowDown size={15} className={styles.pullIcon} aria-hidden="true" />
-                <span className={styles.pullText}>
-                  <strong>{pullingAll ? chatText.gitBranch.pullingAll : chatText.gitBranch.pullAll(pullableRepos.length)}</strong>
-                  <small>{chatText.gitBranch.pullHint}</small>
-                </span>
-                <span className={styles.pullBadge}>{totalBehind} ↓</span>
-              </button>
-            </div>}
             <div className={styles.divider} role="separator" />
             <div className={styles.repoList}>
               {repos.map(repo => {

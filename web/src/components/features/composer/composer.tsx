@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { z } from "zod";
 import { X, FileEdit, MousePointerClick, Folder } from "lucide-react";
 import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
-import type { ChatAttachmentInput } from "@/schema/chat.schema";
+import type { ChatAttachmentInput, ChatSummary } from "@/schema/chat.schema";
 import { http } from "@/lib/http";
 import { markdownHtml } from "@/lib/markdown";
 import { skillHighlightParts, UNICODE_WHITESPACE, useKnownSkills } from "@/lib/skill-tokens";
@@ -11,8 +11,9 @@ import { previewText } from "@/text/preview";
 import { cardText as t } from "@/text/cards";
 import { notify } from "@/components/toast/toast";
 import { useCardStore } from "@/components/features/chat/card-store";
-import { useChatStore } from "@/components/features/chat/chat-store";
+import { canChangeDraftFolder, useChatStore } from "@/components/features/chat/chat-store";
 import { ChatToolbar } from "./toolbar/chat-toolbar";
+import { ComposerFolderMenu } from "./toolbar/composer-folder-menu";
 import { GitBranchMenu } from "./toolbar/git-branch-menu";
 import { AttachmentMenu } from "./box/attachment-menu";
 import { SendButton } from "./box/send-button";
@@ -20,6 +21,7 @@ import { SkillSuggestions } from "./skill-suggestions";
 import { AttachmentCard } from "@/components/features/chat/attachment-card";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { previewSelectionText } from "@/lib/preview-selection";
+import { replaceComposerDraft } from "@/lib/composer-draft";
 import { folderName } from "@/lib/utils";
 import { MemoryPanel } from "@/components/features/memory/memory-panel";
 import { companionReact, setCompanionMode } from "@/components/features/settings/pet/companion/companion-store";
@@ -58,16 +60,20 @@ const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
   reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
   reader.readAsDataURL(file);
 });
-export function Composer({ dropTarget, config, streaming, send, stop }: { dropTarget: RefObject<HTMLElement | null>; config?: Config; streaming: boolean; send: (text: string, direct?: boolean, attachments?: ChatAttachmentInput[]) => Promise<boolean>; stop: () => Promise<void> }) {
+export function Composer({ dropTarget, config, chats, streaming, send, stop }: { dropTarget: RefObject<HTMLElement | null>; config?: Config; chats?: ChatSummary[]; streaming: boolean; send: (text: string, direct?: boolean, attachments?: ChatAttachmentInput[]) => Promise<boolean>; stop: () => Promise<void> }) {
   const [debate, setDebate] = useState(false);
   const running = useCardStore(s => s.running);
   const chatId = useChatStore(s => s.id);
   const folder = useChatStore(s => s.settings.folder);
+  const folderEditable = useChatStore(canChangeDraftFolder);
   const queue = useChatStore(s => s.queue);
   const unqueue = useChatStore(s => s.unqueue);
   const [memory, setMemory] = useState(false);
+  const folderLabel = folder ? folderName(folder) : chatText.chooseFolder;
+  const folderTitle = folder ? chatText.workingFolder(folder) : chatText.chooseFolder;
   useEffect(() => { try { setDebate(["1", "true"].includes(localStorage.getItem("debateMode") || "")); } catch { /* Storage unavailable. */ } }, []);
-  const [value, setValue] = useState("");
+  const value = useChatStore(s => s.draftText);
+  const setValue = useChatStore(s => s.setDraftText);
   const [previewSelections, setPreviewSelections] = useState<{ id: string; label: string; text: string }[]>([]);
   useEffect(() => {
     const attach = (event: Event) => {
@@ -288,8 +294,12 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
   async function submit() {
     if (pending.current || importing.current || Boolean(running) || !canSend) return;
     pending.current = true;
-    const { id: origin, selection: originSelection } = useChatStore.getState();
-    const draft = value, sent = attached.current, picked = recalled; setValue(""); updateAttachments([]); setRecalled([]);
+    const { id: origin, selection: originSelection, draftChatId, draftText: draft } = useChatStore.getState();
+    const sent = attached.current, picked = recalled;
+    // A send consumes only the text submitted by this tab, not a newer draft saved elsewhere.
+    if (draft) replaceComposerDraft(draftChatId, draft, "");
+    useChatStore.setState({ draftText: "" });
+    updateAttachments([]); setRecalled([]);
     const sentSelections = previewSelections;
     setPreviewSelections([]);
     let prompt = draft.trim();
@@ -302,10 +312,17 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
     }
     const svgs = sent.flatMap(file => file.kind === "svg" ? [file.content] : []);
     const text = [prompt, ...svgs, previewSelectionText(sentSelections), importedFileText(sent.filter((file): file is Extract<Attachment, { kind: "text" }> => file.kind === "text"))].filter(Boolean).join("\n\n");
-    const restore = () => { if (useChatStore.getState().id === origin && useChatStore.getState().selection === originSelection) {
-      setValue(draft); updateAttachments(sent); setRecalled(picked);
-      setPreviewSelections(current => [...sentSelections, ...current]);
-    } };
+    const restore = () => {
+      const current = useChatStore.getState();
+      if (draft && replaceComposerDraft(draftChatId, "", draft)
+        && current.draftChatId === draftChatId && !current.draftText) {
+        useChatStore.setState({ draftText: draft });
+      }
+      if (current.id === origin && current.selection === originSelection) {
+        updateAttachments(sent); setRecalled(picked);
+        setPreviewSelections(current => [...sentSelections, ...current]);
+      }
+    };
     try {
       const uploads = sent.flatMap(file => file.kind === "image" || file.kind === "pdf" || file.kind === "docx"
         ? [{ id: file.id, mime: file.mime, name: file.kind === "image" ? undefined : file.name }] : []);
@@ -428,9 +445,10 @@ export function Composer({ dropTarget, config, streaming, send, stop }: { dropTa
     </div>
     <div data-glass="toolbar" className={styles.toolbar}>
       <ChatToolbar config={config} afterPermission={<>
-        {folder && <span className={styles.folderChip} title={chatText.workingFolder(folder)} aria-label={chatText.workingFolder(folder)}>
+        {folderEditable ? <ComposerFolderMenu folder={folder} chats={chats} />
+          : folder && <span className={styles.folderChip} title={folderTitle} aria-label={folderTitle}>
           <Folder size={16} aria-hidden="true" />
-          <span>{folderName(folder)}</span>
+          <span>{folderLabel}</span>
         </span>}
         {folder && <GitBranchMenu folder={folder} />}
       </>} />

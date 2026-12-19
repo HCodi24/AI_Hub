@@ -26,6 +26,7 @@ import { openDevChat } from "@/components/features/dev/dev-chat";
 import { useQuery } from "@tanstack/react-query";
 import { devApi } from "@/apis/dev.api";
 import { watchUpdates } from "@/lib/desktop-update";
+import { readComposerDraft } from "@/lib/composer-draft";
 // Descendants that own their own behaviour: clicks inside them never open the large Dashboard dialog.
 const INTERACTIVE = "a, button, input, select, textarea, summary, details, label, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 export function ChatScreen() {
@@ -81,6 +82,8 @@ export function ChatScreen() {
   }, [state.selection]);
   // Restore the chat that was open before reload or closing the app.
   useEffect(() => {
+    const { draftChatId } = useChatStore.getState();
+    useChatStore.setState({ draftText: readComposerDraft(draftChatId) });
     let id: string | null = null;
     try {
       id = sessionStorage.getItem(RESUME_KEY);
@@ -132,7 +135,7 @@ export function ChatScreen() {
           <div ref={dockRef} data-glass="dock" className={styles.dock}>
             <div className={styles.dockBoard}><TaskBoard enabled={taskBoardEnabled} /></div>
             <div ref={composerSlotRef} className={styles.dockComposer}>
-              <Composer key={state.selection} dropTarget={dropTarget} config={config.data} streaming={state.streaming} send={send} stop={stop} />
+              <Composer key={state.selection} dropTarget={dropTarget} config={config.data} chats={chats.data} streaming={state.streaming} send={send} stop={stop} />
             </div>
           </div>
         </div>

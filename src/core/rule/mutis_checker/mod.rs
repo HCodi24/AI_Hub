@@ -25,7 +25,7 @@ pub fn prompt(title: &str, files: &[String], acceptance: &[String], summary: &st
             "You are an independent checker. Judge ONE finished task against its acceptance criteria, the diff below and the real test results.\n",
             "The working tree may already contain edits of later tasks: base your verdict on the diff; read files only for context. You cannot and must not edit any file: run only commands that check (tests, type checks, linters).\n",
             "{testing}\n",
-            "A failing check that this diff causes is a high issue. A logic change with no test, in a project that has tests, is a medium issue. If a command cannot run (missing tool, no permission), say so in notes: that alone is not a FAIL.\n\n",
+            "A failing check that this diff causes is a high issue. A logic change with no test, in a project that has tests, is a medium issue. If a command cannot run (missing tool, no permission, timeout), that alone is not a FAIL, but start notes with \"Chưa xác minh:\", name the command and say why, so the coordinator sees nothing ran.\n\n",
             "Task: {title}\nFiles: {files}\nAcceptance criteria:\n{criteria}\n\nWorker summary:\n{summary}\n\nDiff of this task:\n{diff}\n\n",
             "Reply with ONLY this JSON: {{\"verdict\":\"PASS\" or \"FAIL\",\"issues\":[{{\"severity\":\"high|medium|low\",\"file\":\"\",\"problem\":\"\",\"fix\":\"\"}}],\"notes\":\"\"}}. ",
             "Use high or medium only for a defect that makes the task fail its acceptance criteria; use low for style or optional improvements.\n",

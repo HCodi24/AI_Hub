@@ -55,7 +55,7 @@ pub(crate) async fn compact_chat(
     let record = state
         .chats
         .get(&chat_id)
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không thể đọc lịch sử chat"))?
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy chat"))?;
     let (providers, settings, antigravity) = {
         let config = state.config.read().await;
@@ -174,7 +174,7 @@ pub(crate) async fn undo_changes(
     let mut record = state
         .chats
         .get(&chat_id)
-        .map_err(|_| unreadable())?
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy chat"))?;
     let folder = std::path::PathBuf::from(&record.folder);
     let message = record
@@ -214,12 +214,7 @@ pub(crate) async fn get_chat(
     state
         .chats
         .get(&chat_id)
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Không thể đọc lịch sử chat",
-            )
-        })?
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy chat"))
 }
