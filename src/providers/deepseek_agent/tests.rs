@@ -40,7 +40,7 @@ fn token_usage_is_summed_and_logged_only_when_there_is_any() {
     assert_eq!(usage.line(), Some("Token: vào 10 (cache 4), ra 5 (suy luận 0)".into()));
 }
 
-/// A reply whose body is cut off must be asked for again, not end the task.
+/// A reply that is cut off must be asked for again, not end the task, and the second call must not use up a step.
 #[tokio::test]
 async fn a_lost_reply_body_is_asked_for_again() {
     use crate::providers::{Provider, ProviderRequest};
@@ -49,9 +49,9 @@ async fn a_lost_reply_body_is_asked_for_again() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
-        let good = r#"{"choices":[{"message":{"content":"xong"},"finish_reason":"stop"}]}"#;
-        // First answer: promises 500 bytes, sends 5 and hangs up. Second: whole.
-        for (length, body) in [(500, "{\"cho"), (good.len(), good)] {
+        let piece = |text: &str, finish: Option<&str>| format!("data: {}\n\n", json!({"choices":[{"delta":{"content":text},"finish_reason":finish}]}));
+        // First answer: one piece of text, then the connection drops. Second: the whole stream.
+        for body in [piece("xo", None), piece("xong", Some("stop")) + "data: [DONE]\n\n"] {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             let mut chunk = [0; 4096];
@@ -64,7 +64,7 @@ async fn a_lost_reply_body_is_asked_for_again() {
                 let expected = head.to_ascii_lowercase().split("content-length: ").nth(1).and_then(|v| v.lines().next()?.parse::<usize>().ok()).unwrap_or(0);
                 if sent.len() >= expected || n == 0 { break; }
             }
-            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}");
             socket.write_all(reply.as_bytes()).await.unwrap();
         }
     });
@@ -90,6 +90,7 @@ async fn a_lost_reply_body_is_asked_for_again() {
         seen.push('\n');
     }
     assert!(seen.contains("gửi lại (1/2)") && seen.contains("xong"), "{seen}");
+    assert!(seen.contains("Bước 1/") && !seen.contains("Bước 2/"), "asking again must not use up a step: {seen}");
 }
 
 mod compaction_tests {

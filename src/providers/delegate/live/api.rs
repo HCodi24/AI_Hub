@@ -1,7 +1,7 @@
 use super::Live;
 use crate::providers::{
     delegate::{
-        events::{message_with_images, turn_with_continuation, worker_log},
+        events::{message_with_images, turn_with_continuation, worker_log, TokenReport},
         report::{preload, worker_prompt},
         slot_key, Delegation, WorkerResult,
     },
@@ -57,6 +57,7 @@ impl Live {
             }
         });
         let mut result = WorkerResult { summary: String::new(), diff: String::new(), error: None, refused: Vec::new() };
+        let mut token_report = TokenReport::default();
         while let Some(event) = receiver.recv().await {
             match event.name {
                 "delta" => {
@@ -82,9 +83,12 @@ impl Live {
                     if line.contains("ngoài phạm vi") {
                         result.refused.push(line.trim_start_matches("Từ chối: ").to_owned());
                     }
-                    // The token table and task_end only match lines that start with "Token:", so those stay unprefixed.
-                    let line = worker_log(line, &label);
-                    let _ = events.send(ProviderEvent::text("log", line)).await;
+                    // A valid token report is tagged with this worker's identity and sent once at the end;
+                    // every other line keeps the existing worker prefix.
+                    if !token_report.observe(line, &self.worker.id, &self.model, slot + 1) {
+                        let line = worker_log(line, &label);
+                        let _ = events.send(ProviderEvent::text("log", line)).await;
+                    }
                 }
                 "error" => {
                     result.error = event.data["text"].as_str().map(str::to_owned);
@@ -95,6 +99,9 @@ impl Live {
                 }
                 _ => {}
             }
+        }
+        if let Some(report) = token_report.take() {
+            let _ = events.send(ProviderEvent::text("log", report)).await;
         }
         let failure = match handle.await {
             Ok(Err(error)) => Some(error.to_string()),

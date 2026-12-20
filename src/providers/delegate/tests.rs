@@ -1,4 +1,4 @@
-use super::events::{check_id, checker_activity, checker_progress, input_tokens, is_token_line, worker_log};
+use super::events::{check_id, checker_activity, checker_progress, input_tokens, is_token_line, worker_log, worker_token_report, TokenReport};
 use super::live::cli_mcp;
 use super::report::{preload, worker_prompt, PRELOAD_MAX_LINES};
 use super::*;
@@ -12,6 +12,75 @@ fn worker_token_lines_stay_unprefixed_so_the_token_table_counts_them() {
     assert!(is_token_line("Token: vào 1, ra 2") && !is_token_line("Worker: Token: vào 1, ra 2"));
     assert_eq!(input_tokens("Token: vào 147202 (cache 145408), ra 2478"), Some(147202));
     assert_eq!(input_tokens("Codex: Command: x"), None);
+}
+
+#[test]
+fn api_workers_tag_token_reports_with_their_slot() {
+    let line = "Token: vào 10 (cache 2), ra 3 (suy luận 0)";
+    let first = worker_token_report(line, "deepseek", "deepseek-chat", 1).unwrap();
+    let second = worker_token_report(line, "deepseek", "deepseek-chat", 2).unwrap();
+    assert_eq!(
+        first,
+        "Token: vào 10 (cache 2), ra 3 (suy luận 0)\nWorker token: {\"provider_id\":\"deepseek\",\"model\":\"deepseek-chat\",\"slot\":1}"
+    );
+    assert_eq!(
+        second,
+        "Token: vào 10 (cache 2), ra 3 (suy luận 0)\nWorker token: {\"provider_id\":\"deepseek\",\"model\":\"deepseek-chat\",\"slot\":2}"
+    );
+    assert_ne!(first, second, "the same provider and model still differ by slot");
+    assert!(first.starts_with("Token:") && second.starts_with("Token:"));
+    assert!(crate::features::token_usage::is_token_report(&first));
+    assert!(crate::features::token_usage::is_token_report(&second));
+    assert!(worker_token_report("Sửa a.rs", "deepseek", "deepseek-chat", 1).is_none());
+    assert!(worker_token_report("Token: vào 10, ra 3", "deepseek", "deepseek-chat", 0).is_none());
+    assert!(worker_token_report("Token: vào 10, ra 3", "deepseek", "deepseek-chat", 4).is_none());
+}
+
+#[test]
+fn parallel_api_workers_keep_distinct_slot_reports_in_any_completion_order() {
+    let line = "Token: vào 10 (cache 2), ra 3 (suy luận 0)";
+    let run = |order: [u8; 2]| {
+        let mut reports = std::collections::BTreeMap::new();
+        for worker in order {
+            let mut report = TokenReport::default();
+            assert!(report.observe(line, "deepseek", "deepseek-chat", worker));
+            reports.insert(worker, report.take().unwrap());
+        }
+        reports
+    };
+    let forward = run([1, 2]);
+    let reverse = run([2, 1]);
+    assert_eq!(forward, reverse, "the slot travels with the report, not with completion order");
+    assert!(forward[&1].starts_with("Token:") && forward[&1].contains("\"slot\":1"));
+    assert!(forward[&2].starts_with("Token:") && forward[&2].contains("\"slot\":2"));
+}
+
+#[test]
+fn repeated_token_updates_in_one_api_call_keep_only_the_last_report() {
+    let mut report = TokenReport::default();
+    assert!(report.observe("Token: vào 10, ra 1", "deepseek", "deepseek-chat", 1));
+    assert!(!report.observe("Sửa a.rs", "deepseek", "deepseek-chat", 1));
+    assert!(report.observe("Token: vào 20, ra 2", "deepseek", "deepseek-chat", 1));
+    assert!(report.observe("Token: vào 30, ra 3", "deepseek", "deepseek-chat", 1));
+    let line = report.take().unwrap();
+    assert_eq!(
+        line,
+        "Token: vào 30, ra 3\nWorker token: {\"provider_id\":\"deepseek\",\"model\":\"deepseek-chat\",\"slot\":1}"
+    );
+    assert!(report.take().is_none(), "the final report is sent once");
+    assert!(crate::features::token_usage::is_token_report(&line));
+}
+
+#[test]
+fn invalid_token_lines_do_not_replace_the_last_valid_report() {
+    let mut report = TokenReport::default();
+    assert!(report.observe("Token: vào 10, ra 1", "deepseek", "deepseek-chat", 1));
+    assert!(!report.observe("Token: vào 20, ra 2, chi phí $", "deepseek", "deepseek-chat", 1));
+    assert!(!report.observe("Token: vào 9007199254740992, ra 1", "deepseek", "deepseek-chat", 1));
+    assert_eq!(
+        report.take().unwrap(),
+        "Token: vào 10, ra 1\nWorker token: {\"provider_id\":\"deepseek\",\"model\":\"deepseek-chat\",\"slot\":1}"
+    );
 }
 
 #[test]

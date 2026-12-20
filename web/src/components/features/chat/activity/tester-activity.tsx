@@ -1,6 +1,6 @@
 import { PetAvatar } from "@/components/features/settings/pet/sprite/pet-avatar";
 import { chatText } from "@/text/chat";
-import { modelDisplayLabel } from "@/lib/model-display-label";
+import { modelDisplayLabel, providerDisplayLabel } from "@/lib/model-display-label";
 import { ChatActivity } from "./chat-activity";
 import { StreamStatus } from "../stream_status/stream-status";
 import { useChatStore, type LiveChecker } from "../chat-store";
@@ -20,7 +20,7 @@ function CheckerCard({ card }: { card: LiveChecker }) {
     <div className={styles.identity}>
       {/* Tester is a Codex source: it wears the pet chosen for its model. */}
       <PetAvatar provider="codex_cli" model={card.model} state={state} />
-      <strong>{card.provider_name || "Người kiểm tra"}</strong>
+      <strong>{providerDisplayLabel(card.provider_name) || "Người kiểm tra"}</strong>
       <span className={styles.petStatus} data-state={state} role="status">
         {state !== "idle" ? <>· {chatText.petStatus[state]}</> : <>· {text.stopped}</>}
       </span>

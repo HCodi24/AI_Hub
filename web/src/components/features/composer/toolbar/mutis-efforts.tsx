@@ -5,7 +5,7 @@ import type { Mutis } from "@/schema/mutis.schema";
 import { mutisApi } from "@/apis/mutis.api";
 import { MutisSlider } from "@/components/slider/mutis-slider";
 import { roleEffortOptions } from "@/constants/chat";
-import { modelDisplayLabel } from "@/lib/model-display-label";
+import { deepseekLabel, modelDisplayLabel, providerDisplayLabel } from "@/lib/model-display-label";
 import { chatText } from "@/text/chat";
 import styles from "./chat-toolbar.module.css";
 
@@ -26,11 +26,13 @@ function RoleSlider({ role, provider, disabled, save }: {
   const displayedEffort = choices.includes(draft) ? draft : selected;
   const index = choices.indexOf(displayedEffort);
   const lastIndex = choices.length - 1;
-  const label = role.model ? modelDisplayLabel(role.model, provider?.kind) : provider?.name || chatText.source;
-  const providerName = provider?.name;
+  const label = role.model ? modelDisplayLabel(role.model, provider?.kind) : providerDisplayLabel(provider?.name || chatText.source);
+  const providerName = provider ? providerDisplayLabel(provider.name) : undefined;
+  const deepseek = role.model ? deepseekLabel(role.model) : undefined;
+  const modelTitle = deepseek?.startsWith("V4.1 F") ? deepseek : role.model;
   const title = providerName && role.model && providerName !== role.model
-    ? `${providerName} · ${role.model}`
-    : providerName || role.model || undefined;
+    ? `${providerName} · ${modelTitle}`
+    : providerName || modelTitle || undefined;
   async function commit(value: string) {
     const effort = choices[Number(value)];
     if (effort && !await save(effort)) setDraft(selected);

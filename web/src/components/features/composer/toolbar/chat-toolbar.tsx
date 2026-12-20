@@ -8,7 +8,7 @@ import { modelEffortOptions, effortsFor, effortFor } from "@/constants/chat";
 import { SOURCE_LOGOS } from "@/constants/source-logos";
 import { antigravityModel, ANTIGRAVITY_EFFORTS } from "@/lib/antigravity-models";
 import { isModelVisible, useModelVisibility } from "@/lib/model-visibility";
-import { modelDisplayLabel } from "@/lib/model-display-label";
+import { modelDisplayLabel, providerDisplayLabel } from "@/lib/model-display-label";
 import { usePopupFit } from "@/lib/use-popup-fit";
 import type { Config } from "@/schema/config.schema";
 import styles from "./chat-toolbar.module.css";
@@ -122,7 +122,7 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
   const variants = isAntigravity ? models.map(id => ({ id, model: antigravityModel(id) })) : [];
   const variantModels = variants.filter(entry => entry.model.id === pickedModel);
   const mutisName = "MutiS";
-  const name = isMutis ? mutisName : provider?.name || chatText.source;
+  const name = providerDisplayLabel(isMutis ? mutisName : provider?.name || chatText.source);
   const modelLabel = isMutis ? "MutiS" : pickedModel || name;
   const summaryModelLabel = modelDisplayLabel(settings.model && !isMutis ? settings.model : modelLabel, settings.model && !isMutis ? provider?.kind : undefined);
   const catalogEffort = !isMutis && (provider?.kind === "codex_cli" || provider?.kind === "claude_cli")
@@ -176,7 +176,7 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
           <strong>{isMutis ? mutisName : effortLabel(displayedEffort)}</strong>
           {!isMutis && <button type="button" className={styles.resetEffort} disabled={streaming || ((isAntigravity || !!catalogEffort) && !efforts.length)} aria-label={`${chatText.effort}: ${effortLabel(resetEffort)}`} title={`${chatText.effort}: ${effortLabel(resetEffort)}`} onClick={() => pickEffort(resetEffort)}><RotateCcw size={18} /></button>}
         </div>
-        {isMutis && mutisProviders.length > 0 && <p>{mutisProviders.map(entry => entry.name).join(" · ")}</p>}
+        {isMutis && mutisProviders.length > 0 && <p>{mutisProviders.map(entry => providerDisplayLabel(entry.name)).join(" · ")}</p>}
         {!isMutis && efforts.length > 1 && <div className={styles.effortSlider}>
           <MutisSlider variant="pill" showTooltip={false} min={0} max={efforts.length - 1} step={1}
             value={effortIndex} disabled={streaming} aria-label={chatText.effort} aria-valuetext={effortLabel(displayedEffort)}
@@ -194,7 +194,8 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
       <CliLimits key={id} providerId={id} name={name} kind={kind} />
     ))}
     {apiTokenProviders.map(entry => (
-      <ApiTokenMeter key={entry.id} name={entry.name} providers={[entry]} selectedModel={!isMutis ? settings.model : undefined} />
+      <ApiTokenMeter key={entry.id} name={providerDisplayLabel(entry.name)} providers={[entry]} selectedModel={!isMutis ? settings.model : undefined}
+        workerCount={isMutis && entry.id === worker?.provider_id ? worker?.count : undefined} />
     ))}
   </div></>;
 }

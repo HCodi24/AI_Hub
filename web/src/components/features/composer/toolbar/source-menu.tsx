@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useProviderConnections } from "@/lib/provider-connections";
+import { providerDisplayLabel } from "@/lib/model-display-label";
 import type { ProviderSummary } from "@/schema/config.schema";
 import { chatText } from "@/text/chat";
 import { cardText as t } from "@/text/cards";
@@ -18,7 +19,10 @@ export function SourceMenu({ providers, mutisEnabled, mutisName, value, title, d
   const [position, setPosition] = useState<CSSProperties>({});
   const statuses = useProviderConnections(providers);
   const connected = providers.filter(provider => statuses[provider.id]?.ok);
-  const items = [...(mutisEnabled ? [{ id: "mutis", name: mutisName || t.mutis }] : []), ...connected];
+  const items = [
+    ...(mutisEnabled ? [{ id: "mutis", name: providerDisplayLabel(mutisName || t.mutis) }] : []),
+    ...connected.map(provider => ({ id: provider.id, name: providerDisplayLabel(provider.name) })),
+  ];
   useLayoutEffect(() => {
     if (!open) return;
     function place() {

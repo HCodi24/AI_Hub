@@ -18,11 +18,13 @@ type Props = {
 export function PermissionMenu({ value, disabled, cli, menuRef, onOpen, onPick, limit, scope }: Props) {
   const hasWarning = Boolean(limit && !limit.chatOnly);
   const Icon = hasWarning ? AlertTriangle : ICONS[value];
+  const currentLabel = limit?.chatOnly ? chatText.chatOnly : chatText[value];
+  const note = limit?.note ?? scope?.note;
   return <details ref={menuRef} data-glass="permission-picker" className={styles.picker} onToggle={event => {
     if (event.target === event.currentTarget && event.currentTarget.open) onOpen();
   }}>
-    <summary aria-label={chatText.permission} title={limit?.note ?? scope?.note ?? chatText.permission} data-full={value === "full"} data-permission={limit ? undefined : value} data-warning={hasWarning || undefined}>
-      <Icon size={16} aria-hidden="true" /><span>{limit?.chatOnly ? chatText.chatOnly : chatText[value]}</span>
+    <summary aria-label={currentLabel} title={note ? `${currentLabel} · ${note}` : currentLabel} data-tooltip-title={note ? currentLabel : undefined} data-tooltip-meta={note || undefined} data-full={value === "full"} data-permission={limit ? undefined : value} data-warning={hasWarning || undefined}>
+      <Icon size={16} aria-hidden="true" /><span>{currentLabel}</span>
     </summary>
     <div data-glass="overlay" className={styles.panel} role="group" aria-label={chatText.permission}>
       {hasWarning && limit && <div className={styles.warning} role="note">

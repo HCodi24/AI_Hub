@@ -1,14 +1,15 @@
 //! Per-chat token history, independent of memory and of the Dashboard.
 //!
 //! Every accepted token log line of an assistant message is aggregated into cumulative per-model
-//! totals (the same "last valid report per message" rule the chat UI uses) and appended as one
-//! JSONL snapshot at `<chats>/token-usage/<chat uuid>.jsonl`. Only counts and the model name are
-//! stored: never content, prompts or memory data.
+//! totals: each worker-tagged report counts once under the model in its `Worker token:` suffix,
+//! while reports without a suffix keep the "last valid report per message" rule the chat UI uses.
+//! Totals are appended as one JSONL snapshot at `<chats>/token-usage/<chat uuid>.jsonl`. Only
+//! counts and the model name are stored: never content, prompts or memory data.
 
 mod parse;
 mod store;
 
-pub use parse::is_token_report;
+pub use parse::{is_token_report, worker_token_line};
 pub use store::{history, record, remove};
 
 use anyhow::{ensure, Result};

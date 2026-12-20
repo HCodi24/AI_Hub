@@ -17,7 +17,7 @@ import styles from "../settings.module.css";
 import { useSettingsAutosave } from "../use-settings-autosave";
 import { roleEffortOptions } from "@/constants/chat";
 import { antigravityModel, antigravityVariants, ANTIGRAVITY_EFFORTS } from "@/lib/antigravity-models";
-import { shortModelName } from "@/lib/model-display-label";
+import { providerDisplayLabel, shortModelName } from "@/lib/model-display-label";
 const DEFAULT_SETTINGS = MutisSchema.parse({});
 type RoleKey = "lead" | "worker" | "checker";
 type Permission = Mutis["worker"]["permission"];
@@ -67,7 +67,7 @@ function RoleRow({ title, control, providers, value, disabled = false, change, c
   return <div className={styles.row} aria-disabled={disabled || undefined}>
     <div className={styles.roleCell}><strong>{title}</strong>{control}</div>
     <label><span className="sr-only">{t.mutis.provider}</span><Dropdown disabled={disabled} data-empty={!value.provider_id || undefined} value={value.provider_id} onChange={event => change({ provider_id: event.target.value, model: modelsOf(providers, event.target.value)[0] || "" })}>
-      <option value="">{t.mutis.providerPlaceholder}</option>{providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Dropdown></label>
+      <option value="">{t.mutis.providerPlaceholder}</option>{providers.map(p => <option key={p.id} value={p.id}>{providerDisplayLabel(p.name)}</option>)}</Dropdown></label>
     <label><span className="sr-only">{t.mutis.model}</span><Dropdown disabled={disabled} data-empty={!value.model || undefined} value={selectedModel}
       title={groups && value.model && !provider?.models.includes(value.model) ? value.model : undefined}
       onChange={event => {
@@ -172,7 +172,7 @@ export function MutisTab() {
         onChange={event => edit({ verify_ignore: event.target.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean) })} /></label>
       <div className={styles.grid}>
         <label>{t.mutis.reviewer}<Dropdown value={draft.reviewer_provider_id} onChange={event => edit({ reviewer_provider_id: event.target.value, reviewer_model: modelsOf(providers, event.target.value)[0] || "" }, true)}>
-          <option value="" />{providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Dropdown></label>
+          <option value="" />{providers.map(p => <option key={p.id} value={p.id}>{providerDisplayLabel(p.name)}</option>)}</Dropdown></label>
         <label>{t.mutis.reviewerModel}<Dropdown value={reviewerModel}
           title={reviewerGroups && draft.reviewer_model && !reviewerProvider?.models.includes(draft.reviewer_model) ? draft.reviewer_model : undefined}
           onChange={event => {

@@ -10,12 +10,14 @@ use tokio_util::sync::CancellationToken;
 pub(crate) mod compact;
 mod history;
 mod prompt;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod usage;
 pub(super) mod vision;
 
 use history::{chats_root, compacted, drop_unanswered_calls, history_cap, needs_compaction, split_for_compaction, trim_history};
+use stream::{Reply, Waits};
 use usage::Usage;
 pub use prompt::parse_edit_only;
 use prompt::{build_messages, strip_dsml, system_prompt};
@@ -69,10 +71,8 @@ impl Provider for DeepSeekAgentProvider {
         let files = request.provider.kind != "mcp_agent";
         let system = system_prompt(&request, files);
         let mut messages = build_messages(&request, &root, task, excerpts, system)?;
-        let client = reqwest::Client::builder()
-            // One reply arrives whole (no streaming): at max effort it can think well past five minutes.
-            .timeout(std::time::Duration::from_secs(900))
-            .build()?;
+        // Replies are streamed and watched for silence (stream::Waits), so a long think is fine but a dead call is not waited out.
+        let client = stream::client()?;
         // The API worker's own budget (Cài đặt › Chung), apart from the CLI threads'; 0 turns compaction off.
         let thread_budget = crate::config::config_file_path().map_or(0, |path| crate::config::api_thread_token_budget(&path));
         let session_key = request.session_id.clone().filter(|id| id.starts_with(super::worker_session::PREFIX));
@@ -131,14 +131,18 @@ impl Provider for DeepSeekAgentProvider {
         // Where the latest tool pictures sit; older ones are not resent at every step.
         let mut tool_pictures: Option<usize> = None;
         let max_steps = request.mutis.deepseek_max_steps.clamp(5, 40);
-        for step in 0..max_steps {
+        let mut step = 0;
+        let mut warned = false;
+        // A call asked again (lost reply, pictures refused) is not a step: `step` moves on only with a reply that was read.
+        while step < max_steps {
             if cancel.is_cancelled() {
                 failure = Some(anyhow::anyhow!("Đã dừng"));
                 break;
             }
             steps = step + 1;
             // Exploring forever is the usual way a worker ends without editing: warn while there is still budget to act.
-            if can_write && files && max_steps >= 8 && step + 4 == max_steps && agent_tools.change_summaries().is_empty() {
+            if can_write && files && max_steps >= 8 && step + 4 == max_steps && !warned && agent_tools.change_summaries().is_empty() {
+                warned = true;
                 messages.push(json!({"role":"user","content":"Only 4 steps are left and you have not changed any file. Stop exploring now: make the edit with edit_file or write_file, or report exactly what blocks you."}));
             }
             let mut body = json!({"model":request.model,"messages":messages,"tools":tools,"temperature":0.2,"stream":false});
@@ -153,61 +157,48 @@ impl Provider for DeepSeekAgentProvider {
             if super::is_deepseek_flash(&request.model) {
                 body["reasoning_effort"] = json!(if cut_off { Some("low") } else { super::api_reasoning_effort(&request.model, request.effort) });
             }
-            // Each call's duration is logged: without it a timeout cannot be told from a slow model.
+            // Each call's duration is logged: without it a stall cannot be told from a slow model.
             let started = std::time::Instant::now();
-            let response = super::send_with_retry(
+            let reply = stream::call(
                 &client,
                 &format!("{base}/chat/completions"),
-                vec![(
-                    "Authorization".into(),
-                    format!("Bearer {}", request.provider.api_key),
-                )],
+                &request.provider.api_key,
                 &body,
                 &request.mutis,
                 &events,
                 &cancel,
+                Waits::AGENT,
             )
             .await;
-            let response = match response {
-                Ok(v) => v,
+            let value = match reply {
                 Err(e) => {
                     failure = Some(e);
                     break;
                 }
-            };
-            if !response.status().is_success() {
-                let status = response.status();
-                let body = response.text().await.unwrap_or_default();
-                // A model without vision rejects the whole request: go on without the pictures instead of failing the task.
-                if !blind && matches!(status.as_u16(), 400 | 415 | 422) && vision::strip_images(&mut messages) {
-                    blind = true;
-                    emit_text(&events, "log", format!("API từ chối yêu cầu có ảnh (HTTP {status}): gửi lại không kèm ảnh")).await?;
-                    continue;
+                Ok(Reply::Done(value)) => value,
+                Ok(Reply::Refused(status, text)) => {
+                    // A model without vision rejects the whole request: go on without the pictures instead of failing the task.
+                    if !blind && matches!(status.as_u16(), 400 | 415 | 422) && vision::strip_images(&mut messages) {
+                        blind = true;
+                        emit_text(&events, "log", format!("API từ chối yêu cầu có ảnh (HTTP {status}): gửi lại không kèm ảnh")).await?;
+                        continue;
+                    }
+                    failure = Some(anyhow::anyhow!("DeepSeek API HTTP {status}: {}", super::safe_error_body(&text, &request.provider.api_key)));
+                    break;
                 }
-                failure = Some(anyhow::anyhow!(
-                    "DeepSeek API HTTP {status}: {}",
-                    super::safe_error_body(&body, &request.provider.api_key)
-                ));
-                break;
-            }
-            let decoded = tokio::select! {
-                _ = cancel.cancelled() => { failure = Some(anyhow::anyhow!("Đã dừng")); break; }
-                result = response.json::<Value>() => result,
-            };
-            let value: Value = match decoded {
-                Ok(v) => v,
-                // The body was lost (dropped connection, timeout): ask again, thinking less if time ran out.
-                Err(e) if lost_replies < 2 => {
+                // The reply stopped arriving or broke: ask again, thinking less if it only ran out of time.
+                Ok(Reply::Lost { ran_long, why }) if lost_replies < 2 => {
                     lost_replies += 1;
-                    cut_off |= e.is_timeout();
-                    emit_text(&events, "log", format!("Mất phản hồi sau {}s, gửi lại ({lost_replies}/2): {}", started.elapsed().as_secs(), super::error_chain(&e))).await?;
+                    cut_off |= ran_long;
+                    emit_text(&events, "log", format!("Mất phản hồi sau {}s, gửi lại ({lost_replies}/2): {why}", started.elapsed().as_secs())).await?;
                     continue;
                 }
-                Err(e) => {
-                    failure = Some(anyhow::anyhow!("Không đọc được phản hồi API sau {}s: {}", started.elapsed().as_secs(), super::error_chain(&e)));
+                Ok(Reply::Lost { why, .. }) => {
+                    failure = Some(anyhow::anyhow!("Không đọc được phản hồi API sau {}s: {why}", started.elapsed().as_secs()));
                     break;
                 }
             };
+            step += 1;
             emit_text(&events, "log", format!("Bước {steps}/{max_steps}: phản hồi sau {}s", started.elapsed().as_secs())).await?;
             usage.add(&value["usage"]);
             let msg = &value["choices"][0]["message"];

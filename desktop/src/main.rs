@@ -15,10 +15,12 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    webview::NewWindowResponse,
+    webview::{NewWindowResponse, PageLoadEvent},
     Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_updater::UpdaterExt;
+
+static FIRST_SHOWN: AtomicBool = AtomicBool::new(false);
 
 const SERVER_EXE: &str = if cfg!(windows) { "ai-hub.exe" } else { "ai-hub" };
 
@@ -114,6 +116,8 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn start_error(app: &tauri::AppHandle, message: &str) {
     if let Some(window) = app.get_webview_window("main") {
+        // The window starts hidden; an error must be seen.
+        let _ = window.show();
         let text = serde_json_string(message);
         let _ = window.eval(format!("window.showStartError && window.showStartError({text})"));
     }
@@ -262,9 +266,22 @@ fn main() {
                 .disable_drag_drop_handler()
                 // No native title bar: the web UI draws its own window buttons in the top strip.
                 .decorations(false)
+                // Hidden until the real UI has loaded (see `on_page_load`): right after boot the server and WebView2 start slowly,
+                // and showing the start page first made the window flash at one size and then change.
+                .visible(false)
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(420.0, 560.0)
                 // Links that leave the local app (docs, sign-in pages) open in the default browser.
+                .on_page_load(|window, payload| {
+                    // Only the first load: a later reload (dev rebuild) must not pop a window the user sent to the tray.
+                    if matches!(payload.event(), PageLoadEvent::Finished)
+                        && payload.url().scheme() == "http"
+                        && !FIRST_SHOWN.swap(true, Ordering::SeqCst)
+                    {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                })
                 .on_navigation(|url| {
                     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "tauri.localhost"))
                         || url.scheme() == "tauri";
@@ -295,6 +312,16 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            // shortcut: a fixed wait; if the UI has not loaded by then (very slow machine) the window shows anyway.
+            let late = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(12));
+                if let Some(window) = late.get_webview_window("main") {
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                    }
+                }
+            });
             let handle = app.handle().clone();
             let server = setup_server.clone();
             std::thread::spawn(move || run_server(handle, server, port));

@@ -34,6 +34,34 @@ pub(super) fn worker_log(line: &str, label: &str) -> String {
     if is_token_line(line) { line.to_owned() } else { format!("{label}: {line}") }
 }
 
+/// A valid token report tagged with its worker identity, or `None` when the line is not a valid report.
+pub(super) fn worker_token_report(line: &str, provider_id: &str, model: &str, slot: u8) -> Option<String> {
+    crate::features::token_usage::worker_token_line(line.trim(), provider_id, model, slot)
+}
+
+/// Keeps the last valid token report of one API worker call, tagged with its worker identity.
+/// Repeated updates replace the previous report instead of adding to it.
+#[derive(Default)]
+pub(super) struct TokenReport {
+    line: Option<String>,
+}
+
+impl TokenReport {
+    /// Observe one log line; a valid token report replaces the previous one and returns `true`.
+    pub(super) fn observe(&mut self, line: &str, provider_id: &str, model: &str, slot: u8) -> bool {
+        let Some(report) = worker_token_report(line, provider_id, model, slot) else {
+            return false;
+        };
+        self.line = Some(report);
+        true
+    }
+
+    /// The final tagged report to send once the call ends, if any.
+    pub(super) fn take(&mut self) -> Option<String> {
+        self.line.take()
+    }
+}
+
 pub(super) fn message(role: &str, content: String) -> ChatMessage {
     ChatMessage {
         debate_id: None, plan_id: None, role: role.into(), content, attachments: Vec::new(), reasoning: String::new(),

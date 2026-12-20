@@ -1,12 +1,75 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChatStore } from "@/components/features/chat/chat-store";
-import { chatTokenReplies, chatTokenUsage, formatCompact, formatTokens } from "@/lib/chat-token-usage";
+import { chatTokenReplies, formatCompact, formatTokens, tokenUsageFromReports, type TokenReply } from "@/lib/chat-token-usage";
 import { shortModelName } from "@/lib/model-display-label";
 import { usePopupFit } from "@/lib/use-popup-fit";
 import type { ChatMessage } from "@/schema/chat.schema";
 import type { ProviderSummary } from "@/schema/config.schema";
 import { chatText as t } from "@/text/chat";
 import styles from "./api-token-meter.module.css";
+
+type TokenGroup = { input: number; output: number; total: number; reports: number; cachedInput: number; cachedReports: number };
+
+function emptyGroup(): TokenGroup {
+  return { input: 0, output: 0, total: 0, reports: 0, cachedInput: 0, cachedReports: 0 };
+}
+
+function addReply(group: TokenGroup, reply: TokenReply) {
+  group.input += reply.input;
+  group.output += reply.output;
+  group.total = group.input + group.output;
+  group.reports += 1;
+  if (reply.cachedInput !== undefined) {
+    group.cachedInput += reply.cachedInput;
+    group.cachedReports += 1;
+  }
+}
+
+/** Cache sub-line: only reports with cachedInput count; missing cache is never shown as 0. */
+function cacheLabel(group: TokenGroup): string {
+  const m = t.tokenMeter;
+  if (group.cachedReports === 0) return m.cacheUnknown;
+  if (group.cachedReports < group.reports) return `${m.cachePartial} ${formatTokens(group.cachedInput)}`;
+  return `${m.cacheIncluded} ${formatTokens(group.cachedInput)}`;
+}
+
+/** Vào row: the summary toggles the cache sub-line, closed by default, with native keyboard support. */
+function InputRow({ group, pct }: { group: TokenGroup; pct?: number }) {
+  const m = t.tokenMeter;
+  return <details className={styles.inputDetails}>
+    <summary className={`${styles.row} ${styles.inputSummary}`}>
+      <i className={`${styles.dot} ${styles.dotInput}`} aria-hidden="true" />
+      <span className={styles.label}>{m.input}</span>
+      <span className={styles.caret} aria-hidden="true" />
+      <span className={styles.value}>{formatTokens(group.input)}</span>
+      {pct !== undefined && <span className={styles.pct}>{pct}%</span>}
+    </summary>
+    <p className={styles.cacheNote}>{cacheLabel(group)}</p>
+  </details>;
+}
+
+/** One worker group: total on the summary, Vào/Ra/Tổng inside, closed by default. */
+function WorkerGroup({ label, group }: { label: string; group: TokenGroup }) {
+  const m = t.tokenMeter;
+  return <details className={styles.group}>
+    <summary className={styles.groupSummary}>
+      <span className={`${styles.modelName} ${styles.groupName}`}>{label}</span>
+      <span className={styles.modelTotal}>{formatCompact(group.total)}</span>
+    </summary>
+    <div className={styles.groupBody}>
+      <InputRow group={group} />
+      <div className={styles.row}>
+        <i className={`${styles.dot} ${styles.dotOutput}`} aria-hidden="true" />
+        <span className={styles.label}>{m.output}</span>
+        <span className={styles.value}>{formatTokens(group.output)}</span>
+      </div>
+      <div className={styles.row}>
+        <span className={styles.label}>{m.total}</span>
+        <span className={styles.value}>{formatTokens(group.total)}</span>
+      </div>
+    </div>
+  </details>;
+}
 
 function matchesProviderKind(messageProvider: string, providerKind: string): boolean {
   if (!messageProvider) return true;
@@ -19,18 +82,19 @@ function matchesProviderKind(messageProvider: string, providerKind: string): boo
 
 function matchesApiProviders(message: ChatMessage, providers: ProviderSummary[], selectedModel?: string): boolean {
   if (message.role !== "assistant") return false;
-  if (message.provider.endsWith("_cli")) return false;
+  const messageProvider = message.provider || "";
+  if (messageProvider.endsWith("_cli")) return false;
   return providers.some(provider => {
-    if (!matchesProviderKind(message.provider, provider.kind)) return false;
+    if (!matchesProviderKind(messageProvider, provider.kind)) return false;
     const knownModels = new Set(provider.models.filter(Boolean));
     if (selectedModel) knownModels.add(selectedModel);
     if (message.model && knownModels.size > 0) return knownModels.has(message.model);
-    return Boolean(message.provider);
+    return Boolean(messageProvider);
   });
 }
 
 /** Compact two-color token ring (input/output ratio) + total count for API providers without CLI quota limits. */
-export function ApiTokenMeter({ name, providers, selectedModel }: { name?: string; providers: ProviderSummary[]; selectedModel?: string }) {
+export function ApiTokenMeter({ name, providers, selectedModel, workerCount }: { name?: string; providers: ProviderSummary[]; selectedModel?: string; workerCount?: number }) {
   const messages = useChatStore(s => s.messages);
   const popup = useRef<HTMLDetailsElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -56,12 +120,43 @@ export function ApiTokenMeter({ name, providers, selectedModel }: { name?: strin
 
   usePopupFit(popup, panel, setOpen);
 
-  const scopedMessages = useMemo(
-    () => messages.filter(message => matchesApiProviders(message, providers, selectedModel)),
-    [messages, providers, selectedModel],
-  );
-  const usage = useMemo(() => chatTokenUsage(scopedMessages), [scopedMessages]);
-  const lastReply = useMemo(() => chatTokenReplies(scopedMessages).at(-1), [scopedMessages]);
+  const scopedReplies = useMemo(() => chatTokenReplies(messages).filter(reply => {
+    if (reply.providerId !== undefined) return providers.some(provider => provider.id === reply.providerId);
+    const message = messages[reply.messageIndex];
+    return Boolean(message && matchesApiProviders(message, providers, selectedModel));
+  }), [messages, providers, selectedModel]);
+  const usage = useMemo(() => tokenUsageFromReports(scopedReplies), [scopedReplies]);
+  const lastReply = scopedReplies.at(-1);
+  const totalGroup = useMemo(() => {
+    const group = emptyGroup();
+    for (const reply of scopedReplies) addReply(group, reply);
+    return group;
+  }, [scopedReplies]);
+  const workerUsage = useMemo(() => {
+    const groups = new Map<number, TokenGroup>();
+    for (const reply of scopedReplies) {
+      if (reply.providerId === undefined || reply.slot === undefined) continue;
+      const group = groups.get(reply.slot) ?? emptyGroup();
+      addReply(group, reply);
+      groups.set(reply.slot, group);
+    }
+    return groups;
+  }, [scopedReplies]);
+  const unknownUsage = useMemo(() => {
+    const group = emptyGroup();
+    for (const reply of scopedReplies) {
+      if (reply.slot !== undefined) continue;
+      addReply(group, reply);
+    }
+    return group;
+  }, [scopedReplies]);
+  const workerSlots = useMemo(() => {
+    const slots = new Set<number>();
+    const configured = workerCount !== undefined && Number.isFinite(workerCount) ? Math.min(3, Math.max(0, Math.floor(workerCount))) : 0;
+    for (let slot = 1; slot <= configured; slot += 1) slots.add(slot);
+    for (const slot of workerUsage.keys()) slots.add(slot);
+    return [...slots].sort((a, b) => a - b);
+  }, [workerCount, workerUsage]);
 
   const hasUsage = usage.total > 0;
   const inputPct = hasUsage ? (usage.input / usage.total) * 100 : 0;
@@ -103,12 +198,7 @@ export function ApiTokenMeter({ name, providers, selectedModel }: { name?: strin
           {outputPct > 0 && <span className={styles.barOutput} style={{ width: `${outputPct}%` }} />}
         </div>
         <div className={styles.breakdown}>
-          <div className={styles.row}>
-            <i className={`${styles.dot} ${styles.dotInput}`} aria-hidden="true" />
-            <span className={styles.label}>{meter.input}</span>
-            <span className={styles.value}>{formatTokens(usage.input)}</span>
-            <span className={styles.pct}>{roundedInputPct}%</span>
-          </div>
+          <InputRow group={totalGroup} pct={roundedInputPct} />
           <div className={styles.row}>
             <i className={`${styles.dot} ${styles.dotOutput}`} aria-hidden="true" />
             <span className={styles.label}>{meter.output}</span>
@@ -117,25 +207,40 @@ export function ApiTokenMeter({ name, providers, selectedModel }: { name?: strin
           </div>
         </div>
         {lastReply && <div className={styles.section}>
-          <p className={styles.sectionTitle}>{meter.lastReply}</p>
+          <p className={styles.sectionTitle}>{lastReply.slot !== undefined ? `${meter.lastReply} · ${meter.worker(lastReply.slot)}` : meter.lastReply}</p>
           <div className={styles.modelRow}>
             <span className={styles.label}>{`${meter.input} ${formatTokens(lastReply.input)} · ${meter.output} ${formatTokens(lastReply.output)}`}</span>
             <span className={styles.modelTotal}>{formatCompact(lastReply.total)}</span>
           </div>
         </div>}
-        {usage.models.length > 1 && <div className={styles.section}>
-          <p className={styles.sectionTitle}>{meter.byModel}</p>
-          <ul className={styles.modelList}>
-            {usage.models.map(row => {
-              const label = row.model ? shortModelName(row.model) : t.tokenDashboard.unknownModel;
-              return <li key={row.model || "unknown"} className={styles.modelRow}>
-                <span className={styles.modelName} title={row.model || label}>{label}</span>
-                <span className={styles.modelTotal}>{formatCompact(row.total)}</span>
-              </li>;
-            })}
-          </ul>
-        </div>}
       </>}
+      {workerSlots.length > 0 && <div className={styles.section}>
+        <p className={styles.sectionTitle}>{meter.workers}</p>
+        <div className={styles.groups}>
+          {workerSlots.map(slot => {
+            const worker = workerUsage.get(slot);
+            return worker
+              ? <WorkerGroup key={slot} label={meter.worker(slot)} group={worker} />
+              : <div key={slot} className={styles.modelRow}>
+                <span className={styles.modelName}>{meter.worker(slot)}</span>
+                <span className={styles.modelEmpty}>{meter.workerEmpty}</span>
+              </div>;
+          })}
+          {unknownUsage.reports > 0 && <WorkerGroup label={meter.workerUnknown} group={unknownUsage} />}
+        </div>
+      </div>}
+      {hasUsage && usage.models.length > 1 && <div className={styles.section}>
+        <p className={styles.sectionTitle}>{meter.byModel}</p>
+        <ul className={styles.modelList}>
+          {usage.models.map(row => {
+            const label = row.model ? shortModelName(row.model) : t.tokenDashboard.unknownModel;
+            return <li key={row.model || "unknown"} className={styles.modelRow}>
+              <span className={styles.modelName} title={row.model || label}>{label}</span>
+              <span className={styles.modelTotal}>{formatCompact(row.total)}</span>
+            </li>;
+          })}
+        </ul>
+      </div>}
     </div>
   </details>;
 }

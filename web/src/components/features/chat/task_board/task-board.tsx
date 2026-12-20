@@ -6,7 +6,7 @@ import { setCompanionPerch } from "@/components/features/settings/pet/companion/
 import { PetAvatar } from "@/components/features/settings/pet/sprite/pet-avatar";
 import { usePetId } from "@/components/features/settings/pet/sprite/use-pet-id";
 import { kindFromModel } from "@/lib/pet-choice";
-import { modelDisplayLabel } from "@/lib/model-display-label";
+import { deepseekLabel, modelDisplayLabel, providerDisplayLabel } from "@/lib/model-display-label";
 import type { PetState } from "@/lib/chat-pet-state";
 import { useChatStore } from "../chat-store";
 import styles from "./task-board.module.css";
@@ -19,9 +19,14 @@ const NO_ATTEMPT = new Set(["takeover", "skipped"]);
 const PET_STATE: Record<string, PetState> = { waiting: "waiting", fixwait: "waiting", coding: "coding", checking: "coding", fixing: "coding", failed: "failed" };
 
 /** "Codex · GPT-6 Luna": who works, then the exact model; the model alone when its own name already says who. */
-function who(name: string | undefined, model: string | undefined) {
-  if (!model) return name;
-  return !name || model.toLowerCase().includes(name.toLowerCase()) ? model : `${name} · ${model}`;
+function who(name: string | undefined, model: string | undefined, rawModel?: string) {
+  const label = name ? providerDisplayLabel(name) : undefined;
+  if (!model) return label;
+  if (!label) return model;
+  const deepseek = (rawModel ? deepseekLabel(rawModel) : undefined) ?? deepseekLabel(model);
+  if (label === "DeepSeek") return deepseek || model.toLowerCase() === label.toLowerCase() ? model : `${label} · ${model}`;
+  if (model.toLowerCase().includes(label.toLowerCase())) return model;
+  return `${label} · ${model}`;
 }
 
 function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
@@ -38,8 +43,8 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
   // The server names the source; rows saved before it did only have a model to guess from.
   const petProvider = (checking ? task.checker_kind || task.kind : task.kind)?.trim() || kindFromModel(petModel);
   const hasPet = Boolean(usePetId(petProvider, petModel));
-  const actor = hasPet ? undefined : who(task.actor?.trim() || undefined, modelLabel);
-  const checker = hasPet ? undefined : who(task.checker?.trim() || undefined, checkerModelLabel);
+  const actor = hasPet ? undefined : who(task.actor?.trim() || undefined, modelLabel, model);
+  const checker = hasPet ? undefined : who(task.checker?.trim() || undefined, checkerModelLabel, checkerModel);
   const state = t.states[task.state as keyof typeof t.states] ?? task.state;
   const action = actor && BUSY.has(task.state) ? `${actor} ${state.charAt(0).toLowerCase()}${state.slice(1)}` : state;
   const check = task.check?.trim();

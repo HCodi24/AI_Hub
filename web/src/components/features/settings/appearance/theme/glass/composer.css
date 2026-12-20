@@ -92,10 +92,17 @@
 }
 
 @container chatframe (width <= 600px) {
-  [data-style="glass"] [data-glass="toolbar"] [data-glass="debate-button"],
-  [data-style="glass"] [data-glass="permission-picker"] > summary {
+  [data-style="glass"] [data-glass="toolbar"] [data-glass="debate-button"] {
     width: 42px;
     height: 42px;
+    padding: 0;
+  }
+}
+
+@container composer (width <= 720px) {
+  [data-style="glass"] [data-glass="permission-picker"] > summary {
+    width: 44px;
+    height: 44px;
     padding: 0;
   }
 }

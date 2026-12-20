@@ -10,6 +10,7 @@ import { PillTabs } from "@/components/pill-tabs/pill-tabs";
 import { Skeleton } from "@/components/skeleton/skeleton";
 import { notify } from "@/components/toast/toast";
 import { ApiError } from "@/lib/http";
+import { providerDisplayLabel } from "@/lib/model-display-label";
 import { useProviderConnectionQueries } from "@/lib/provider-connections";
 import type { ConnectionTest, FullConfig, Provider } from "@/schema/settings.schema";
 import { settingsText as t } from "@/text/settings";
@@ -73,7 +74,7 @@ function SourceCard({ items, selected, statuses, pending, tagOf, emailOf, summar
           onClick={() => onSelect(provider.id)}>
           <span className={styles.addonIcon} aria-hidden="true"><SourceLogo kind={provider.kind} /></span>
           <span className={styles.addonText}>
-            <span className={styles.addonName}><strong>{provider.name}</strong>{tag && <span className={styles.planTag} title={tag.title}>{tag.text}</span>}</span>
+            <span className={styles.addonName}><strong>{providerDisplayLabel(provider.name)}</strong>{tag && <span className={styles.planTag} title={tag.title}>{tag.text}</span>}</span>
             <small title={status?.message}><span className={styles.dot} data-state={dotState} aria-hidden="true" />
               <span>{message}</span></small>
           </span>
@@ -339,7 +340,7 @@ export function ProvidersTab() {
   }
   /** "›" next to the sign-in button: opens the source's own page. */
   const detailButton = (id: SubTab, provider: Provider) =>
-    <Button size="sm" variant="ghost" className={styles.iconButton} aria-label={t.providers.detail(provider.name)}
+    <Button size="sm" variant="ghost" className={styles.iconButton} aria-label={t.providers.detail(providerDisplayLabel(provider.name))}
       title={t.providers.detailShort} onClick={() => select(id, provider.id)}><ChevronRight size={18} aria-hidden="true" /></Button>;
   const machineAction = (provider: Provider) => {
     const connected = rowStatuses[provider.id]?.ok;
@@ -373,13 +374,13 @@ export function ProvidersTab() {
       <nav className={styles.breadcrumb} aria-label={t.providers.list}>
         <button type="button" className={styles.breadcrumbLink} onClick={() => select(pageTab, null)}>{t.tabs.providers}</button>
         <ChevronRight size={18} aria-hidden="true" />
-        <span className={styles.breadcrumbCurrent} aria-current="page">{current?.name ?? t.providers.add}</span>
+        <span className={styles.breadcrumbCurrent} aria-current="page">{current ? providerDisplayLabel(current.name) : t.providers.add}</span>
       </nav>
       <header className={`${styles.addonHead} ${styles.providersHead}`}>
         <div className={styles.addonHeadText}>
           <h3 className={current ? `${styles.panelTitle} ${styles.titleWithLogo}` : styles.panelTitle}>
             {current && <span className={styles.titleLogo} aria-hidden="true"><SourceLogo kind={current.kind} size={20} /></span>}
-            {current?.name ?? t.providers.add}
+            {current ? providerDisplayLabel(current.name) : t.providers.add}
           </h3>
           {current && <p className={styles.pageMeta}>{tag && <span className={styles.planTag}>{tag.text}</span>}
             {pageTab === "api" && <span>{kindLabel}</span>}

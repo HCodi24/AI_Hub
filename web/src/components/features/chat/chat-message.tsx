@@ -17,7 +17,7 @@ import { TaskBoardView } from "./task_board/task-board";
 import { splitTaskBlock } from "@/lib/task-block";
 import { CheckBoard } from "./check_board/check-board";
 import { chatPetState } from "@/lib/chat-pet-state";
-import { modelDisplayLabel } from "@/lib/model-display-label";
+import { modelDisplayLabel, providerDisplayLabel } from "@/lib/model-display-label";
 import { MessageIdentity } from "./message_ai/message-identity";
 import { AiMessageText } from "./message_ai/message-text";
 import { formatElapsed, StreamStatus } from "./stream_status/stream-status";
@@ -131,7 +131,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     </section>}
     {message.reasoning && <details><summary>{chatText.reasoning}</summary><MarkdownView source={message.reasoning} /></details>}
     {!user && streaming && <StreamStatus>
-      {chatText.streaming} {status?.model ? modelDisplayLabel(status.model, message.provider) : status?.provider_name}
+      {chatText.streaming} {status?.model ? modelDisplayLabel(status.model, message.provider) : status?.provider_name && providerDisplayLabel(status.provider_name)}
       {status?.role && mutisRoleLabels.has(status.role) && ` · ${mutisRoleLabels.get(status.role)}`}
       {status?.elapsed_s !== undefined && ` · ${formatElapsed(status.elapsed_s)}`}
       {status?.idle_s !== undefined && ` · ${chatText.idle}: ${formatElapsed(status.idle_s)}`}

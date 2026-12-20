@@ -8,7 +8,7 @@ import { Switch } from "@/components/button/switch";
 import { isModelVisible, useModelVisibility } from "@/lib/model-visibility";
 import { antigravityModel } from "@/lib/antigravity-models";
 import { modelGroup } from "@/lib/model-group";
-import { shortModelName } from "@/lib/model-display-label";
+import { providerDisplayLabel, shortModelName } from "@/lib/model-display-label";
 import type { ConnectionTest, FullConfig, Provider, ProviderInput } from "@/schema/settings.schema";
 import { settingsText as t } from "@/text/settings";
 import { AntigravityConnection, AntigravityProjectOptions } from "./antigravity-connection";
@@ -131,7 +131,7 @@ export function ProviderForm({ provider, onSaved, onDeleted, onTested,
     return <li key={model} className={styles.modelRow}>
       <span title={model}>{shortModelName(model)}</span>
       {provider && <Switch checked={ids.some(id => isModelVisible(hiddenModels, provider.id, id))}
-        aria-label={t.providers.modelVisible(model)} onChange={event => {
+        aria-label={t.providers.modelVisible(shortModelName(model))} onChange={event => {
           for (const id of ids) setModelVisible(provider.id, id, event.target.checked);
         }} />}
     </li>;
@@ -239,7 +239,7 @@ export function ProviderForm({ provider, onSaved, onDeleted, onTested,
         <PlugZap size={16} aria-hidden="true" />{busy === "test" ? t.providers.testing : t.providers.test}</Button>
       {canDelete && <Button type="button" variant="danger" disabled={Boolean(busy)} onClick={() => setConfirmDelete(true)}><Trash2 size={16} aria-hidden="true" />{t.delete}</Button>}
     </div>
-    {confirmDelete && canDelete && provider && <div className={styles.confirm} role="group"><p>{t.providers.confirmDelete(provider.name)}</p>
+    {confirmDelete && canDelete && provider && <div className={styles.confirm} role="group"><p>{t.providers.confirmDelete(providerDisplayLabel(provider.name))}</p>
       <Button type="button" variant="danger" onClick={() => void act("delete", async () => {
         await autosave.exclusive(async () => onDeleted(await settingsApi.deleteProvider(provider.id)));
       })}>{t.delete}</Button>

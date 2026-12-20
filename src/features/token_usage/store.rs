@@ -1,4 +1,4 @@
-use super::parse::last_report;
+use super::parse::message_reports;
 use super::{lock, ModelUsage, TokenSnapshot, JS_DATE_MAX, JS_SAFE_MAX, MAX_POINTS};
 use crate::features::chat::{valid_id, ChatMessage, ChatRecord};
 use anyhow::{ensure, Context, Result};
@@ -20,29 +20,30 @@ fn checked(left: u64, right: u64) -> Result<u64> {
 }
 
 /// Cumulative per-model totals of a chat: assistant messages only, grouped by the exact stored
-/// model (empty = unknown, kept as its own group), in canonical model order.
+/// model (empty = unknown, kept as its own group), in canonical model order. Each worker-tagged
+/// report counts once under the model in its suffix; reports without a suffix keep the last valid
+/// report per message under the message's model.
 pub fn chat_totals(messages: &[ChatMessage]) -> Result<Vec<ModelUsage>> {
     let mut groups: Vec<ModelUsage> = Vec::new();
     for message in messages.iter().filter(|message| message.role == "assistant") {
-        let Some((input, output)) = last_report(&message.logs) else {
-            continue;
-        };
-        let index = match groups.iter().position(|group| group.model == message.model) {
-            Some(index) => index,
-            None => {
-                groups.push(ModelUsage {
-                    model: message.model.clone(),
-                    input: 0,
-                    output: 0,
-                    total: 0,
-                });
-                groups.len() - 1
-            }
-        };
-        let group = &mut groups[index];
-        group.input = checked(group.input, input)?;
-        group.output = checked(group.output, output)?;
-        group.total = checked(group.input, group.output)?;
+        for (model, input, output) in message_reports(&message.logs, &message.model) {
+            let index = match groups.iter().position(|group| group.model == model) {
+                Some(index) => index,
+                None => {
+                    groups.push(ModelUsage {
+                        model,
+                        input: 0,
+                        output: 0,
+                        total: 0,
+                    });
+                    groups.len() - 1
+                }
+            };
+            let group = &mut groups[index];
+            group.input = checked(group.input, input)?;
+            group.output = checked(group.output, output)?;
+            group.total = checked(group.input, group.output)?;
+        }
     }
     groups.sort_by(|left, right| left.model.cmp(&right.model));
     Ok(groups)

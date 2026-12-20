@@ -1,5 +1,6 @@
 //! Compaction of a stored worker session: the older part is summarised by the same model, the newest part stays as it was.
 use super::history::{compacted, split_for_compaction, transcript};
+use super::stream::Reply;
 use crate::config::{MutisConfig, ProviderConfig};
 use crate::providers::ProviderEvent;
 use anyhow::{bail, Result};
@@ -12,6 +13,7 @@ Write a summary in Vietnamese that keeps: the user's goals and preferences; deci
 and what changed in each; commands run and whether they passed; what is still open or failed. Drop file contents, logs and dead ends. \
 Use short bullet points, at most 5000 characters. Reply with the summary only.";
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn summarize(
     client: &reqwest::Client,
     base: &str,
@@ -29,25 +31,26 @@ pub(super) async fn summarize(
             {"role":"user","content":format!("<transcript>\n{}\n</transcript>\n\nSummarise the transcript above now, following your instructions. Do not copy it; write the summary only.", transcript(older))},
         ],
         "temperature": 0.2,
-        "stream": false,
     });
     if crate::providers::is_deepseek_flash(model) {
         body["reasoning_effort"] = json!("low");
     }
-    let response = crate::providers::send_with_retry(
+    let reply = super::stream::call(
         client,
         &format!("{base}/chat/completions"),
-        vec![("Authorization".into(), format!("Bearer {}", provider.api_key))],
+        &provider.api_key,
         &body,
         mutis,
         events,
         cancel,
+        super::stream::Waits::AGENT,
     )
     .await?;
-    if !response.status().is_success() {
-        bail!("API HTTP {}", response.status());
-    }
-    let value: Value = response.json().await?;
+    let value = match reply {
+        Reply::Done(value) => value,
+        Reply::Refused(status, _) => bail!("API HTTP {status}"),
+        Reply::Lost { why, .. } => bail!("không nhận đủ phản hồi: {why}"),
+    };
     let summary = value["choices"][0]["message"]["content"].as_str().unwrap_or_default().trim();
     if summary.is_empty() {
         bail!("model không trả về bản tóm tắt");
@@ -72,7 +75,7 @@ pub(crate) async fn compact_saved(
     if base.is_empty() || provider.api_key.trim().is_empty() {
         bail!("nguồn worker chưa có URL hoặc API key");
     }
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(900)).build()?;
+    let client = super::stream::client()?;
     // The retry helper reports to a chat; there is none here, so its lines are drained.
     let (sink, mut drained) = mpsc::channel(16);
     tokio::spawn(async move { while drained.recv().await.is_some() {} });
