@@ -2,6 +2,7 @@ import { create, createStore, type StateCreator, type StoreApi } from "zustand";
 import { ChatMessageSchema, PermissionSchema, type ChatAttachmentInput, type ChatMessage, type ChatRecord, type ChatRequest, type ChatSummary, type CheckerActivity, type StreamData, type TaskRow } from "@/schema/chat.schema";
 import { moveNewChatDraft, readComposerDraft, writeComposerDraft } from "@/lib/composer-draft";
 import { rememberRecentFolder } from "@/lib/recent-folders";
+import { chatText } from "@/text/chat";
 import { clearChatPreview, openReplyPreview, saveDraftPreview } from "../preview/preview-file-store";
 type Settings = Omit<ChatRequest, "chat_id" | "messages">;
 type ModelSelection = Pick<Settings, "provider_id" | "model"> & Partial<Pick<Settings, "permission">>;
@@ -51,6 +52,7 @@ type ChatState = {
   checkers: LiveChecker[];
   /** Messages typed while a run is in progress; each is sent, in order, once the run ends. */
   queue: QueuedMessage[];
+  retryingIndex: number | null;
   /** Set when the run was blocked by the chat's permission; cleared by the next run or chat switch. */
   denied: "write" | "full" | null;
   /** A command the run is waiting on: the user allows or refuses it from a card. */
@@ -61,12 +63,20 @@ type ChatState = {
   setDraftText: (text: string) => void;
   setDraftFolder: (folder: string, selection: number) => void;
   load: (chat: ChatRecord) => void; reset: () => void;
-  begin: (text: string, attachments?: ChatAttachmentInput[], initialProvider?: string, initialModel?: string) => void; event: (event: string, data: StreamData) => void;
+  begin: (text: string, attachments?: ChatAttachmentInput[], initialProvider?: string, initialModel?: string, retryFrom?: number) => void;
+  event: (event: string, data: StreamData) => void;
   finish: (error?: string) => void; setDrawer: (open: boolean) => void;
 };
 const defaults: Settings = { provider_id: "", model: "", folder: "", permission: "write", effort: "medium", file_tools: "none", dev_chat: false };
 const DRAFT_ID = "draft";
 export const ACTIVE_CHAT_KEY = "ai-hub-active-chat";
+export function failedTurnIndex({ id, messages, streaming, denied }: ChatState): number {
+  const reply = messages.at(-1);
+  if (!id || streaming || denied || reply?.role !== "assistant" || !reply.error || reply.error === chatText.stopped) return -1;
+  const index = messages.findLastIndex(message => message.role !== "assistant");
+  return messages[index]?.role === "user" && messages.slice(index + 1).every(message => !message.plan_id && !message.debate_id) ? index : -1;
+}
+
 export function canChangeDraftFolder(state: ChatState): boolean {
   return !state.draftChatId && !state.streaming && state.messages.length === 0 && !state.settings.dev_chat;
 }
@@ -117,7 +127,7 @@ const parkedChats = new Map<string, StoreApi<ChatState>>();
 
 const createChatState: StateCreator<ChatState> = (set, get) => ({
   id: "", messages: [], settings: defaults, streaming: false, drawer: false, status: {}, error: "", initialized: false, selection: 0, runningChats: [], tasks: [], checkers: [], queue: [], denied: null, approval: null,
-  draftChatId: "", draftText: "",
+  draftChatId: "", draftText: "", retryingIndex: null,
   setDraftText: (draftText) => set(state => {
     writeComposerDraft(state.draftChatId, draftText);
     return { draftText };
@@ -159,7 +169,7 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
       };
       saveModelSelection(chat.id, settings);
       return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1,
-        draftChatId: chat.id, draftText: readComposerDraft(chat.id) };
+        draftChatId: chat.id, draftText: readComposerDraft(chat.id), retryingIndex: null };
     });
   },
   reset: () => {
@@ -168,14 +178,17 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
       const settings = { ...state.settings, dev_chat: false };
       saveModelSelection(DRAFT_ID, settings);
       return { id: "", messages: [], streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings, selection: state.selection + 1,
-        draftChatId: "", draftText: readComposerDraft("") };
+        draftChatId: "", draftText: readComposerDraft(""), retryingIndex: null };
     });
   },
-  begin: (text, attachments = [], initialProvider = "", initialModel = "") => set((state) => {
+  begin: (text, attachments = [], initialProvider = "", initialModel = "", retryFrom) => set((state) => {
     const id = state.id || crypto.randomUUID();
     if (!state.id) saveModelSelection(id, state.settings);
-    return { id, streaming: true, status: {}, tasks: [], checkers: [], denied: null, approval: null, error: "",
-      messages: [...state.messages, ChatMessageSchema.parse({ role: "user", content: text, attachments }),
+    const history = retryFrom === undefined
+      ? [...state.messages, ChatMessageSchema.parse({ role: "user", content: text, attachments })]
+      : state.messages.slice(0, retryFrom + 1);
+    return { id, streaming: true, status: {}, tasks: [], checkers: [], denied: null, approval: null, error: "", retryingIndex: retryFrom ?? null,
+      messages: [...history,
         ChatMessageSchema.parse({ role: "assistant", content: "", provider: initialProvider, model: initialModel })] };
   }),
   event: (event, data) => set((state) => {
@@ -242,7 +255,7 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
   // A row still waiting or busy when the stream ends will never move again (stopped, or the connection dropped).
   finish: (error = "") => set((state) => {
     const tasks = state.tasks.map(task => ["waiting", "coding", "checking", "fixwait", "fixing"].includes(task.state) ? { ...task, state: "stopped" } : task);
-    return { streaming: false, approval: null, error, tasks, checkers: stopCheckers(state.checkers),
+    return { streaming: false, approval: null, error, tasks, checkers: stopCheckers(state.checkers), retryingIndex: null,
       messages: state.messages.map((message, index) => {
         if (index !== state.messages.length - 1 || message.role !== "assistant") return message;
         return { ...message, ...(tasks.length ? { tasks } : {}), ...(error ? { error } : {}) };
@@ -268,8 +281,8 @@ function syncReplyPreview(state: ChatState, previous: ChatState) {
   if (reply) openReplyPreview(state.id, reply.content);
 }
 
-function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval }: ChatState) {
-  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval };
+function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex }: ChatState) {
+  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex };
 }
 
 export function trackRunningChat(id: string) {

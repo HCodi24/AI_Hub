@@ -8,7 +8,8 @@ import { chatApi } from "@/apis/chat.api";
 import { notify } from "@/components/toast/toast";
 import { chatText } from "@/text/chat";
 import { ChatMessage } from "./chat-message";
-import { chatStoreFor, useChatStore } from "./chat-store";
+import { chatStoreFor, failedTurnIndex, useChatStore } from "./chat-store";
+import { useCardStore } from "./card-store";
 import { TesterActivity } from "./activity/tester-activity";
 import { WebTestView } from "./web-test-view/web-test-view";
 import { DesktopGrantCard } from "./desktop-grant-card/desktop-grant-card";
@@ -35,10 +36,15 @@ const Footer = () => <div className={styles.listFooter} data-chat-virtuoso-foote
 /** Stable module-level components map so Virtuoso does not remount its scroller on every render. */
 const SCROLL_COMPONENTS = { Scroller, Footer };
 
-const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: { index: number; send: SendReply; taskBoardEnabled: boolean }) {
+type MessageListActions = { send: SendReply; retryTurn: (chatId: string, index: number) => void; taskBoardEnabled: boolean };
+
+const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardEnabled }: MessageListActions & { index: number }) {
   const message = useChatStore(s => s.messages[index]);
   const idle = useChatStore(s => !s.streaming);
   const id = useChatStore(s => s.id);
+  const canRetry = useChatStore(s => s.messages[index]?.role === "user" && failedTurnIndex(s) === index);
+  const retrying = useChatStore(s => s.retryingIndex === index);
+  const cardRunning = useCardStore(s => Boolean(s.running));
   const streaming = useChatStore(s => s.streaming && index === s.messages.length - 1);
   const latest = useChatStore(s => index === s.messages.length - 1);
   const status = useChatStore(s => s.streaming && index === s.messages.length - 1 ? s.status : undefined);
@@ -63,7 +69,7 @@ const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: {
     }
   };
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
-    hideQuestion={hideQuestion}
+    hideQuestion={hideQuestion} onRetry={canRetry || retrying ? () => retryTurn(id, index) : undefined} retryDisabled={retrying || cardRunning}
     replies={message.role === "assistant" && approval ? <ApprovalCard key={approval.id} id={approval.id} command={approval.command} />
       : message.role === "assistant" && denied && askedText ? <PermissionRetry key={`${id}:${index}:denied`} need={denied} text={askedText} send={send} />
       : canReply && desktopGrant.kind !== "none"
@@ -72,14 +78,14 @@ const MessageRow = memo(function MessageRow({ index, send, taskBoardEnabled }: {
       ? <ChatQuestions key={`${id}:${index}`} questions={questions} send={send} active={latest && !streaming} chatId={id} />
       : latest && canReply ? <QuickReplies key={`${id}:${index}`} content={message.content} send={send} /> : undefined} /> : null;
 });
-export const MessageList = memo(function MessageList({ send, taskBoardEnabled }: { send: SendReply; taskBoardEnabled: boolean }) {
+export const MessageList = memo(function MessageList({ send, retryTurn, taskBoardEnabled }: MessageListActions) {
   const count = useChatStore(s => s.messages.length);
   const id = useChatStore(s => s.id);
   const selection = useChatStore(s => s.selection);
-  return count ? <SessionMessageList key={`${id}:${selection}`} count={count} send={send} taskBoardEnabled={taskBoardEnabled} /> : <EmptyState />;
+  return count ? <SessionMessageList key={`${id}:${selection}`} count={count} send={send} retryTurn={retryTurn} taskBoardEnabled={taskBoardEnabled} /> : <EmptyState />;
 });
 
-function SessionMessageList({ count, send, taskBoardEnabled }: { count: number; send: SendReply; taskBoardEnabled: boolean }) {
+function SessionMessageList({ count, send, retryTurn, taskBoardEnabled }: MessageListActions & { count: number }) {
   const [activeIndex, setActiveIndex] = useState(count - 1);
   const { virtuosoRef, scrollerRef, pauseFollow, itemsRendered } = useChatScrollFollow(count);
   const selectTurn = useCallback((index: number) => {
@@ -96,7 +102,7 @@ function SessionMessageList({ count, send, taskBoardEnabled }: { count: number; 
       rangeChanged={({ startIndex, endIndex }) => {
         setActiveIndex(endIndex === count - 1 ? count - 1 : startIndex);
       }}
-      itemContent={index => <MessageRow index={index} send={send} taskBoardEnabled={taskBoardEnabled} />} />
+      itemContent={index => <MessageRow index={index} send={send} retryTurn={retryTurn} taskBoardEnabled={taskBoardEnabled} />} />
     <TurnNavigator activeIndex={activeIndex} onSelect={selectTurn} />
   </>;
 }

@@ -16,12 +16,15 @@ const drafts = loadSource("lib/composer-draft.ts");
 const recentFolders = loadSource("lib/recent-folders.ts");
 const { readComposerDraft, writeComposerDraft, replaceComposerDraft } = drafts;
 const schema = loadSource("schema/chat.schema.ts", { "@/constants/chat": loadSource("constants/chat.ts") });
-const { canChangeDraftFolder, useChatStore, trackRunningChat, releaseRunningChat, restoreRunningChat } = loadSource("components/features/chat/chat-store.ts", {
+const text = loadSource("text/chat.ts");
+const storeModule = loadSource("components/features/chat/chat-store.ts", {
   "@/schema/chat.schema": schema,
+  "@/text/chat": text,
   "@/lib/composer-draft": drafts,
   "@/lib/recent-folders": recentFolders,
   "../preview/preview-file-store": { clearChatPreview() {}, openReplyPreview() {}, saveDraftPreview() {} },
 });
+const { canChangeDraftFolder, failedTurnIndex, useChatStore, trackRunningChat, releaseRunningChat, restoreRunningChat } = storeModule;
 
 function memoryStorage() {
   const values = new Map();
@@ -131,4 +134,71 @@ test("keeps draft text in memory when storage is blocked", () => {
   } finally {
     globalThis.localStorage = storage;
   }
+});
+
+test("retries only the latest failed turn in the same chat with its original attachments", async () => {
+  const id = "00000000-0000-4000-8000-000000000004";
+  const record = schema.ChatRecordSchema.parse({
+    id, title: "Retry", folder: "", updated_at: 0, provider_id: "codex", model: "model",
+    messages: [
+      { role: "user", content: "Older message" },
+      { role: "assistant", content: "", error: "Older failure" },
+      { role: "user", content: "Original text\n", attachments: [{ id: "image", mime: "image/png", name: "photo.png" }] },
+      { role: "assistant", content: "Partial reply" },
+      { role: "assistant", content: "", error: "account/read" },
+    ],
+  });
+  const calls = [];
+  let reply;
+  const noop = () => {};
+  const { useChat } = loadSource("components/features/chat/use-chat.ts", {
+    react: { useRef: current => ({ current }) },
+    "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => ({ invalidateQueries: noop }) },
+    "@/lib/agent-source": {},
+    "@/lib/chat-questions": { parseChatQuestions: () => ({ questions: [] }) },
+    "./desktop-grant-card/parse-desktop-grant": { parseDesktopGrant: () => ({ kind: "none" }) },
+    "@/lib/chat-sound": { playChatSound: noop },
+    "@/lib/desktop-attention": { desktopAttention: noop },
+    "@/lib/composer-draft": drafts,
+    "@/apis/chat.api": { chatApi: { send: (body, _signal, event) => {
+      calls.push(body);
+      return new Promise(resolve => { reply = (type, data) => { event(type, data); resolve(); }; });
+    } } },
+    "@/apis/config.api": {}, "@/lib/http": {}, "./chat-store": storeModule,
+    "../preview/preview-file-store": {}, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {},
+    "./card-store": { useCardStore: { getState: () => ({ running: null }) } },
+    "@/components/features/settings/pet/companion/companion-store": { companionReact: noop, setCompanionMode: noop, useCompanion: { getState: () => ({ mode: null }) } },
+  });
+  const store = useChatStore.getState;
+  store().load(record);
+  store().setDraftText("Keep draft");
+  const { retryTurn } = useChat();
+  assert.equal(failedTurnIndex(store()), 2);
+  assert.equal(retryTurn(id, 0), undefined);
+  assert.equal(retryTurn("other-chat", 2), undefined);
+
+  const first = retryTurn(id, 2);
+  assert.equal(store().retryingIndex, 2);
+  assert.equal(retryTurn(id, 2), undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].chat_id, id);
+  assert.deepEqual(calls[0].messages, record.messages.slice(0, 3));
+  store().enqueue({ text: "Queued draft", attachments: [] });
+  reply("error", { text: "Still failing" });
+  await first;
+  assert.equal(failedTurnIndex(store()), 2);
+  assert.equal(calls.length, 1);
+  assert.equal(store().queue.length, 1);
+  store().clearQueue();
+
+  const second = retryTurn(id, 2);
+  reply("delta", { text: "Success" });
+  await second;
+  assert.equal(store().messages.length, 4);
+  assert.equal(store().messages.at(-1).content, "Success");
+  assert.equal(store().retryingIndex, null);
+  assert.equal(failedTurnIndex(store()), -1);
+  assert.equal(retryTurn(id, 2), undefined);
+  assert.equal(store().draftText, "Keep draft");
+  store().reset();
 });

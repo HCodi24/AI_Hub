@@ -38,6 +38,13 @@
 .activityLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activityLabel code { color: var(--text); font-family: inherit; font-size: inherit; }
 .activityEntry > pre { margin: 0; padding: 0 12px 12px; }
+/* Command group: closed it is one activity row; open, its child commands sit slightly indented under it. */
+.activityCommandGroupItems { display: flex; flex-direction: column; min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0 0 var(--space-1) var(--space-2); padding-left: var(--space-2); border-left: 1px solid var(--border); }
+.activityCommandGroupItems > .activityEntry { min-width: 0; }
+.activityCommandGroupItems > .activityEntry > summary { padding: 8px 10px; }
+.activityCommandGroupItems > .activityEntry > summary:focus-visible { outline-offset: -2px; }
+.activityCommandGroupItems > .activityEntry > pre { padding: 0 10px 10px; }
+.activityEntry:has(> .activityCommandGroupItems) > .activitySummary:focus-visible { outline-offset: -2px; }
 /* Delegated DeepSeek activity: a plain section, so the global `.message details` box never wraps it. */
 .deepseekActivity { margin-top: var(--space-3); min-width: 0; }
 .deepseekActivity .identity { margin-bottom: var(--space-2); }
@@ -69,7 +76,7 @@
 .message[data-user=true] { margin-left: auto; }
 .message[data-user=true] > div:nth-child(2) { background: var(--color-muted); padding: var(--space-3) var(--space-4); border-radius: var(--radius); width: fit-content; max-width: 90%; margin-left: auto; }
 .message[data-user=true] .identity { justify-content: flex-end; }
-.messageActions { display: flex; justify-content: flex-end; margin-top: var(--space-1, 4px); }
+.messageActions { display: flex; justify-content: flex-end; gap: var(--space-1, 4px); margin-top: var(--space-1, 4px); }
 .message .messageActions button {
   width: 28px;
   min-width: 28px;
@@ -78,13 +85,15 @@
   padding: 6px;
   border-width: 0;
   box-sizing: border-box;
-  margin-right: -4px;
 }
+.message .messageActions button:last-child { margin-right: -4px; }
 .messageActions button { color: var(--muted); opacity: 0; }
 @media (hover: none) { .messageActions button { opacity: .75; } }
 .message[data-user=true]:hover .messageActions button,
 .message[data-user=true]:focus-within .messageActions button,
 .messageActions button:focus-visible { opacity: 1; }
+.messageActions .retryButton { opacity: 1; }
+.messageActions .retryButton:disabled { opacity: .45; }
 .messageActions button:hover { color: var(--text); background: var(--color-muted); }
 .choices { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 .choices button { min-width: 88px; min-height: 44px; }

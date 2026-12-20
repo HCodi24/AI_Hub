@@ -19,10 +19,13 @@ pub(super) struct Waits {
     pub idle: Duration,
     /// Safety net for the whole call, however steadily data keeps coming.
     pub total: Duration,
+    /// Thinking with nothing said or called yet is cut off past this many characters: a model that loops in its thinking
+    /// otherwise runs until the host's output cap (seen: 420 000 tokens, 23 minutes, for one reply).
+    pub thinking_chars: usize,
 }
 
 impl Waits {
-    pub(super) const AGENT: Self = Self { first: Duration::from_secs(240), idle: Duration::from_secs(90), total: Duration::from_secs(1800) };
+    pub(super) const AGENT: Self = Self { first: Duration::from_secs(240), idle: Duration::from_secs(90), total: Duration::from_secs(1800), thinking_chars: 80_000 };
 }
 
 /// No overall request timeout: a long reply is fine as long as it keeps arriving (`Waits` watches that).
@@ -106,6 +109,10 @@ async fn read(mut response: reqwest::Response, waits: Waits, cancel: &Cancellati
             if assembly.push(&chunk) {
                 began = true;
                 quiet_since = Instant::now();
+                // Dropping the response ends the call at the host, so the rest of the loop is neither waited for nor paid for.
+                if assembly.is_runaway(waits.thinking_chars) {
+                    return Ok(Reply::Lost { ran_long: true, why: format!("suy nghĩ quá dài ({} ký tự) mà chưa trả lời hay gọi công cụ", assembly.reasoning.chars().count()) });
+                }
             }
         }
     }
@@ -178,6 +185,11 @@ impl Assembly {
             progress = true;
         }
         progress
+    }
+
+    /// Thinking past `limit` characters while no answer text and no tool call has started.
+    fn is_runaway(&self, limit: usize) -> bool {
+        self.content.is_empty() && self.calls.is_empty() && self.reasoning.len() > limit
     }
 
     fn into_value(self) -> Value {
@@ -255,7 +267,7 @@ mod tests {
     }
 
     fn waits(first: u64, idle: u64, total: u64) -> Waits {
-        Waits { first: Duration::from_millis(first), idle: Duration::from_millis(idle), total: Duration::from_millis(total) }
+        Waits { first: Duration::from_millis(first), idle: Duration::from_millis(idle), total: Duration::from_millis(total), thinking_chars: 100 }
     }
 
     async fn run(url: String, waits: Waits) -> Result<Reply> {
@@ -370,6 +382,28 @@ mod tests {
         let (ran_long, why) = lost(run(url, waits(2000, 2000, 400)).await.unwrap());
         assert!(ran_long);
         assert!(why.contains("quá"), "{why}");
+    }
+
+    fn thought(piece: &str) -> String {
+        data(json!({"choices":[{"delta":{"reasoning_content":piece},"finish_reason":null}]}))
+    }
+
+    #[tokio::test]
+    async fn thinking_that_never_turns_into_an_answer_is_cut_off_and_flagged_as_too_long() {
+        let parts: Vec<(u64, String)> = (0..100).map(|_| (10, thought(&"x".repeat(40)))).collect();
+        let url = serve(parts, true).await;
+        let started = std::time::Instant::now();
+        let (ran_long, why) = lost(run(url, waits(5000, 5000, 20_000)).await.unwrap());
+        assert!(started.elapsed() < Duration::from_secs(2), "noticed after {:?}", started.elapsed());
+        assert!(ran_long, "so the next try thinks less");
+        assert!(why.contains("suy nghĩ quá dài"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn long_thinking_is_fine_once_an_answer_has_started() {
+        let url = serve(vec![(0, thought(&"x".repeat(60))), (0, text("xong")), (0, thought(&"x".repeat(200))), (0, end())], false).await;
+        let Reply::Done(value) = run(url, waits(2000, 2000, 5000)).await.unwrap() else { panic!("cut off") };
+        assert_eq!(value["choices"][0]["message"]["content"], "xong");
     }
 
     #[tokio::test]

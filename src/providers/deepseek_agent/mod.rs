@@ -190,6 +190,9 @@ impl Provider for DeepSeekAgentProvider {
                 Ok(Reply::Lost { ran_long, why }) if lost_replies < 2 => {
                     lost_replies += 1;
                     cut_off |= ran_long;
+                    if ran_long {
+                        messages.push(json!({"role":"user","content":"Your last attempt kept thinking without answering and was stopped. Think briefly, then make the next tool call or answer."}));
+                    }
                     emit_text(&events, "log", format!("Mất phản hồi sau {}s, gửi lại ({lost_replies}/2): {why}", started.elapsed().as_secs())).await?;
                     continue;
                 }

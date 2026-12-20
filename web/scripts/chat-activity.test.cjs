@@ -208,3 +208,100 @@ test("groups token logs and keeps the activity details toggle", () => {
   assert.match(html, /<details class="activity">/);
   assert.match(html, /<details class="activityEntry">/);
 });
+
+test("groups adjacent command rows in a closed group with count, order and original logs", () => {
+  const html = render([
+    "Command: npm test",
+    "Worker 2: Lệnh: npm run build",
+    "Deploy (DeepSeek): Bash: cargo test",
+  ], { groupCommands: true });
+
+  assert.match(html, /Activity \(3\)/);
+  assert.match(html, /<details class="activityEntry"><summary class="activitySummary"><span data-icon="CommandIcon"><\/span><span class="activityLabel">Đã chạy 3 lệnh<\/span>/);
+  assert.match(html, /class="activityCommandGroupItems"/);
+  assert.match(html, /Ran <code>npm test<\/code>/);
+  assert.match(html, /Worker 2: Ran <code>npm run build<\/code>/);
+  assert.match(html, /DeepSeek: Ran <code>cargo test<\/code>/);
+
+  const first = html.indexOf('<pre class="logs">Command: npm test</pre>');
+  const second = html.indexOf('<pre class="logs">Worker 2: Lệnh: npm run build</pre>');
+  const third = html.indexOf('<pre class="logs">Deploy (DeepSeek): Bash: cargo test</pre>');
+  assert.ok(first >= 0 && second > first && third > second);
+});
+
+test("keeps a single command row outside a group", () => {
+  const html = render(["Command: npm test"], { groupCommands: true });
+
+  assert.match(html, /Activity \(1\)/);
+  assert.doesNotMatch(html, /Đã chạy/);
+  assert.doesNotMatch(html, /activityCommandGroupItems/);
+  assert.match(html, /Ran <code>npm test<\/code>/);
+  assert.match(html, /<pre class="logs">Command: npm test<\/pre>/);
+});
+
+test("breaks command groups on warnings, errors and running tool rows", () => {
+  const html = render([
+    "Command: first",
+    "Command: second",
+    "Deploy (DeepSeek): Cảnh báo: chậm",
+    "Command: third",
+    "Command: fourth",
+    "Deploy (DeepSeek): error: hỏng",
+    "Command: fifth",
+    "Command: sixth",
+    "Công cụ: run_command",
+    "Command: seventh",
+    "Command: eighth",
+  ], { groupCommands: true });
+
+  assert.equal(html.match(/Đã chạy 2 lệnh/g)?.length, 4);
+  const firstGroup = html.indexOf("Đã chạy 2 lệnh");
+  const warning = html.indexOf("DeepSeek: Cảnh báo: chậm");
+  const secondGroup = html.indexOf("Đã chạy 2 lệnh", firstGroup + 1);
+  const error = html.indexOf("DeepSeek: error: hỏng");
+  const thirdGroup = html.indexOf("Đã chạy 2 lệnh", secondGroup + 1);
+  const tool = html.indexOf("Công cụ: run_command");
+  const fourthGroup = html.indexOf("Đã chạy 2 lệnh", thirdGroup + 1);
+  assert.ok(firstGroup >= 0 && warning > firstGroup && secondGroup > warning);
+  assert.ok(error > secondGroup && thirdGroup > error);
+  assert.ok(tool > thirdGroup && fourthGroup > tool);
+  assert.match(html, /<pre class="logs">Deploy \(DeepSeek\): Cảnh báo: chậm<\/pre>/);
+  assert.match(html, /<pre class="logs">Deploy \(DeepSeek\): error: hỏng<\/pre>/);
+  assert.match(html, /<pre class="logs">Công cụ: run_command<\/pre>/);
+});
+
+test("does not group free-form Ran logs or skill-priority command logs", () => {
+  const html = render([
+    "Command: first",
+    "Command: second",
+    "Ran into a problem",
+    "Command: third",
+    "Command: fourth",
+    "Command: cat ai-hub/skills/foo/SKILL.md",
+    "Command: fifth",
+    "Command: sixth",
+  ], { groupCommands: true });
+
+  assert.equal(html.match(/Đã chạy 2 lệnh/g)?.length, 3);
+  const firstGroup = html.indexOf("Đã chạy 2 lệnh");
+  const freeRan = html.indexOf("Ran into a problem");
+  const secondGroup = html.indexOf("Đã chạy 2 lệnh", firstGroup + 1);
+  const skill = html.indexOf('<pre class="logs">Command: cat ai-hub/skills/foo/SKILL.md</pre>');
+  const thirdGroup = html.indexOf("Đã chạy 2 lệnh", secondGroup + 1);
+  assert.ok(firstGroup >= 0 && freeRan > firstGroup && secondGroup > freeRan);
+  assert.ok(skill > secondGroup && thirdGroup > skill);
+  assert.match(html, /<pre class="logs">Ran into a problem<\/pre>/);
+  assert.match(html, /<pre class="logs">Command: cat ai-hub\/skills\/foo\/SKILL\.md<\/pre>/);
+});
+
+test("keeps the default checker mode ungrouped", () => {
+  const html = render(["Command: first", "Command: second"]);
+
+  assert.doesNotMatch(html, /Đã chạy/);
+  assert.doesNotMatch(html, /activityCommandGroupItems/);
+  assert.equal(html.match(/<details class="activityEntry">/g)?.length, 2);
+  assert.match(html, /Ran <code>first<\/code>/);
+  assert.match(html, /Ran <code>second<\/code>/);
+  assert.match(html, /<pre class="logs">Command: first<\/pre>/);
+  assert.match(html, /<pre class="logs">Command: second<\/pre>/);
+});

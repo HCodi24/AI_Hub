@@ -43,7 +43,7 @@ export function ChatScreen() {
   const [dashboardEnabled, setDashboardEnabled] = useDashboardPreference();
   const [taskBoardEnabled, setTaskBoardEnabled] = useTaskBoardPreference();
   const petSize = useChatPetSize(state => state.size);
-  const { config, chats, send, stop, load, remove } = useChat();
+  const { config, chats, send, retryTurn, stop, load, remove } = useChat();
   useEffect(() => watchUpdates(), []);
   const dev = useQuery({ queryKey: ["dev-status"], queryFn: ({ signal }) => devApi.status(signal) });
   useLayoutEffect(() => {
@@ -128,7 +128,7 @@ export function ChatScreen() {
           <div className={styles.workspace} data-dashboard={dashboardEnabled ? "on" : undefined}>
             {dashboardEnabled && <aside data-glass="dashboard" className={styles.dashboard} aria-label={chatText.dashboard.open} tabIndex={0} aria-haspopup="dialog" onClick={onDashboardClick} onKeyDown={onDashboardKeyDown}><TokenDashboard compact /></aside>}
             <section className={styles.messages} aria-label={chatText.history} aria-busy={state.streaming}>
-              <MessageList send={send} taskBoardEnabled={taskBoardEnabled} />
+              <MessageList send={send} retryTurn={retryTurn} taskBoardEnabled={taskBoardEnabled} />
             </section>
           </div>
           <Companion className={styles.companionStrip} />

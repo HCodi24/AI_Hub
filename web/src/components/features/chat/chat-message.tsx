@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronRight, Copy, MousePointerClick } from "lucide-react";
+import { Check, ChevronRight, Copy, MousePointerClick, RotateCcw } from "lucide-react";
 import type { ChatMessage as Message, StreamData } from "@/schema/chat.schema";
 import { MarkdownView } from "@/components/markdown-view/markdown-view";
 import { IconButton } from "@/components/icon-button/icon-button";
@@ -66,16 +66,14 @@ function CopyMessageButton({ text }: { text: string }) {
   const copied = copiedAt !== null;
   const label = copied ? chatText.copiedMessage : chatText.copyMessage;
   const Icon = copied ? Check : Copy;
-  return <div className={styles.messageActions}>
-    <IconButton variant="ghost" size="sm" aria-label={label} title={label} onClick={async () => {
-      if (await copyMessageText(text)) setCopiedAt(performance.now());
-    }}>
-      <Icon size={16} aria-hidden="true" />
-    </IconButton>
-  </div>;
+  return <IconButton variant="ghost" size="sm" aria-label={label} title={label} onClick={async () => {
+    if (await copyMessageText(text)) setCopiedAt(performance.now());
+  }}>
+    <Icon size={16} aria-hidden="true" />
+  </IconButton>;
 }
 
-export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void }) {
+export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
   const user = message.role === "user";
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   const knownSkills = useKnownSkills();
@@ -116,7 +114,6 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {imported.files.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}
       </section>}
-      {imported.text.trim() && <CopyMessageButton text={imported.text} />}
     </> : <AiMessageText chatId={chatId} content={own?.text ?? message.content} streaming={streaming} hideQuestion={hideQuestion} />}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
       {message.attachments.map(attachment => {
@@ -129,6 +126,13 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
           : <button key={attachment.id} type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(attachment.name || chatText.attachments)} onClick={() => setPreviewImageId(attachment.id)}><img className={styles.thumb} alt={attachment.name || chatText.attachments} src={url} /></button>;
       })}
     </section>}
+    {imported && (imported.text.trim() || onRetry) && <div className={styles.messageActions}>
+      {imported.text.trim() && <CopyMessageButton text={imported.text} />}
+      {onRetry && <IconButton className={styles.retryButton} variant="ghost" size="sm" disabled={retryDisabled}
+        aria-label={chatText.resendMessage} title={chatText.resendMessage} onClick={onRetry}>
+        <RotateCcw size={16} aria-hidden="true" />
+      </IconButton>}
+    </div>}
     {message.reasoning && <details><summary>{chatText.reasoning}</summary><MarkdownView source={message.reasoning} /></details>}
     {!user && streaming && <StreamStatus>
       {chatText.streaming} {status?.model ? modelDisplayLabel(status.model, message.provider) : status?.provider_name && providerDisplayLabel(status.provider_name)}
@@ -136,7 +140,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {status?.elapsed_s !== undefined && ` · ${formatElapsed(status.elapsed_s)}`}
       {status?.idle_s !== undefined && ` · ${chatText.idle}: ${formatElapsed(status.idle_s)}`}
     </StreamStatus>}
-    {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} />}
+    {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} groupCommands />}
     {tokenLine && <div className={styles.tokens}>{tokenLine}</div>}
     {!streaming && <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} onUndo={message.undo ? onUndo : undefined} /></div>}
     {message.checks && <CheckBoard result={message.checks} onFix={onFix} />}

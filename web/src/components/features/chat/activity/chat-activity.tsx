@@ -29,7 +29,7 @@ const ASSIGN = /^Giao ([^:\r\n]+):\s*([\s\S]*)$/;
 /** Labels that are already action/status prefixes, never worker names. */
 const NOT_WORKER = /^(?:Command|Lệnh|Bash|Công cụ|MCP|Token|Cảnh báo|error|Read file|Đọc|Sửa|Đã sửa|Bạn đã cho phép|Giữ phiên|Bước|nén ngữ cảnh|từ chối|Đã chặn|Giao)(?:\s|$)/i;
 
-type LogDescription = { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string; recognized: boolean };
+type LogDescription = { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string; ran: boolean; recognized: boolean };
 
 /** Classifies one log line without a worker prefix; `recognized` is false when only the default Info rule applies. */
 function classify(text: string): LogDescription {
@@ -40,6 +40,7 @@ function classify(text: string): LogDescription {
   let Icon: ComponentType<LucideProps> = Info;
   let label: ReactNode = text.split(/\r?\n/)[0];
   let recognized = false;
+  let ran = false;
 
   const skill = SKILL.exec(text)?.[1];
 
@@ -58,6 +59,7 @@ function classify(text: string): LogDescription {
     Icon = CommandIcon;
     label = <>{chatText.ranCommand} <code>{command || chatText.command}</code></>;
     recognized = true;
+    ran = true;
   } else if (mcp) {
     Icon = PlugIcon;
     label = <><strong>{mcp[1]}</strong> › {mcp[2]}</>;
@@ -75,7 +77,7 @@ function classify(text: string): LogDescription {
   else if (/^(?:Giữ phiên|Bước)\b/.test(text)) { Icon = Info; recognized = true; }
   else if (/^diff lấy từ so sánh file/.test(text)) { Icon = Info; recognized = true; }
 
-  return { Icon, label, danger, command, recognized };
+  return { Icon, label, danger, command, ran, recognized };
 }
 
 /** Splits `<worker name>: <content>` only when the prefix is a plausible worker name. */
@@ -94,7 +96,7 @@ function withWorker(worker: string, label: ReactNode): ReactNode {
 }
 
 /** Picks the icon and one-line label for a log; first matching rule wins. */
-export function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string } {
+export function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string; ran: boolean } {
   const prefix = workerPrefix(text);
   if (prefix) {
     const inner = classify(prefix.content);
@@ -106,13 +108,28 @@ export function describeLog(text: string): { Icon: ComponentType<LucideProps>; l
   return classify(text);
 }
 
-/** `provider` stays accepted for compatibility; `running` shows the latest log beside the count while the reply streams. */
-export function ChatActivity({ logs, running }: { logs: string[]; provider?: string; running?: boolean }) {
+type ActivityEntryData = ReturnType<typeof describeLog> & { text: string; sourceIndex: number };
+type ActivityItem = { kind: "entry"; entry: ActivityEntryData } | { kind: "group"; key: string; entries: ActivityEntryData[] };
+
+/** One expandable activity row; reused for single entries and for the rows inside a command group. */
+function ActivityEntry({ text, Icon, label, danger, command }: ActivityEntryData) {
+  return <details className={styles.activityEntry}>
+    <summary className={styles.activitySummary}>
+      <Icon size={16} aria-hidden="true" data-danger={danger} />
+      <span className={styles.activityLabel} title={command ?? text}>{label}</span>
+      <ChevronRight size={16} aria-hidden="true" />
+    </summary>
+    <pre className={styles.logs}>{text}</pre>
+  </details>;
+}
+
+/** `provider` stays accepted for compatibility; `running` shows the latest log beside the count while the reply streams; `groupCommands` folds runs of two or more command rows into one closed group. */
+export function ChatActivity({ logs, running, groupCommands = false }: { logs: string[]; provider?: string; running?: boolean; groupCommands?: boolean }) {
   // Codex reports usage after every model call: show those lines as one entry (the last report, with the call count) that opens to all of them.
   const tokenLogs = logs.filter(text => TOKEN.test(text));
   const lastToken = logs.findLastIndex(text => TOKEN.test(text));
-  const entries = logs.flatMap((text, index) => {
-    const entry = { text, ...describeLog(text) };
+  const entries: ActivityEntryData[] = logs.flatMap((text, index) => {
+    const entry = { text, ...describeLog(text), sourceIndex: index };
     if (tokenLogs.length < 2 || !TOKEN.test(text)) return [entry];
     if (index !== lastToken) return [];
     return [{ ...entry, text: tokenLogs.join("\n"), label: `${text.split(/\r?\n/)[0]} · ${chatText.tokenCalls(tokenLogs.length)}` }];
@@ -121,6 +138,24 @@ export function ChatActivity({ logs, running }: { logs: string[]; provider?: str
   const failed = logs.some(text => FAILURE.test(text));
   const latest = running ? entries[entries.length - 1] : undefined;
   const skills = [...new Set(logs.flatMap(text => SKILL.exec(text)?.[1] ?? []))];
+  const items: ActivityItem[] = [];
+  if (groupCommands) {
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      if (!entry.ran) {
+        items.push({ kind: "entry", entry });
+        continue;
+      }
+      let end = index + 1;
+      while (end < entries.length && entries[end].ran) end += 1;
+      const run = entries.slice(index, end);
+      if (run.length >= 2) items.push({ kind: "group", key: `group-${run[0].sourceIndex}`, entries: run });
+      else items.push({ kind: "entry", entry: run[0] });
+      index = end - 1;
+    }
+  } else {
+    for (const entry of entries) items.push({ kind: "entry", entry });
+  }
   return <details className={styles.activity} open={failed || undefined} data-running={running || undefined}>
     <summary className={styles.activitySummary}>
       <ActivityIcon size={20} aria-hidden="true" className={styles.activityLogo} />
@@ -135,14 +170,18 @@ export function ChatActivity({ logs, running }: { logs: string[]; provider?: str
     </summary>
     <div className={styles.activityList}>
       {entries.length === 0 && <p className={styles.activityLabel}>{chatText.noActivity}</p>}
-      {entries.map(({ text, Icon, label, danger, command }, index) => <details key={index} className={styles.activityEntry}>
-        <summary className={styles.activitySummary}>
-          <Icon size={16} aria-hidden="true" data-danger={danger} />
-          <span className={styles.activityLabel} title={command ?? text}>{label}</span>
-          <ChevronRight size={16} aria-hidden="true" />
-        </summary>
-        <pre className={styles.logs}>{text}</pre>
-      </details>)}
+      {items.map(item => item.kind === "group"
+        ? <details key={item.key} className={styles.activityEntry}>
+            <summary className={styles.activitySummary}>
+              <CommandIcon size={16} aria-hidden="true" />
+              <span className={styles.activityLabel}>{chatText.ranCommands(item.entries.length)}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </summary>
+            <div className={styles.activityCommandGroupItems}>
+              {item.entries.map(entry => <ActivityEntry key={`entry-${entry.sourceIndex}`} {...entry} />)}
+            </div>
+          </details>
+        : <ActivityEntry key={`entry-${item.entry.sourceIndex}`} {...item.entry} />)}
     </div>
   </details>;
 }

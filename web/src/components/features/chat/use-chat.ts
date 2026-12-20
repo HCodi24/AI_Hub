@@ -9,7 +9,7 @@ import { useRef } from "react";
 import { chatApi } from "@/apis/chat.api";
 import { configApi } from "@/apis/config.api";
 import { ApiError } from "@/lib/http";
-import { chatStoreFor, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
+import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { clearChatPreview } from "../preview/preview-file-store";
 import { chatText } from "@/text/chat";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
@@ -42,7 +42,15 @@ export function useChat() {
     }
     return sendMessage(text, attachments);
   }
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string) {
+  function retryTurn(chatId: string, index: number) {
+    const state = useChatStore.getState();
+    if (index < 0 || state.id !== chatId || failedTurnIndex(state) !== index || deleting.current ||
+        hasRunningChat(chatId) || useCardStore.getState().running) return;
+    const message = state.messages[index];
+    return sendMessage(message.content, message.attachments, undefined, index);
+  }
+
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -53,7 +61,7 @@ export function useChat() {
       store.setState({ error: chatText.selectRequired }); companionReact("error"); return false;
     }
     const source = config.data?.providers.find(item => item.id === settings.provider_id);
-    state.begin(text, attachments, source?.kind || "", settings.model.trim());
+    state.begin(text, attachments, source?.kind || "", settings.model.trim(), retryFrom);
     const current = store.getState();
     const id = current.id;
     if (!queuedChatId) trackRunningChat(id);
@@ -122,7 +130,8 @@ export function useChat() {
     }
     // Next waiting message, unless the run failed or was stopped (stop empties the line).
     const finished = chatStoreFor(id)?.getState();
-    const next = finished?.error ? undefined : finished?.dequeue();
+    const retryFailed = retryFrom !== undefined && finished?.messages.at(-1)?.error;
+    const next = finished?.error || retryFailed ? undefined : finished?.dequeue();
     if (next) await sendMessage(next.text, next.attachments, id);
     else releaseRunningChat(id);
     return true;
@@ -183,5 +192,5 @@ export function useChat() {
       return false;
     } finally { deleting.current = false; }
   }
-  return { config, chats, send, stop, load, remove };
+  return { config, chats, send, retryTurn, stop, load, remove };
 }
