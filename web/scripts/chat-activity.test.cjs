@@ -1,0 +1,210 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const ts = require("typescript");
+
+function loadSource(file, imports = {}) {
+  const source = fs.readFileSync(path.join(__dirname, "../src", file), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  });
+  const exports = {};
+  new Function("exports", "require", outputText)(exports, name => imports[name] ?? require(name));
+  return exports;
+}
+
+const icon = name => function Icon(props) {
+  return React.createElement("span", { "data-icon": name, "data-danger": props["data-danger"] });
+};
+
+const activityIcon = icon("ActivityIcon");
+const commandIcon = icon("CommandIcon");
+const plugIcon = icon("PlugIcon");
+const tokenIcon = icon("TokenIcon");
+
+const lucide = {
+  AlertTriangle: icon("AlertTriangle"),
+  BookOpen: icon("BookOpen"),
+  ChevronRight: icon("ChevronRight"),
+  FileEdit: icon("FileEdit"),
+  FileText: icon("FileText"),
+  Info: icon("Info"),
+  ShieldCheck: icon("ShieldCheck"),
+  ShieldX: icon("ShieldX"),
+  Shrink: icon("Shrink"),
+  Wrench: icon("Wrench"),
+};
+
+const css = new Proxy({}, { get: (_, key) => String(key) });
+const cssModule = { __esModule: true, default: css };
+const { chatText } = loadSource("text/chat.ts");
+const { providerDisplayLabel } = loadSource("lib/model-display-label.ts", {
+  "./antigravity-models": { antigravityModel: model => ({ id: model }) },
+});
+
+const { ChatActivity, describeLog } = loadSource("components/features/chat/activity/chat-activity.tsx", {
+  "lucide-react": lucide,
+  "@/components/icons/activity-icon": { ActivityIcon: activityIcon },
+  "@/components/icons/command-icon": { CommandIcon: commandIcon },
+  "@/components/icons/plug-icon": { PlugIcon: plugIcon },
+  "@/components/icons/token-icon": { TokenIcon: tokenIcon },
+  "@/lib/model-display-label": { providerDisplayLabel },
+  "@/text/chat": { chatText },
+  "../chat-message.module.css": cssModule,
+});
+
+const labelHtml = label => renderToStaticMarkup(React.createElement(React.Fragment, null, label));
+const render = (logs, props = {}) => renderToStaticMarkup(React.createElement(ChatActivity, { logs, ...props }));
+
+test("classifies worker-prefixed read, edit and command logs with distinct icons", () => {
+  const read = describeLog("Deploy (DeepSeek): Đọc src/a.rs");
+  const edit = describeLog("Deploy (DeepSeek): Sửa a.rs");
+  const command = describeLog("Deploy (DeepSeek): Lệnh: npm test");
+
+  assert.equal(read.Icon, lucide.FileText);
+  assert.equal(read.label, "DeepSeek: Đọc src/a.rs");
+  assert.equal(edit.Icon, lucide.FileEdit);
+  assert.equal(edit.label, "DeepSeek: Sửa a.rs");
+  assert.equal(command.Icon, commandIcon);
+  assert.equal(command.command, "npm test");
+  assert.equal(labelHtml(command.label), "DeepSeek: Ran <code>npm test</code>");
+
+  assert.notEqual(read.Icon, edit.Icon);
+  assert.notEqual(read.Icon, command.Icon);
+  assert.notEqual(edit.Icon, command.Icon);
+  assert.notEqual(read.Icon, lucide.Info);
+  assert.notEqual(edit.Icon, lucide.Info);
+  assert.notEqual(command.Icon, lucide.Info);
+
+  const workerTwoRead = describeLog("Worker 2: Đọc src/a.rs");
+  const workerTwoEdit = describeLog("Worker 2: Sửa a.rs");
+  const workerTwoCommand = describeLog("Worker 2: Lệnh: npm test");
+  assert.equal(workerTwoRead.Icon, lucide.FileText);
+  assert.equal(workerTwoRead.label, "Worker 2: Đọc src/a.rs");
+  assert.equal(workerTwoEdit.Icon, lucide.FileEdit);
+  assert.equal(workerTwoEdit.label, "Worker 2: Sửa a.rs");
+  assert.equal(workerTwoCommand.Icon, commandIcon);
+  assert.equal(workerTwoCommand.command, "npm test");
+  assert.equal(labelHtml(workerTwoCommand.label), "Worker 2: Ran <code>npm test</code>");
+});
+
+test("keeps unprefixed commands, Windows paths and status lines", () => {
+  const command = describeLog("Lệnh: npm test");
+  assert.equal(command.Icon, commandIcon);
+  assert.equal(command.command, "npm test");
+  assert.equal(labelHtml(command.label), "Ran <code>npm test</code>");
+
+  const commandWithReadText = describeLog("Lệnh: Đọc file");
+  assert.equal(commandWithReadText.Icon, commandIcon);
+  assert.equal(commandWithReadText.command, "Đọc file");
+  assert.equal(labelHtml(commandWithReadText.label), "Ran <code>Đọc file</code>");
+
+  const readPath = describeLog("Đọc C:\\Users\\a.txt");
+  assert.equal(readPath.Icon, lucide.FileText);
+  assert.equal(readPath.label, "Đọc C:\\Users\\a.txt");
+
+  const editPath = describeLog("Sửa C:\\Users\\a.txt");
+  assert.equal(editPath.Icon, lucide.FileEdit);
+  assert.equal(editPath.label, "Sửa C:\\Users\\a.txt");
+
+  const barePath = describeLog("C:\\Users\\a.txt");
+  assert.equal(barePath.Icon, lucide.Info);
+  assert.equal(barePath.label, "C:\\Users\\a.txt");
+
+  const driveRelative = describeLog("C: Đọc file");
+  assert.equal(driveRelative.Icon, lucide.Info);
+  assert.equal(driveRelative.label, "C: Đọc file");
+
+  const keepSession = describeLog("Giữ phiên DeepSeek: 3 tin cũ");
+  assert.equal(keepSession.Icon, lucide.Info);
+  const step = describeLog("Bước 1/8: phản hồi sau 2s");
+  assert.equal(step.Icon, lucide.Info);
+
+  const workerKeepSession = describeLog("Deploy (DeepSeek): Giữ phiên DeepSeek: 3 tin cũ");
+  assert.equal(workerKeepSession.Icon, lucide.Info);
+  assert.equal(workerKeepSession.label, "DeepSeek: Giữ phiên DeepSeek: 3 tin cũ");
+  const workerStep = describeLog("Deploy (DeepSeek): Bước 1/8: phản hồi sau 2s");
+  assert.equal(workerStep.Icon, lucide.Info);
+  assert.equal(workerStep.label, "DeepSeek: Bước 1/8: phản hồi sau 2s");
+});
+
+test("keeps warnings and errors at the warning level", () => {
+  const warning = describeLog("Deploy (DeepSeek): Cảnh báo: chậm");
+  assert.equal(warning.Icon, lucide.AlertTriangle);
+  assert.equal(warning.label, "DeepSeek: Cảnh báo: chậm");
+
+  const error = describeLog("Deploy (DeepSeek): error: hỏng");
+  assert.equal(error.Icon, lucide.AlertTriangle);
+  assert.equal(error.danger, true);
+  assert.equal(error.label, "DeepSeek: error: hỏng");
+
+  const mcpFailure = describeLog("Deploy (DeepSeek): MCP foo không dùng được");
+  assert.equal(mcpFailure.Icon, lucide.AlertTriangle);
+  assert.equal(mcpFailure.danger, true);
+
+  const warningWithEditText = describeLog("Deploy (DeepSeek): Cảnh báo: Sửa a.rs");
+  assert.equal(warningWithEditText.Icon, lucide.AlertTriangle);
+  const errorWithEditText = describeLog("Deploy (DeepSeek): error: Sửa a.rs");
+  assert.equal(errorWithEditText.Icon, lucide.AlertTriangle);
+  assert.equal(errorWithEditText.danger, true);
+});
+
+test("prefers explicit worker actions over keyword matches inside paths", () => {
+  const editWithRefuse = describeLog("Deploy (DeepSeek): Sửa ghi-chú từ chối.md");
+  assert.equal(editWithRefuse.Icon, lucide.FileEdit);
+  assert.equal(editWithRefuse.label, "DeepSeek: Sửa ghi-chú từ chối.md");
+
+  const readWithCompact = describeLog("Deploy (DeepSeek): Đọc nén ngữ cảnh.md");
+  assert.equal(readWithCompact.Icon, lucide.FileText);
+  assert.equal(readWithCompact.label, "DeepSeek: Đọc nén ngữ cảnh.md");
+
+  const workerTwoEditWithRefuse = describeLog("Worker 2: Sửa ghi-chú từ chối.md");
+  assert.equal(workerTwoEditWithRefuse.Icon, lucide.FileEdit);
+  assert.equal(workerTwoEditWithRefuse.label, "Worker 2: Sửa ghi-chú từ chối.md");
+
+  const html = render(["Deploy (DeepSeek): Sửa ghi-chú từ chối.md"]);
+  assert.match(html, /data-icon="FileEdit"/);
+  assert.match(html, /<pre[^>]*>Deploy \(DeepSeek\): Sửa ghi-chú từ chối\.md<\/pre>/);
+});
+
+test("shortens the source name in coordinator assignment labels", () => {
+  const assign = describeLog("Giao Deploy (DeepSeek): Sửa lỗi đăng nhập (lần 1/3)");
+  assert.equal(assign.Icon, lucide.Info);
+  assert.equal(assign.label, "Giao DeepSeek: Sửa lỗi đăng nhập (lần 1/3)");
+
+  const workerTwoAssign = describeLog("Giao Worker 2: Sửa lỗi (lần 1/3)");
+  assert.equal(workerTwoAssign.Icon, lucide.Info);
+  assert.equal(workerTwoAssign.label, "Giao Worker 2: Sửa lỗi (lần 1/3)");
+
+  const html = render(["Giao Deploy (DeepSeek): Sửa lỗi đăng nhập (lần 1/3)"]);
+  assert.match(html, /Giao DeepSeek: Sửa lỗi đăng nhập \(lần 1\/3\)/);
+  assert.match(html, /<pre[^>]*>Giao Deploy \(DeepSeek\): Sửa lỗi đăng nhập \(lần 1\/3\)<\/pre>/);
+  assert.match(html, /data-icon="Info"/);
+});
+
+test("renders the shortened worker label and keeps the original log in details", () => {
+  const html = render([
+    "Deploy (DeepSeek): Đọc src/a.rs",
+    "Worker 2: Sửa a.rs",
+    "Deploy (DeepSeek): Lệnh: npm test",
+  ]);
+  assert.match(html, /DeepSeek: Đọc src\/a\.rs/);
+  assert.match(html, /Worker 2: Sửa a\.rs/);
+  assert.match(html, /DeepSeek: Ran <code>npm test<\/code>/);
+  assert.match(html, /<pre[^>]*>Deploy \(DeepSeek\): Đọc src\/a\.rs<\/pre>/);
+  assert.match(html, /data-icon="FileText"/);
+  assert.match(html, /data-icon="FileEdit"/);
+  assert.match(html, /data-icon="CommandIcon"/);
+});
+
+test("groups token logs and keeps the activity details toggle", () => {
+  const html = render(["Token: vào 10, ra 2", "Token: vào 20, ra 3"]);
+  assert.match(html, /2 lần gọi/);
+  assert.match(html, /Token: vào 10, ra 2\nToken: vào 20, ra 3/);
+  assert.match(html, /data-icon="TokenIcon"/);
+  assert.match(html, /<details class="activity">/);
+  assert.match(html, /<details class="activityEntry">/);
+});

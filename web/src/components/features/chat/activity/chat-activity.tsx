@@ -4,6 +4,7 @@ import { ActivityIcon } from "@/components/icons/activity-icon";
 import { CommandIcon } from "@/components/icons/command-icon";
 import { PlugIcon } from "@/components/icons/plug-icon";
 import { TokenIcon } from "@/components/icons/token-icon";
+import { providerDisplayLabel } from "@/lib/model-display-label";
 import { chatText } from "@/text/chat";
 import styles from "../chat-message.module.css";
 
@@ -19,39 +20,90 @@ const TOKEN = /^Token:/;
 /** A log that reads a SKILL.md of MutiS's built-in or shared store (not a skill file of the project). */
 const SKILL = /(?:builtin-skills|(?:ai-hub|data)[\\/]+skills)[\\/]+([\w-]+)[\\/]+SKILL\.md/i;
 
-/** Picks the icon and one-line label for a log; first matching rule wins. */
-function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string } {
+/** Rust `worker_log` prefixes a line with `<worker name>: `; only strip it when the rest is a known log. */
+const WORKER_PREFIX = /^([^:\r\n]+):\s+([\s\S]+)$/;
+
+/** Coordinator assignment line: `Giao <worker name>: <task> (lần a/b)`. */
+const ASSIGN = /^Giao ([^:\r\n]+):\s*([\s\S]*)$/;
+
+/** Labels that are already action/status prefixes, never worker names. */
+const NOT_WORKER = /^(?:Command|Lệnh|Bash|Công cụ|MCP|Token|Cảnh báo|error|Read file|Đọc|Sửa|Đã sửa|Bạn đã cho phép|Giữ phiên|Bước|nén ngữ cảnh|từ chối|Đã chặn|Giao)(?:\s|$)/i;
+
+type LogDescription = { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string; recognized: boolean };
+
+/** Classifies one log line without a worker prefix; `recognized` is false when only the default Info rule applies. */
+function classify(text: string): LogDescription {
   const danger = FAILURE.test(text) || /^error/i.test(text);
   const command = COMMAND.exec(text)?.[1];
   const mcp = MCP.exec(text);
+  const assign = ASSIGN.exec(text);
   let Icon: ComponentType<LucideProps> = Info;
   let label: ReactNode = text.split(/\r?\n/)[0];
+  let recognized = false;
 
   const skill = SKILL.exec(text)?.[1];
 
-  if (danger || /^Cảnh báo:/.test(text)) Icon = AlertTriangle;
+  if (danger || /^Cảnh báo:/.test(text)) { Icon = AlertTriangle; recognized = true; }
+  else if (assign) {
+    Icon = Info;
+    label = `Giao ${providerDisplayLabel(assign[1].trim())}: ${assign[2].split(/\r?\n/)[0]}`;
+    recognized = true;
+  }
   else if (skill) {
     Icon = BookOpen;
     label = <>{chatText.usingSkill} <strong>{skill}</strong></>;
+    recognized = true;
   }
   else if (command !== undefined) {
     Icon = CommandIcon;
     label = <>{chatText.ranCommand} <code>{command || chatText.command}</code></>;
+    recognized = true;
   } else if (mcp) {
     Icon = PlugIcon;
     label = <><strong>{mcp[1]}</strong> › {mcp[2]}</>;
-  } else if (/^(?:Read file|Đọc) /.test(text)) Icon = FileText;
-  else if (/^Đã sửa /.test(text)) Icon = FileEdit;
-  else if (/^Bạn đã cho phép/.test(text)) Icon = ShieldCheck;
-  else if (/(?:từ chối|Đã chặn)/i.test(text)) Icon = ShieldX;
-  else if (/^Token:/.test(text)) Icon = TokenIcon;
-  else if (/nén ngữ cảnh/.test(text)) Icon = Shrink;
-  else if (/^Công cụ:[ \t]*(?:(?:read|view)_\w+|list_dir(?:ectory)?|(?:grep|search|find)(?:_\w+)?)[ \t]*(?=\r?\n|$)/i.test(text)) Icon = FileText;
-  else if (/^Công cụ:[ \t]*(?:write_file|edit_file|replace_\w+|write_to_file|apply_patch|multi_edit|create_file)[ \t]*(?=\r?\n|$)/i.test(text)) Icon = FileEdit;
-  else if (/^Công cụ:[ \t]*(?:run_command|run_shell(?:_\w+)?|bash|shell)[ \t]*(?=\r?\n|$)/i.test(text)) Icon = CommandIcon;
-  else if (/^Công cụ:/.test(text)) Icon = Wrench;
+    recognized = true;
+  } else if (/^(?:Read file|Đọc) /.test(text)) { Icon = FileText; recognized = true; }
+  else if (/^(?:Đã sửa|Sửa) /.test(text)) { Icon = FileEdit; recognized = true; }
+  else if (/^Bạn đã cho phép/.test(text)) { Icon = ShieldCheck; recognized = true; }
+  else if (/(?:từ chối|Đã chặn)/i.test(text)) { Icon = ShieldX; recognized = true; }
+  else if (/^Token:/.test(text)) { Icon = TokenIcon; recognized = true; }
+  else if (/nén ngữ cảnh/.test(text)) { Icon = Shrink; recognized = true; }
+  else if (/^Công cụ:[ \t]*(?:(?:read|view)_\w+|list_dir(?:ectory)?|(?:grep|search|find)(?:_\w+)?)[ \t]*(?=\r?\n|$)/i.test(text)) { Icon = FileText; recognized = true; }
+  else if (/^Công cụ:[ \t]*(?:write_file|edit_file|replace_\w+|write_to_file|apply_patch|multi_edit|create_file)[ \t]*(?=\r?\n|$)/i.test(text)) { Icon = FileEdit; recognized = true; }
+  else if (/^Công cụ:[ \t]*(?:run_command|run_shell(?:_\w+)?|bash|shell)[ \t]*(?=\r?\n|$)/i.test(text)) { Icon = CommandIcon; recognized = true; }
+  else if (/^Công cụ:/.test(text)) { Icon = Wrench; recognized = true; }
+  else if (/^(?:Giữ phiên|Bước)\b/.test(text)) { Icon = Info; recognized = true; }
+  else if (/^diff lấy từ so sánh file/.test(text)) { Icon = Info; recognized = true; }
 
-  return { Icon, label, danger, command };
+  return { Icon, label, danger, command, recognized };
+}
+
+/** Splits `<worker name>: <content>` only when the prefix is a plausible worker name. */
+function workerPrefix(text: string): { worker: string; content: string } | undefined {
+  const match = WORKER_PREFIX.exec(text);
+  if (!match) return;
+  const worker = match[1].trim();
+  const content = match[2];
+  if (!worker || /[\\/]/.test(worker) || /^[A-Za-z]$/.test(worker)) return;
+  if (NOT_WORKER.test(worker)) return;
+  return { worker, content };
+}
+
+function withWorker(worker: string, label: ReactNode): ReactNode {
+  return typeof label === "string" ? `${worker}: ${label}` : <>{worker}: {label}</>;
+}
+
+/** Picks the icon and one-line label for a log; first matching rule wins. */
+export function describeLog(text: string): { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string } {
+  const prefix = workerPrefix(text);
+  if (prefix) {
+    const inner = classify(prefix.content);
+    if (inner.recognized) {
+      const worker = providerDisplayLabel(prefix.worker);
+      return { ...inner, label: withWorker(worker, inner.label) };
+    }
+  }
+  return classify(text);
 }
 
 /** `provider` stays accepted for compatibility; `running` shows the latest log beside the count while the reply streams. */
