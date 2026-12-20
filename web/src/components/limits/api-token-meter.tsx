@@ -1,20 +1,27 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { configApi } from "@/apis/config.api";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { chatTokenReplies, formatCompact, formatTokens, tokenUsageFromReports, type TokenReply } from "@/lib/chat-token-usage";
 import { shortModelName } from "@/lib/model-display-label";
+import { formatUsd, reportCost, type PriceTable } from "@/lib/model-price";
 import { usePopupFit } from "@/lib/use-popup-fit";
 import type { ChatMessage } from "@/schema/chat.schema";
 import type { ProviderSummary } from "@/schema/config.schema";
 import { chatText as t } from "@/text/chat";
 import styles from "./api-token-meter.module.css";
 
-type TokenGroup = { input: number; output: number; total: number; reports: number; cachedInput: number; cachedReports: number };
+type TokenGroup = {
+  input: number; output: number; total: number; reports: number; cachedInput: number; cachedReports: number;
+  /** Dollars of the replies whose model has a price; `unpriced` replies are left out, `unknownCache` ones are priced as uncached. */
+  cost: number; priced: number; unpriced: number; unknownCache: number;
+};
 
 function emptyGroup(): TokenGroup {
-  return { input: 0, output: 0, total: 0, reports: 0, cachedInput: 0, cachedReports: 0 };
+  return { input: 0, output: 0, total: 0, reports: 0, cachedInput: 0, cachedReports: 0, cost: 0, priced: 0, unpriced: 0, unknownCache: 0 };
 }
 
-function addReply(group: TokenGroup, reply: TokenReply) {
+function addReply(group: TokenGroup, reply: TokenReply, prices: PriceTable) {
   group.input += reply.input;
   group.output += reply.output;
   group.total = group.input + group.output;
@@ -23,6 +30,35 @@ function addReply(group: TokenGroup, reply: TokenReply) {
     group.cachedInput += reply.cachedInput;
     group.cachedReports += 1;
   }
+  const price = prices[reply.model];
+  if (!price) {
+    group.unpriced += 1;
+    return;
+  }
+  group.cost += reportCost(price, reply);
+  group.priced += 1;
+  if (reply.cachedInput === undefined) group.unknownCache += 1;
+}
+
+/** "≈ $0,48", or nothing when no reply of the group has a priced model: a missing price is never shown as $0. */
+function costText(group: TokenGroup): string | undefined {
+  return group.priced > 0 ? `≈ ${formatUsd(group.cost)}` : undefined;
+}
+
+/** Why the figure may be off, one line each; the plain note about Task Units is always there. */
+function CostNotes({ group }: { group: TokenGroup }) {
+  const m = t.tokenMeter;
+  return <p className={styles.cacheNote}>
+    {[group.unpriced > 0 && m.costUnpriced(group.unpriced), group.unknownCache > 0 && m.costNoCache, m.costNote].filter(Boolean).join(" ")}
+  </p>;
+}
+
+function CostRow({ group }: { group: TokenGroup }) {
+  const text = costText(group);
+  return text ? <div className={styles.row}>
+    <span className={styles.label}>{t.tokenMeter.cost}</span>
+    <span className={styles.value}>{text}</span>
+  </div> : null;
 }
 
 /** Cache sub-line: only reports with cachedInput count; missing cache is never shown as 0. */
@@ -67,6 +103,7 @@ function WorkerGroup({ label, group }: { label: string; group: TokenGroup }) {
         <span className={styles.label}>{m.total}</span>
         <span className={styles.value}>{formatTokens(group.total)}</span>
       </div>
+      <CostRow group={group} />
     </div>
   </details>;
 }
@@ -96,6 +133,9 @@ function matchesApiProviders(message: ChatMessage, providers: ProviderSummary[],
 /** Compact two-color token ring (input/output ratio) + total count for API providers without CLI quota limits. */
 export function ApiTokenMeter({ name, providers, selectedModel, workerCount }: { name?: string; providers: ProviderSummary[]; selectedModel?: string; workerCount?: number }) {
   const messages = useChatStore(s => s.messages);
+  // Same query as the rest of the app, so this costs no extra request.
+  const config = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => configApi.get(signal) }).data;
+  const prices = useMemo<PriceTable>(() => config?.model_prices ?? {}, [config]);
   const popup = useRef<HTMLDetailsElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -127,29 +167,30 @@ export function ApiTokenMeter({ name, providers, selectedModel, workerCount }: {
   }), [messages, providers, selectedModel]);
   const usage = useMemo(() => tokenUsageFromReports(scopedReplies), [scopedReplies]);
   const lastReply = scopedReplies.at(-1);
+  const lastPrice = lastReply ? prices[lastReply.model] : undefined;
   const totalGroup = useMemo(() => {
     const group = emptyGroup();
-    for (const reply of scopedReplies) addReply(group, reply);
+    for (const reply of scopedReplies) addReply(group, reply, prices);
     return group;
-  }, [scopedReplies]);
+  }, [scopedReplies, prices]);
   const workerUsage = useMemo(() => {
     const groups = new Map<number, TokenGroup>();
     for (const reply of scopedReplies) {
       if (reply.providerId === undefined || reply.slot === undefined) continue;
       const group = groups.get(reply.slot) ?? emptyGroup();
-      addReply(group, reply);
+      addReply(group, reply, prices);
       groups.set(reply.slot, group);
     }
     return groups;
-  }, [scopedReplies]);
+  }, [scopedReplies, prices]);
   const unknownUsage = useMemo(() => {
     const group = emptyGroup();
     for (const reply of scopedReplies) {
       if (reply.slot !== undefined) continue;
-      addReply(group, reply);
+      addReply(group, reply, prices);
     }
     return group;
-  }, [scopedReplies]);
+  }, [scopedReplies, prices]);
   const workerSlots = useMemo(() => {
     const slots = new Set<number>();
     const configured = workerCount !== undefined && Number.isFinite(workerCount) ? Math.min(3, Math.max(0, Math.floor(workerCount))) : 0;
@@ -205,11 +246,13 @@ export function ApiTokenMeter({ name, providers, selectedModel, workerCount }: {
             <span className={styles.value}>{formatTokens(usage.output)}</span>
             <span className={styles.pct}>{roundedOutputPct}%</span>
           </div>
+          <CostRow group={totalGroup} />
         </div>
+        {totalGroup.priced > 0 && <CostNotes group={totalGroup} />}
         {lastReply && <div className={styles.section}>
           <p className={styles.sectionTitle}>{lastReply.slot !== undefined ? `${meter.lastReply} · ${meter.worker(lastReply.slot)}` : meter.lastReply}</p>
           <div className={styles.modelRow}>
-            <span className={styles.label}>{`${meter.input} ${formatTokens(lastReply.input)} · ${meter.output} ${formatTokens(lastReply.output)}`}</span>
+            <span className={styles.label}>{`${meter.input} ${formatTokens(lastReply.input)} · ${meter.output} ${formatTokens(lastReply.output)}${lastPrice ? ` · ≈ ${formatUsd(reportCost(lastPrice, lastReply))}` : ""}`}</span>
             <span className={styles.modelTotal}>{formatCompact(lastReply.total)}</span>
           </div>
         </div>}

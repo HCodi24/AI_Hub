@@ -36,6 +36,9 @@ pub(crate) struct ConfigInput {
     pub(super) thread_token_budget: Option<u64>,
     #[serde(default)]
     pub(super) api_thread_token_budget: Option<u64>,
+    /// The whole table: a model left out is a model with no price.
+    #[serde(default)]
+    pub(super) model_prices: Option<std::collections::BTreeMap<String, config::ModelPrice>>,
     #[serde(default)]
     pub(super) approval_wait_seconds: Option<u32>,
 }

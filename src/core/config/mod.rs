@@ -48,6 +48,9 @@ pub struct Config {
     /// whose last model call read this many input tokens is summarised before its next run. 0 = never.
     #[serde(default = "default_api_thread_token_budget")]
     pub api_thread_token_budget: u64,
+    /// What each model costs, keyed by model id, for the cost line of the token popup. A model with no entry shows no cost.
+    #[serde(default = "default_model_prices")]
+    pub model_prices: std::collections::BTreeMap<String, ModelPrice>,
     /// Seconds a run waits for the user to allow or refuse a command it paused on; no answer counts as "no".
     #[serde(default = "default_approval_wait_seconds")]
     pub approval_wait_seconds: u32,
@@ -98,6 +101,19 @@ pub(crate) fn default_approval_wait_seconds() -> u32 {
 
 fn default_thread_token_budget() -> u64 {
     150_000
+}
+
+/// US dollars per million tokens. `cache` is the price of input tokens served from the provider's prompt cache.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelPrice {
+    pub input: f64,
+    pub output: f64,
+    pub cache: f64,
+}
+
+/// Published price of the DeepSeek model the worker uses (docs.deploy.com/models-and-pricing); the user can change it in Settings.
+pub(crate) fn default_model_prices() -> std::collections::BTreeMap<String, ModelPrice> {
+    [("deepseek-ai/deepseek-v4.1-flash-1214".to_owned(), ModelPrice { input: 0.10, output: 0.35, cache: 0.003 })].into()
 }
 
 pub(crate) fn default_api_thread_token_budget() -> u64 {

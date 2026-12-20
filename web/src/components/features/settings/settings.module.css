@@ -243,3 +243,6 @@ label.addonSearch { position: relative; display: block; align-self: flex-end; wi
 .petSizeTicks span::before { content: ""; width: 3px; height: 8px; border-radius: 2px; background: currentColor; }
 .petSizeTicks span[data-selected="true"] { font-weight: 700; }
 .petSizeTicks span[data-selected="true"]::before { background: var(--pet-slider-blue); }
+
+.priceRow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 5.5rem); gap: var(--space-2); align-items: center; }
+.priceRow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-14); }

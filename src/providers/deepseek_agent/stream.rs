@@ -399,16 +399,37 @@ mod tests {
         assert!(read(response, waits(5000, 5000, 20_000), &cancel).await.is_err());
     }
 
+    /// (base URL, key) of the configured DeepSeek provider, read without writing the config; the key is never printed.
+    fn live_provider() -> (String, String) {
+        let path = crate::config::config_file_path().unwrap();
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let provider = config["providers"].as_array().unwrap().iter().find(|p| std::env::var("LIVE_PROVIDER_ID").map_or(true, |id| p["id"] == id.as_str()) && p["base_url"].as_str().is_some_and(|u| !u.is_empty()) && p["api_key"].as_str().is_some_and(|k| !k.is_empty()) && p["name"].as_str().unwrap_or_default().to_lowercase().contains("deepseek")).expect("a DeepSeek provider with a key");
+        (provider["base_url"].as_str().unwrap().trim_end_matches('/').to_owned(), provider["api_key"].as_str().unwrap().to_owned())
+    }
+
+    /// Shows what the provider's model list says about each model (looking for published prices).
+    #[tokio::test]
+    #[ignore = "calls the real API"]
+    async fn live_models_list_shows_what_the_provider_publishes() {
+        let (base, key) = live_provider();
+        let body: Value = reqwest::Client::new().get(format!("{base}/models")).bearer_auth(key).send().await.unwrap().json().await.unwrap();
+        let models = body["data"].as_array().expect("a data array");
+        println!("{} models; top-level keys: {:?}", models.len(), body.as_object().unwrap().keys().collect::<Vec<_>>());
+        for model in models.iter().filter(|m| m["id"].as_str().unwrap_or_default().contains("1214")) {
+            println!("{}", serde_json::to_string_pretty(model).unwrap());
+        }
+        if let Some(first) = models.first() {
+            println!("fields of the first entry: {:?}", first.as_object().map(|o| o.keys().collect::<Vec<_>>()));
+        }
+    }
+
     /// Run by hand against the configured DeepSeek provider (set LIVE_PROVIDER_ID to pick one): `cargo test live_stream -- --ignored --nocapture`.
     /// Reads the config file without writing it, and never prints the key.
     #[tokio::test]
     #[ignore = "calls the real API"]
     async fn live_stream_matches_what_the_provider_really_sends() {
-        let path = crate::config::config_file_path().unwrap();
-        let config: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let provider = config["providers"].as_array().unwrap().iter().find(|p| std::env::var("LIVE_PROVIDER_ID").map_or(true, |id| p["id"] == id.as_str()) && p["base_url"].as_str().is_some_and(|u| !u.is_empty()) && p["api_key"].as_str().is_some_and(|k| !k.is_empty()) && p["name"].as_str().unwrap_or_default().to_lowercase().contains("deepseek")).expect("a DeepSeek provider with a key");
-        let base = provider["base_url"].as_str().unwrap().trim_end_matches('/');
-        let key = provider["api_key"].as_str().unwrap();
+        let (base, key) = live_provider();
+        let (base, key) = (base.as_str(), key.as_str());
         let (sink, mut drained) = mpsc::channel(16);
         tokio::spawn(async move { while drained.recv().await.is_some() {} });
         let tools = json!([{"type":"function","function":{"name":"read_file","description":"Read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},{"type":"function","function":{"name":"list_dir","description":"List the working folder","parameters":{"type":"object","properties":{}}}}]);

@@ -95,3 +95,32 @@ fn applying_default_folder_trims_whitespace() {
 
     assert_eq!(config.default_folder, "C:/TOOL");
 }
+
+#[test]
+fn model_prices_are_replaced_as_a_whole_and_must_be_sane() {
+    let price = |body: &str| format!(r#"{{"model_prices":{{{body}}}}}"#);
+    for bad in [
+        price(r#""m":{"input":-1,"output":1,"cache":0}"#),
+        price(r#""m":{"input":1,"output":1001,"cache":0}"#),
+        price(r#"" ":{"input":1,"output":1,"cache":0}"#),
+    ] {
+        let input: ConfigInput = serde_json::from_str(&bad).unwrap();
+        assert!(validate(&input).is_err(), "{bad}");
+    }
+    let mut config = Config::seeded();
+    assert!(config.model_prices.contains_key("deepseek-ai/deepseek-v4.1-flash-1214"), "the seeded price of the DeepSeek worker model");
+    let input: ConfigInput = serde_json::from_str(&price(r#""m":{"input":0.5,"output":2,"cache":0.05}"#)).unwrap();
+    assert!(validate(&input).is_ok());
+    apply(&mut config, input);
+    assert_eq!(config.model_prices.len(), 1);
+    assert_eq!(config.model_prices["m"].cache, 0.05);
+    let untouched: ConfigInput = serde_json::from_str(r#"{"default_folder":"x"}"#).unwrap();
+    apply(&mut config, untouched);
+    assert_eq!(config.model_prices.len(), 1, "a request without prices keeps them");
+}
+
+#[test]
+fn an_old_config_file_without_prices_gets_the_default() {
+    let config: Config = serde_json::from_str(r#"{"providers":[]}"#).unwrap();
+    assert!(config.model_prices.contains_key("deepseek-ai/deepseek-v4.1-flash-1214"));
+}

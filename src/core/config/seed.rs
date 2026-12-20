@@ -1,6 +1,6 @@
 use super::{
     default_approval_wait_seconds, default_chat_idle_timeout_minutes, default_folder,
-    default_api_thread_token_budget, default_thread_token_budget, AntigravityConfig, ClaudeConfig, CodexConfig, Config, MutisConfig,
+    default_api_thread_token_budget, default_model_prices, default_thread_token_budget, AntigravityConfig, ClaudeConfig, CodexConfig, Config, MutisConfig,
     ProviderConfig, SelfDevConfig,
 };
 
@@ -78,6 +78,7 @@ impl Config {
             chat_idle_timeout_minutes: default_chat_idle_timeout_minutes(),
             thread_token_budget: default_thread_token_budget(),
             api_thread_token_budget: default_api_thread_token_budget(),
+            model_prices: default_model_prices(),
             approval_wait_seconds: default_approval_wait_seconds(),
             planner_provider_id: String::new(),
             planner_model: String::new(),

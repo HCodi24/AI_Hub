@@ -41,6 +41,17 @@ pub(super) fn validate(input: &ConfigInput) -> ApiResult<()> {
             "Ngưỡng token của worker API phải là 0 (tắt) hoặc từ 20.000 đến 2.000.000",
         ));
     }
+    // A price is dollars per million tokens: finite, not negative, and far below anything real once past 1000.
+    if input.model_prices.as_ref().is_some_and(|prices| {
+        prices.iter().any(|(model, price)| {
+            model.trim().is_empty() || [price.input, price.output, price.cache].iter().any(|value| !value.is_finite() || !(0.0..=1000.0).contains(value))
+        })
+    }) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Giá model phải là số từ 0 đến 1000 (đô la cho mỗi triệu token)",
+        ));
+    }
     if input
         .theme
         .as_deref()
