@@ -17,7 +17,14 @@ export type TooltipRow = {
   dot?: "running" | "failure";
   stats?: ReadonlyArray<TooltipStat>;
   muted?: boolean;
+  progress?: number;
 };
+
+function validProgress(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100
+    ? value
+    : undefined;
+}
 
 function parseTooltipRows(raw: string | null): TooltipRow[] | null {
   if (!raw) return null;
@@ -48,6 +55,7 @@ function parseTooltipRows(raw: string | null): TooltipRow[] | null {
         dot: record.dot === "running" || record.dot === "failure" ? record.dot : undefined,
         stats: stats.length ? stats : undefined,
         muted: record.muted === true,
+        progress: validProgress(record.progress),
       });
     }
     return rows.length ? rows : null;
@@ -121,6 +129,18 @@ function renderRows(list: HTMLUListElement, rows: TooltipRow[]) {
       li.appendChild(statsWrap);
     }
 
+    const progress = validProgress(row.progress);
+    if (progress !== undefined) {
+      const track = document.createElement("span");
+      track.className = styles.rowProgress;
+      track.setAttribute("aria-hidden", "true");
+      const fill = document.createElement("span");
+      fill.className = styles.rowProgressFill;
+      fill.style.width = `${progress}%`;
+      track.appendChild(fill);
+      li.appendChild(track);
+    }
+
     list.appendChild(li);
   }
 }
@@ -144,8 +164,10 @@ export function TooltipLayer() {
 
     let active: { element: Element; text: string; addedLabel: boolean } | undefined;
     let timer: number | undefined;
+    const isDisabled = (element: Element) => element.hasAttribute("data-tooltip-disabled");
     const observer = new MutationObserver(() => {
-      if (active && !active.element.isConnected) hide();
+      if (!active) return;
+      if (!active.element.isConnected || isDisabled(active.element)) hide();
     });
 
     const clearTimer = () => {
@@ -158,7 +180,7 @@ export function TooltipLayer() {
       observer.disconnect();
       if (active) {
         const { element, text, addedLabel } = active;
-        if (!element.hasAttribute("title")) element.setAttribute("title", text);
+        if (!isDisabled(element) && !element.hasAttribute("title")) element.setAttribute("title", text);
         if (addedLabel && element.getAttribute("aria-label") === text) element.removeAttribute("aria-label");
         element.removeAttribute("data-tooltip-text");
         active = undefined;
@@ -172,7 +194,7 @@ export function TooltipLayer() {
 
     const show = () => {
       clearTimer();
-      if (!active?.element.isConnected) {
+      if (!active || !active.element.isConnected || isDisabled(active.element)) {
         hide();
         return;
       }
@@ -244,13 +266,17 @@ export function TooltipLayer() {
 
     const findAnchor = (target: EventTarget | null) => {
       if (!(target instanceof Element) || target.matches("iframe")) return null;
-      const titled = target.closest("[title]");
+      const titled = target.closest("[title]:not([data-tooltip-disabled])");
       // A stashed title still takes precedence over titles on its ancestors.
-      if (active?.element.contains(target) && (!titled || !active.element.contains(titled))) return active.element;
+      if (active && !isDisabled(active.element) && active.element.contains(target) && (!titled || !active.element.contains(titled))) return active.element;
       return titled;
     };
 
     const start = (element: Element, immediate: boolean) => {
+      if (isDisabled(element)) {
+        if (active?.element === element) hide();
+        return;
+      }
       if (active?.element === element) {
         if (immediate && timer !== undefined) show();
         return;
@@ -264,7 +290,7 @@ export function TooltipLayer() {
       element.setAttribute("data-tooltip-text", text);
       element.removeAttribute("title");
       if (addedLabel) element.setAttribute("aria-label", text);
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tooltip-disabled"] });
       if (immediate) show();
       else timer = window.setTimeout(show, DELAY);
     };

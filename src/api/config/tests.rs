@@ -109,6 +109,7 @@ fn model_prices_are_replaced_as_a_whole_and_must_be_sane() {
     }
     let mut config = Config::seeded();
     assert!(config.model_prices.contains_key("deepseek-ai/deepseek-v4.1-flash-1214"), "the seeded price of the DeepSeek worker model");
+    assert!(config.model_prices.contains_key("deepseek-ai/deepseek-v4.1-flash-1017"), "the seeded price of the Deploy DeepSeek model");
     let input: ConfigInput = serde_json::from_str(&price(r#""m":{"input":0.5,"output":2,"cache":0.05}"#)).unwrap();
     assert!(validate(&input).is_ok());
     apply(&mut config, input);
@@ -123,4 +124,20 @@ fn model_prices_are_replaced_as_a_whole_and_must_be_sane() {
 fn an_old_config_file_without_prices_gets_the_default() {
     let config: Config = serde_json::from_str(r#"{"providers":[]}"#).unwrap();
     assert!(config.model_prices.contains_key("deepseek-ai/deepseek-v4.1-flash-1214"));
+    assert!(config.model_prices.contains_key("deepseek-ai/deepseek-v4.1-flash-1017"));
+    assert_eq!(config.model_prices["deepseek-ai/deepseek-v4.1-flash-1017"].input, 0.10);
+    assert_eq!(config.model_prices["deepseek-ai/deepseek-v4.1-flash-1017"].output, 0.35);
+    assert_eq!(config.model_prices["deepseek-ai/deepseek-v4.1-flash-1017"].cache, 0.003);
+}
+
+#[test]
+fn a_saved_config_keeps_the_users_model_prices() {
+    let config: Config = serde_json::from_str(
+        r#"{"providers":[],"model_prices":{"deepseek-ai/deepseek-v4.1-flash-1017":{"input":1.0,"output":2.0,"cache":0.5}}}"#,
+    )
+    .unwrap();
+    assert_eq!(config.model_prices.len(), 1);
+    assert_eq!(config.model_prices["deepseek-ai/deepseek-v4.1-flash-1017"].input, 1.0);
+    assert_eq!(config.model_prices["deepseek-ai/deepseek-v4.1-flash-1017"].output, 2.0);
+    assert_eq!(config.model_prices["deepseek-ai/deepseek-v4.1-flash-1017"].cache, 0.5);
 }

@@ -8,6 +8,16 @@ const LEGACY_WORKER_RULES: &str = concat!(
     "- Báo cáo rõ phần chưa làm."
 );
 
+pub(super) fn upgrade_default_model_prices(config: &mut Config) {
+    let model = "deepseek-ai/deepseek-v4.1-flash-1017";
+    let mut legacy_defaults = super::default_model_prices();
+    if let Some(price) = legacy_defaults.remove(model) {
+        if config.model_prices == legacy_defaults {
+            config.model_prices.insert(model.to_owned(), price);
+        }
+    }
+}
+
 pub(super) fn add_codex_cli_model_suggestions(config: &mut Config) {
     for provider in config
         .providers

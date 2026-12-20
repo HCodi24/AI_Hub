@@ -61,7 +61,7 @@ export const chatText = {
   resetEffort: "Đặt mức suy luận về Medium",
   checkingSources: "Đang kiểm tra kết nối…", noConnectedSource: "Chưa có nguồn AI nào kết nối được",
   limits: "Hạn mức CLI", limitReached: "Đã chạm hạn mức", limitWarning: "Gần chạm hạn mức", limitUnknown: "Chưa có dữ liệu hạn mức",
-  limitUsed: (percent: number) => `Đã dùng ${percent}%`, limitReset: "Reset", limitUpdated: (time: string | null) => ` · cập nhật lúc ${time ?? "không rõ"}`, limitStale: "Dữ liệu cũ",
+  limitUsed: (percent: number) => `Đã dùng ${percent}%`, limitUsedLabel: "Đã dùng", limitReset: "Reset", limitUpdated: (time: string | null) => ` · cập nhật lúc ${time ?? "không rõ"}`, limitStale: "Dữ liệu cũ",
   limitError: "Không thể đọc hạn mức lúc này", limitHint: "Hạn mức phụ thuộc tài khoản CLI. Số liệu Claude được lưu lại và cập nhật mỗi khi CLI gửi thông tin trong cuộc trò chuyện; một số tài khoản không cung cấp dữ liệu này.",
   tokenMeter: {
     title: "Token phiên này",
@@ -79,6 +79,7 @@ export const chatText = {
     total: "Tổng",
     cost: "Chi phí ước tính",
     costUnpriced: (count: number) => `Chưa tính ${count} lượt vì model chưa có giá (Cài đặt › Chung).`,
+    costNoPrice: "Chưa có giá model",
     costNoCache: "Có lượt thiếu số cache nên tính theo giá input: con số có thể cao hơn thực tế.",
     costNote: "Chỉ gồm token vào, cache và ra, chưa gồm Task Units của nhà cung cấp.",
     byModel: "Theo model",

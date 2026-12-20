@@ -36,6 +36,21 @@ fn saved_config_round_trips() {
 }
 
 #[test]
+fn saved_legacy_default_price_table_gets_the_new_deepseek_price() {
+    let dir = TempDir::new();
+    let path = dir.config_path();
+    let mut config = Config::seeded();
+    let model = "deepseek-ai/deepseek-v4.1-flash-1017";
+    let price = config.model_prices.remove(model).unwrap();
+    save(&path, &config).unwrap();
+    assert_eq!(load_or_seed(&path).unwrap().model_prices[model], price);
+
+    config.model_prices.values_mut().next().unwrap().input = 0.42;
+    save(&path, &config).unwrap();
+    assert_eq!(load_or_seed(&path).unwrap().model_prices, config.model_prices);
+}
+
+#[test]
 fn save_leaves_only_the_config_file() {
     let dir = TempDir::new();
     save(&dir.config_path(), &Config::seeded()).unwrap();

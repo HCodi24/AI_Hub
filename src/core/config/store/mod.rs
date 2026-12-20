@@ -28,6 +28,7 @@ pub fn load_or_seed(path: &Path) -> Result<Config> {
         Config::seeded()
     };
     migrate::merge_agent_providers(&mut config);
+    migrate::upgrade_default_model_prices(&mut config);
     migrate::migrate_mutis(&mut config);
     migrate::add_codex_cli_model_suggestions(&mut config);
     if let Some(app_dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {

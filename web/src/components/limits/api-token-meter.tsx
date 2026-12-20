@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { configApi } from "@/apis/config.api";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { chatTokenReplies, formatCompact, formatTokens, tokenUsageFromReports, type TokenReply } from "@/lib/chat-token-usage";
-import { shortModelName } from "@/lib/model-display-label";
+import { providerDisplayLabel, shortModelName } from "@/lib/model-display-label";
 import { formatUsd, reportCost, type PriceTable } from "@/lib/model-price";
 import { usePopupFit } from "@/lib/use-popup-fit";
 import type { ChatMessage } from "@/schema/chat.schema";
@@ -200,6 +200,10 @@ export function ApiTokenMeter({ name, providers, selectedModel, workerCount }: {
   }, [workerCount, workerUsage]);
 
   const hasUsage = usage.total > 0;
+  const isDeepSeek = providers.some(provider =>
+    provider.id === "deploy-deepseek" || provider.kind === "deepseek" || provider.kind === "deepseek_agent"
+    || providerDisplayLabel(provider.name) === "DeepSeek"
+  );
   const inputPct = hasUsage ? (usage.input / usage.total) * 100 : 0;
   const outputPct = hasUsage ? 100 - inputPct : 0;
   const roundedInputPct = Math.round(inputPct);
@@ -208,13 +212,25 @@ export function ApiTokenMeter({ name, providers, selectedModel, workerCount }: {
   const meter = t.tokenMeter;
   const compactTotal = hasUsage ? formatCompact(usage.total) : "0";
   const tooltipTitle = name ? `${meter.title} · ${name}` : meter.title;
-  const tooltipBody = hasUsage
-    ? meter.summary(formatTokens(usage.total), formatTokens(usage.input), formatTokens(usage.output))
-    : t.tokenDashboard.empty;
+  const tooltipBody = useMemo(() => {
+    if (!hasUsage) return t.tokenDashboard.empty;
+    const totalLine = meter.summary(formatTokens(usage.total), formatTokens(usage.input), formatTokens(usage.output));
+    if (!isDeepSeek) return totalLine;
+    const lines = [totalLine];
+    const cost = costText(totalGroup);
+    if (cost) {
+      lines.push(`${meter.cost} ${cost}`);
+      if (totalGroup.unpriced > 0) lines.push(meter.costUnpriced(totalGroup.unpriced));
+    } else {
+      lines.push(`${meter.cost} ${meter.costNoPrice}`);
+    }
+    if (totalGroup.priced > 0 && totalGroup.unknownCache > 0) lines.push(meter.costNoCache);
+    return lines.join("\n");
+  }, [hasUsage, isDeepSeek, usage, totalGroup, meter]);
   const summaryLabel = `${tooltipTitle}: ${tooltipBody}`;
 
   return <details ref={popup} className={styles.meter} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary aria-label={summaryLabel} title={open ? undefined : tooltipBody} data-tooltip-title={open ? undefined : tooltipTitle}>
+    <summary aria-label={summaryLabel} title={open ? undefined : tooltipBody} data-tooltip-title={open ? undefined : tooltipTitle} data-tooltip-disabled={open && isDeepSeek ? "true" : undefined}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" className={styles.ring}>
         <circle cx="12" cy="12" r="9" className={styles.track} />
         {inputPct > 0 && <circle cx="12" cy="12" r="9" pathLength="100"

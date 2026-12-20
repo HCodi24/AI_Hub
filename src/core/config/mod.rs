@@ -111,9 +111,13 @@ pub struct ModelPrice {
     pub cache: f64,
 }
 
-/// Published price of the DeepSeek model the worker uses (docs.deploy.com/models-and-pricing); the user can change it in Settings.
+/// Published prices of the DeepSeek models the worker uses (docs.deploy.com/models-and-pricing); the user can change them in Settings.
 pub(crate) fn default_model_prices() -> std::collections::BTreeMap<String, ModelPrice> {
-    [("deepseek-ai/deepseek-v4.1-flash-1214".to_owned(), ModelPrice { input: 0.10, output: 0.35, cache: 0.003 })].into()
+    [
+        ("deepseek-ai/deepseek-v4.1-flash-1017".to_owned(), ModelPrice { input: 0.10, output: 0.35, cache: 0.003 }),
+        ("deepseek-ai/deepseek-v4.1-flash-1214".to_owned(), ModelPrice { input: 0.10, output: 0.35, cache: 0.003 }),
+    ]
+    .into()
 }
 
 pub(crate) fn default_api_thread_token_budget() -> u64 {

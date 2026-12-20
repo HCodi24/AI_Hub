@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { http, parseResponse } from "@/lib/http";
 import { usePopupFit } from "@/lib/use-popup-fit";
+import type { TooltipRow } from "@/components/tooltip/tooltip-layer";
 import { chatText as t } from "@/text/chat";
 import limitStyles from "./cli-limits.module.css";
 
@@ -57,9 +58,19 @@ export function CliLimits({ providerId, name, kind }: { providerId: string; name
     : kind === "antigravity_cli" ? "Antigravity" : name;
   const limitTitle = `Hạn mức ${providerName}`;
   const summaryLabel = `${limitTitle}: ${statusLabel}`;
+  const isCodex = kind === "codex_cli";
+  const progressPercent = percent != null && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null;
+  const tooltipRows: TooltipRow[] | null = !open && isCodex && !rejected && progressPercent != null
+    ? [{
+        label: t.limitUsedLabel,
+        stats: [{ text: `${Math.round(progressPercent)}%`, tone: "mono" }],
+        progress: progressPercent,
+      }]
+    : null;
+  const tooltipRowsJson = tooltipRows ? JSON.stringify(tooltipRows) : undefined;
   const updatedTime = query.data?.updated_at == null ? null : new Date(query.data.updated_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return <details ref={popup} className={limitStyles.limits} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary aria-label={summaryLabel} title={open ? undefined : statusLabel} data-tooltip-title={open ? undefined : limitTitle}>
+    <summary aria-label={summaryLabel} title={open ? undefined : statusLabel} data-tooltip-title={open ? undefined : limitTitle} data-tooltip-rows={tooltipRowsJson} data-tooltip-disabled={open ? "true" : undefined}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" className={limitStyles.limitRing} data-state={state} data-stale={stale ? "true" : undefined}>
         <circle cx="12" cy="12" r="9" className={limitStyles.limitTrack} />
         {(percent != null || rejected) && <circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray={`${rejected ? 100 : percent} 100`} className={limitStyles.limitProgress} />}
