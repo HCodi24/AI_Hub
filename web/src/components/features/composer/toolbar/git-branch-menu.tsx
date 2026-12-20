@@ -77,6 +77,10 @@ function repoBranchLabel(repo: GitRepoBranch) {
   return repo.branch ?? chatText.gitBranch.detachedLabel(repo.detachedHead ?? "");
 }
 
+function isFastForwardable(repo: GitRepoBranch) {
+  return Boolean(repo.upstream && repo.branch && repo.behind > 0 && repo.ahead === 0);
+}
+
 function patchRepoState(current: GitBranch | undefined, repoPath: string, updated: GitBranch): GitBranch {
   if (!current || !current.repos.length) return updated;
   const nextRepos = current.repos.map(entry =>
@@ -281,6 +285,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
   const [filter, setFilter] = useState("");
   const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
   const [pullingRepoPath, setPullingRepoPath] = useState<string | null>(null);
+  const [mergingRepoPath, setMergingRepoPath] = useState<string | null>(null);
   const [pushingRepoPath, setPushingRepoPath] = useState<string | null>(null);
   const [pullingAll, setPullingAll] = useState(false);
   const [fetchingRepoPath, setFetchingRepoPath] = useState<string | null>(null);
@@ -299,7 +304,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
   const totalAhead = useMemo(() => repos.reduce((sum, repo) => sum + repo.ahead, 0), [repos]);
   const totalDirty = useMemo(() => repos.reduce((sum, repo) => sum + repo.dirtyCount, 0), [repos]);
   const pullableRepos = useMemo(
-    () => repos.filter(repo => Boolean(repo.upstream && repo.branch && repo.behind > 0)),
+    () => repos.filter(isFastForwardable),
     [repos],
   );
   const fetchableRepos = useMemo(() => repos.filter(repo => Boolean(repo.remote)), [repos]);
@@ -307,6 +312,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
 
   const busy = switchingBranch !== null
     || pullingRepoPath !== null
+    || mergingRepoPath !== null
     || pushingRepoPath !== null
     || pullingAll
     || fetchingRepoPath !== null
@@ -453,8 +459,30 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
       const prefixed = multi ? `${repoDisplayName(repo)}: ${message}` : message;
       setActionError(prefixed);
       notify(prefixed);
+      onRefresh();
     } finally {
       setPullingRepoPath(null);
+    }
+  }
+
+  async function mergePullRepo(repo: GitRepoBranch) {
+    const branch = repo.branch;
+    if (busy || !branch) return;
+    setMergingRepoPath(repo.path);
+    setActionError(null);
+    try {
+      const updated = await gitBranchApi.pull(repo.path, branch);
+      queryClient.setQueryData<GitBranch>(["git-branch", rootFolder], current => patchRepoState(current, repo.path, updated));
+      const targetName = updated.branch ?? branch;
+      notify(multi ? `${repoDisplayName(repo)}: ${chatText.gitBranch.merged(targetName)}` : chatText.gitBranch.merged(targetName));
+    } catch (error: unknown) {
+      const message = error instanceof Error && error.message ? error.message : chatText.gitBranch.mergeFailed;
+      const prefixed = multi ? `${repoDisplayName(repo)}: ${message}` : message;
+      setActionError(prefixed);
+      notify(prefixed);
+      onRefresh();
+    } finally {
+      setMergingRepoPath(null);
     }
   }
 
@@ -512,6 +540,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         const summary = `${chatText.gitBranch.pullAllPartial(okCount, pullableRepos.length)} (${failedNames.join(", ")})`;
         setActionError(summary);
         notify(summary);
+        onRefresh();
       }
     } finally {
       setPullingAll(false);
@@ -704,15 +733,20 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     const dirtyCount = repo.dirtyCount;
     const remoteName = remote ?? "origin";
     const isPullingThis = pullingRepoPath === repo.path;
+    const isMergingThis = mergingRepoPath === repo.path;
     const isPushingThis = pushingRepoPath === repo.path;
     const isFetchingThis = fetchingRepoPath === repo.path || repo.fetching;
     const fetchedLabel = isFetchingThis ? chatText.gitBranch.checkingRemote : formatFetchedAt(repo.lastFetchedAt);
     const detailTitle = multi ? repoDisplayName(repo) : repoBranchLabel(repo);
-    const syncSummary = ahead > 0
-      ? chatText.gitBranch.aheadCount(ahead)
-      : behind > 0
-        ? remoteName
-        : chatText.gitBranch.synced(remoteName);
+    const canFastForward = isFastForwardable(repo);
+    const canMergePull = Boolean(branch && upstream && ahead > 0 && behind > 0);
+    const syncSummary = canMergePull
+      ? `${chatText.gitBranch.behindCount(behind)} · ${chatText.gitBranch.aheadCount(ahead)}`
+      : ahead > 0
+        ? chatText.gitBranch.aheadCount(ahead)
+        : behind > 0
+          ? remoteName
+          : chatText.gitBranch.synced(remoteName);
     const remoteSummary = fetchedLabel ? `${syncSummary} · ${fetchedLabel}` : syncSummary;
 
     const ci = repo.ci;
@@ -743,7 +777,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
           <ChevronLeft size={15} aria-hidden="true" />
         </button>}
         <strong title={detailTitle}>{detailTitle}</strong>
-        {upstream && behind > 0 && <button
+        {canFastForward && <button
           type="button"
           className={styles.repoPullBtn}
           disabled={busy}
@@ -774,7 +808,30 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         <code>{detachedHead}</code>
       </div>}
       {upstream && <div className={styles.remoteSection}>
-        {ahead > 0 && branch && <button type="button" className={styles.pushButton} disabled={busy} onClick={() => void pushRepo(repo, !sideBySide)}>
+        {canMergePull && <button
+          type="button"
+          className={`${styles.pullButton} ${styles.mergeButton}`}
+          disabled={busy}
+          aria-busy={isMergingThis}
+          aria-label={isMergingThis
+            ? chatText.gitBranch.pullingAndMerging
+            : chatText.gitBranch.pullAndMergeLabel(behind, ahead, remoteName)}
+          title={isMergingThis ? chatText.gitBranch.pullingAndMerging : chatText.gitBranch.pullAndMergeHint}
+          onClick={() => void mergePullRepo(repo)}
+        >
+          {isMergingThis
+            ? <RefreshCw size={15} className={`${styles.pullIcon} ${styles.spin}`} aria-hidden="true" />
+            : <ArrowDown size={15} className={styles.pullIcon} aria-hidden="true" />}
+          <span className={styles.pullText}>
+            <strong>{isMergingThis ? chatText.gitBranch.pullingAndMerging : chatText.gitBranch.pullAndMerge}</strong>
+            <small>{chatText.gitBranch.pullAndMergeHint}</small>
+          </span>
+          <span className={`${styles.pullBadge} ${styles.mergeBadge}`}>
+            <span>↓{behind}</span>
+            <span>↑{ahead}</span>
+          </span>
+        </button>}
+        {ahead > 0 && behind === 0 && branch && <button type="button" className={styles.pushButton} disabled={busy} onClick={() => void pushRepo(repo, !sideBySide)}>
           <ArrowUp size={15} className={styles.pushIcon} aria-hidden="true" />
           <span className={styles.pullText}>
             <strong>{isPushingThis ? chatText.gitBranch.pushing : chatText.gitBranch.pushRemote(remoteName)}</strong>
@@ -923,7 +980,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
               <span className={styles.multiHeaderMeta}>
                 <strong>{chatText.gitBranch.repoCount(repos.length)}</strong>
               </span>
-              {pullableRepos.length >= 2 && <button
+              {pullableRepos.length > 0 && <button
                 type="button"
                 className={styles.repoPullBtn}
                 disabled={busy}
@@ -953,7 +1010,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
               {repos.map(repo => {
                 const name = repoDisplayName(repo);
                 const branchText = repoBranchLabel(repo);
-                const canQuickPull = Boolean(repo.upstream && repo.branch && repo.behind > 0);
+                const canQuickPull = isFastForwardable(repo);
                 const isPullingThis = pullingRepoPath === repo.path || (pullingAll && canQuickPull);
                 const isSelected = showSideSubmenu && activeRepo?.path === repo.path;
                 return <div key={repo.path} className={styles.repoRow} data-selected={isSelected ? "true" : undefined}>

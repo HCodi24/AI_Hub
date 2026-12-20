@@ -458,6 +458,18 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.mergeButton {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.mergeButton:hover:enabled,
+.mergeButton:focus-visible:enabled {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.mergeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .pushButton {
   display: flex;
   align-items: center;

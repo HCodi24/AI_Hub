@@ -132,10 +132,10 @@ export const gitBranchApi = {
     });
     return parseResponse(GitBranchSchema, await response.json());
   },
-  async pull(folder: string) {
+  async pull(folder: string, mergeBranch?: string) {
     const response = await http.request("/folder/git-branch/pull", {
       method: "POST",
-      body: JSON.stringify({ path: folder }),
+      body: JSON.stringify(mergeBranch ? { path: folder, mergeBranch } : { path: folder }),
     });
     return parseResponse(GitBranchSchema, await response.json());
   },

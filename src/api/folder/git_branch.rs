@@ -61,6 +61,13 @@ pub(crate) struct PathRequest {
     pub(super) path: String,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct PullGitBranchRequest {
+    path: String,
+    #[serde(default, rename = "mergeBranch")]
+    merge_branch: Option<String>,
+}
+
 fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -310,9 +317,15 @@ pub(crate) async fn fetch_git_branch(Json(body): Json<PathRequest>) -> ApiResult
     Ok(Json(branch_json(info, &[])))
 }
 
-/// Pulls incoming commits on the current branch using `--ff-only`.
-pub(crate) async fn pull_git_branch(Json(body): Json<PathRequest>) -> ApiResult<Json<Value>> {
-    let info = pull_branch_in_worktree(&body.path).await?;
+/// Pulls incoming commits on the current branch using `--ff-only`, or merges the
+/// tracked upstream into `mergeBranch` when the request names the checked-out branch.
+pub(crate) async fn pull_git_branch(
+    Json(body): Json<PullGitBranchRequest>,
+) -> ApiResult<Json<Value>> {
+    let info = match body.merge_branch.as_deref() {
+        Some(branch) => merge_pull_branch_in_worktree(&body.path, branch).await?,
+        None => pull_branch_in_worktree(&body.path).await?,
+    };
     Ok(Json(branch_json(info, &[])))
 }
 
@@ -491,6 +504,35 @@ async fn upstream_tracking_info(
     (remote, Some(upstream), ahead, behind)
 }
 
+fn valid_ref_value(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('-')
+        && !value.contains('\0')
+        && !value.contains(':')
+        && !value.chars().any(char::is_whitespace)
+}
+
+async fn upstream_remote_ref(dir: &Path, branch: &str) -> Option<String> {
+    let key = format!("branch.{branch}.merge");
+    let output = git_output(dir, &["config", "--get", &key]).await.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    valid_ref_value(&value).then_some(value)
+}
+
+async fn upstream_tracking_ref(dir: &Path) -> Option<String> {
+    let output = git_output(dir, &["rev-parse", "--symbolic-full-name", "@{u}"])
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    valid_ref_value(&value).then_some(value)
+}
+
 fn parse_ahead_behind(stdout: &[u8]) -> (u32, u32) {
     let text = String::from_utf8_lossy(stdout);
     let mut parts = text.split_whitespace();
@@ -510,15 +552,9 @@ async fn git_branch_info(path: &str) -> GitBranchInfo {
     git_branch_info_in_dir(&dir).await
 }
 
-async fn count_dirty_entries(dir: &Path) -> u32 {
-    let Ok(output) = git_output(dir, &["status", "--porcelain=v1", "-z"]).await else {
-        return 0;
-    };
-    if !output.status.success() {
-        return 0;
-    }
+fn count_porcelain_entries(stdout: &[u8]) -> u32 {
     let mut count = 0u32;
-    let mut parts = output.stdout.split(|b| *b == 0);
+    let mut parts = stdout.split(|b| *b == 0);
     while let Some(entry) = parts.next() {
         if entry.len() < 3 {
             continue;
@@ -532,6 +568,20 @@ async fn count_dirty_entries(dir: &Path) -> u32 {
         count = count.saturating_add(1);
     }
     count
+}
+
+async fn dirty_entry_count(dir: &Path) -> Option<u32> {
+    let output = git_output(dir, &["status", "--porcelain=v1", "-z"])
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(count_porcelain_entries(&output.stdout))
+}
+
+async fn count_dirty_entries(dir: &Path) -> u32 {
+    dirty_entry_count(dir).await.unwrap_or(0)
 }
 
 pub(super) async fn git_branch_info_in_dir(dir: &Path) -> GitBranchInfo {
@@ -671,30 +721,85 @@ async fn fetch_branch_in_worktree(path: &str) -> ApiResult<GitBranchInfo> {
         ));
     }
 
+    fetch_tracked_remote(&dir, remote, "Không kiểm tra được remote").await?;
+    let info = git_branch_info_in_dir(&dir).await;
+    trigger_ci_refresh(&dir, info.branch.as_deref(), info.remote.as_deref());
+    Ok(info)
+}
+
+async fn fetch_tracked_remote(dir: &Path, remote: &str, prefix: &str) -> ApiResult<()> {
     let output = git_network_output(
-        &dir,
+        dir,
         &["fetch", "--quiet", "--no-tags", remote],
         FETCH_TIMEOUT,
     )
     .await
     .map_err(|error| {
-        record_fetch_done(&dir, false);
+        record_fetch_done(dir, false);
         ApiError::new(
             StatusCode::BAD_GATEWAY,
-            format_network_error("Không kiểm tra được remote", &error.to_string()),
+            format_network_error(prefix, &error.to_string()),
         )
     })?;
     if !output.status.success() {
-        record_fetch_done(&dir, false);
+        record_fetch_done(dir, false);
         return Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
-            format_pull_error(&output.stderr, "Không kiểm tra được remote"),
+            format_pull_error(&output.stderr, prefix),
         ));
     }
-    record_fetch_done(&dir, true);
-    let info = git_branch_info_in_dir(&dir).await;
-    trigger_ci_refresh(&dir, info.branch.as_deref(), info.remote.as_deref());
-    Ok(info)
+    record_fetch_done(dir, true);
+    Ok(())
+}
+
+async fn fetch_upstream_ref(dir: &Path, remote: &str, remote_ref: &str) -> ApiResult<()> {
+    let output = git_network_output(
+        dir,
+        &["fetch", "--no-tags", remote, remote_ref],
+        FETCH_TIMEOUT,
+    )
+    .await
+    .map_err(|error| {
+        record_fetch_done(dir, false);
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            format_network_error("Không thể pull", &error.to_string()),
+        )
+    })?;
+    if !output.status.success() {
+        record_fetch_done(dir, false);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("couldn't find remote ref")
+            || lower.contains("remote ref does not exist")
+            || lower.contains("no such remote ref")
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                format!(
+                    "Không thể pull và merge: nhánh remote «{remote_ref}» không còn tồn tại trên remote «{remote}». Hãy kiểm tra lại nhánh hoặc cấu hình upstream."
+                ),
+            ));
+        }
+        if lower.contains("[rejected]")
+            || lower.contains("non-fast-forward")
+            || lower.contains("fetch rejected")
+            || lower.contains("updates were rejected")
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                format!(
+                    "Không thể pull và merge: fetch ref «{remote_ref}» từ remote «{remote}» bị từ chối theo cấu hình remote.{remote}.fetch (không thể cập nhật fast-forward). Hãy kiểm tra lại nhánh remote hoặc cấu hình fetch."
+                ),
+            ));
+        }
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            format_pull_error(&output.stderr, "Không thể pull"),
+        ));
+    }
+    record_fetch_done(dir, true);
+    Ok(())
 }
 
 async fn pull_branch_in_worktree(path: &str) -> ApiResult<GitBranchInfo> {
@@ -709,6 +814,9 @@ async fn pull_branch_in_worktree(path: &str) -> ApiResult<GitBranchInfo> {
             StatusCode::BAD_REQUEST,
             "Thư mục không thuộc kho Git.",
         ));
+    }
+    if merge_in_progress(&dir).await == Some(true) {
+        return Err(merge_pending_error());
     }
 
     let current = git_branch_info_in_dir(&dir).await;
@@ -746,6 +854,247 @@ async fn pull_branch_in_worktree(path: &str) -> ApiResult<GitBranchInfo> {
     Ok(info)
 }
 
+const MERGE_PENDING_HINT: &str = "Hãy xử lý xung đột (nếu có), chạy git add cho các tệp đã giải quyết rồi chạy git commit (hoặc git merge --continue) để hoàn tất merge, hoặc dùng git merge --abort để hủy merge.";
+
+fn merge_pending_error() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        format!("Đang có một merge chưa hoàn tất. {MERGE_PENDING_HINT}"),
+    )
+}
+
+fn merge_conflict_error() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        format!("Không thể merge tự động vì có xung đột. {MERGE_PENDING_HINT}"),
+    )
+}
+
+async fn merge_in_progress(dir: &Path) -> Option<bool> {
+    match git_output(dir, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).await {
+        Ok(output) if output.status.success() => Some(true),
+        Ok(output) if output.status.code() == Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+async fn merge_pull_branch_in_worktree(path: &str, merge_branch: &str) -> ApiResult<GitBranchInfo> {
+    let Some(dir) = valid_workdir(path) else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Thư mục không hợp lệ.",
+        ));
+    };
+    if !is_inside_work_tree(&dir).await {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Thư mục không thuộc kho Git.",
+        ));
+    }
+    if merge_branch.is_empty() || merge_branch.starts_with('-') || merge_branch.contains('\0') {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Tên nhánh không hợp lệ.",
+        ));
+    }
+
+    match merge_in_progress(&dir).await {
+        Some(true) => return Err(merge_pending_error()),
+        Some(false) => {}
+        None => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Không thể merge vì không xác minh được trạng thái merge hiện tại. Hãy kiểm tra thủ công.",
+            ));
+        }
+    }
+
+    let current = git_branch_info_in_dir(&dir).await;
+    if current.branch.is_none() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Không thể pull khi đang ở trạng thái HEAD tách nhánh.",
+        ));
+    }
+    if current.branch.as_deref() != Some(merge_branch) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            format!("Nhánh đang checkout không khớp với nhánh «{merge_branch}» đã chọn để merge."),
+        ));
+    }
+    let Some(expected_upstream) = current.upstream.clone() else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Nhánh hiện tại chưa liên kết với nhánh remote.",
+        ));
+    };
+    let Some(remote) = current.remote.as_deref() else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Nhánh hiện tại chưa liên kết với remote.",
+        ));
+    };
+    if remote.is_empty() || remote.starts_with('-') {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Tên remote không hợp lệ.",
+        ));
+    }
+    let expected_remote = remote.to_owned();
+    let Some(remote_ref) = upstream_remote_ref(&dir, merge_branch).await else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Không xác định được nhánh remote đang theo dõi từ cấu hình Git.",
+        ));
+    };
+    let Some(tracking_ref) = upstream_tracking_ref(&dir).await else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Không xác định được ref theo dõi của nhánh hiện tại.",
+        ));
+    };
+
+    fetch_upstream_ref(&dir, remote, &remote_ref).await?;
+
+    // Re-check branch, upstream and worktree cleanliness right before merging.
+    match merge_in_progress(&dir).await {
+        Some(true) => return Err(merge_pending_error()),
+        Some(false) => {}
+        None => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Không thể merge vì không xác minh được trạng thái merge hiện tại. Hãy kiểm tra thủ công.",
+            ));
+        }
+    }
+    let fresh = git_branch_info_in_dir(&dir).await;
+    if fresh.branch.as_deref() != Some(merge_branch) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!("Nhánh đang checkout đã thay đổi trong lúc pull, không còn là «{merge_branch}»."),
+        ));
+    }
+    if fresh.remote.as_deref() != Some(expected_remote.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Remote của nhánh đã thay đổi trong lúc pull. Hãy thử lại.",
+        ));
+    }
+    if fresh.upstream.as_deref() != Some(expected_upstream.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Upstream của nhánh đã thay đổi trong lúc pull. Hãy thử lại.",
+        ));
+    }
+    if upstream_remote_ref(&dir, merge_branch).await.as_deref() != Some(remote_ref.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Nhánh remote đang theo dõi đã thay đổi trong lúc pull. Hãy thử lại.",
+        ));
+    }
+    if upstream_tracking_ref(&dir).await.as_deref() != Some(tracking_ref.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Ref theo dõi của nhánh đã thay đổi trong lúc pull. Hãy thử lại.",
+        ));
+    }
+    match dirty_entry_count(&dir).await {
+        Some(0) => {}
+        Some(_) => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Không thể merge vì có thay đổi chưa commit. Hãy commit hoặc stash trước.",
+            ));
+        }
+        None => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Không thể merge vì không xác minh được trạng thái worktree. Hãy kiểm tra thủ công.",
+            ));
+        }
+    }
+
+    let output = git_output(
+        &dir,
+        &[
+            "merge",
+            "--ff",
+            "--no-squash",
+            "--commit",
+            "--no-edit",
+            "--no-autostash",
+            "--no-overwrite-ignore",
+            "@{upstream}",
+        ],
+    )
+    .await
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            ApiError::new(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Không thể merge: quá thời gian chờ Git.",
+            )
+        } else {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Không chạy được git: {error}"),
+            )
+        }
+    })?;
+    if !output.status.success() {
+        if merge_in_progress(&dir).await == Some(true) {
+            return Err(merge_conflict_error());
+        }
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format_merge_error(&output.stderr),
+        ));
+    }
+
+    let info = git_branch_info_in_dir(&dir).await;
+    trigger_ci_refresh(&dir, info.branch.as_deref(), info.remote.as_deref());
+    Ok(info)
+}
+
+fn format_merge_error(stderr: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(stderr);
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("conflict")
+        || lower.contains("automatic merge failed")
+        || lower.contains("fix conflicts")
+    {
+        return format!("Không thể merge tự động vì có xung đột. {MERGE_PENDING_HINT}");
+    }
+    if lower.contains("would be overwritten")
+        || lower.contains("uncommitted changes")
+        || lower.contains("local changes")
+    {
+        return "Không thể merge vì có thay đổi chưa commit sẽ bị ghi đè. Hãy commit hoặc stash trước.".to_owned();
+    }
+    if lower.contains("unrelated histories") {
+        return "Không thể merge vì hai nhánh không có lịch sử chung.".to_owned();
+    }
+    if lower.contains("not something we can merge")
+        || lower.contains("not a valid object name")
+        || lower.contains("unknown revision")
+    {
+        return "Không thể merge vì không tìm thấy nhánh remote đang theo dõi. Hãy fetch lại rồi thử lại.".to_owned();
+    }
+    let detail = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| {
+            line.strip_prefix("error: ")
+                .or_else(|| line.strip_prefix("fatal: "))
+                .unwrap_or(line)
+        });
+    match detail {
+        Some(line) if !line.is_empty() => format!("Không thể merge: {line}"),
+        _ => "Không thể merge.".to_owned(),
+    }
+}
+
 pub(super) fn format_network_error(prefix: &str, detail: &str) -> String {
     if detail.to_ascii_lowercase().contains("timed out") {
         return format!("{prefix}: quá thời gian chờ kết nối tới remote.");
@@ -756,6 +1105,19 @@ pub(super) fn format_network_error(prefix: &str, detail: &str) -> String {
 pub(super) fn format_pull_error(stderr: &[u8], prefix: &str) -> String {
     let raw = String::from_utf8_lossy(stderr);
     let lower = raw.to_ascii_lowercase();
+    if lower.contains("couldn't find remote ref")
+        || lower.contains("remote ref does not exist")
+        || lower.contains("no such remote ref")
+    {
+        return format!("{prefix}: nhánh remote đang theo dõi không còn tồn tại trên remote. Hãy kiểm tra lại nhánh hoặc cấu hình upstream.");
+    }
+    if lower.contains("[rejected]")
+        || lower.contains("non-fast-forward")
+        || lower.contains("fetch rejected")
+        || lower.contains("updates were rejected")
+    {
+        return format!("{prefix}: fetch bị từ chối vì không thể cập nhật fast-forward theo cấu hình remote. Hãy kiểm tra lại nhánh remote hoặc cấu hình fetch.");
+    }
     if lower.contains("not possible to fast-forward") || lower.contains("diverging branches") {
         return "Không thể pull nhanh (--ff-only) vì nhánh cục bộ đã rẽ nhánh so với remote. Hãy merge hoặc rebase thủ công.".to_owned();
     }
@@ -869,14 +1231,22 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
+    fn git_try(dir: &Path, args: &[&str]) -> std::process::Output {
+        Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git")
+    }
+
     fn init_repo(dir: &Path) {
         fs::create_dir_all(dir).unwrap();
         git(dir, &["init", "-q", "-b", "main"]);
     }
 
-    fn commit(dir: &Path, message: &str) {
-        fs::write(dir.join("file.txt"), message).unwrap();
-        git(dir, &["add", "--", "file.txt"]);
+    fn commit_file(dir: &Path, file: &str, message: &str) {
+        fs::write(dir.join(file), message).unwrap();
+        git(dir, &["add", "--", file]);
         git(
             dir,
             &[
@@ -893,6 +1263,38 @@ mod tests {
                 message,
             ],
         );
+    }
+
+    fn commit(dir: &Path, message: &str) {
+        commit_file(dir, "file.txt", message);
+    }
+
+    struct RemoteFixture {
+        bare: PathBuf,
+        seed: PathBuf,
+        local: PathBuf,
+    }
+
+    fn init_remote_fixture(root: &Path) -> RemoteFixture {
+        let bare = root.join("origin.git");
+        fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "--bare", "-q", "-b", "main"]);
+
+        let seed = root.join("seed");
+        init_repo(&seed);
+        commit(&seed, "initial");
+        git(&seed, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&seed, &["push", "-q", "-u", "origin", "main"]);
+
+        let local = root.join("local");
+        git(
+            root,
+            &["clone", "-q", bare.to_str().unwrap(), local.to_str().unwrap()],
+        );
+        git(&local, &["config", "user.name", "Test"]);
+        git(&local, &["config", "user.email", "test@example.com"]);
+        git(&local, &["config", "commit.gpgsign", "false"]);
+        RemoteFixture { bare, seed, local }
     }
 
     #[tokio::test]
@@ -1304,5 +1706,402 @@ mod tests {
         let payload = branch_json_with_status(GitBranchInfo::default(), &[], true);
         assert_eq!(payload["gitMissing"], Value::Bool(true));
         assert_eq!(payload["branch"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn merge_pull_merges_diverged_branch_and_keeps_remote_unchanged() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        commit_file(&fixture.seed, "remote.txt", "remote-change");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "local.txt", "local-change");
+
+        let diverged = fetch_branch_in_worktree(&fixture.local.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(diverged.ahead, 1);
+        assert_eq!(diverged.behind, 1);
+
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+
+        let merged = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap();
+        assert_eq!(merged.branch.as_deref(), Some("main"));
+        assert_eq!(merged.ahead, 2);
+        assert_eq!(merged.behind, 0);
+        assert!(merged.last_fetched_at.is_some());
+
+        // Both original commits stay in history as the two parents of the merge commit.
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD^1"]), local_head);
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD^2"]), remote_head);
+        let subjects = git(&fixture.local, &["log", "--format=%s"]);
+        assert!(subjects.contains("local-change"));
+        assert!(subjects.contains("remote-change"));
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("local.txt")).unwrap(),
+            "local-change"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("remote.txt")).unwrap(),
+            "remote-change"
+        );
+
+        // The remote stays at the old commit until the user pushes.
+        assert_eq!(git(&fixture.bare, &["rev-parse", "refs/heads/main"]), remote_head);
+    }
+
+    #[tokio::test]
+    async fn merge_pull_reports_conflict_and_keeps_merge_state() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        commit_file(&fixture.seed, "file.txt", "remote-edit");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "file.txt", "local-edit");
+
+        let diverged = fetch_branch_in_worktree(&fixture.local.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(diverged.ahead, 1);
+        assert_eq!(diverged.behind, 1);
+
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+
+        let err = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert!(err.message.contains("xung đột"));
+        assert!(err.message.contains("git merge --abort"));
+
+        // HEAD and remote are untouched; the merge stays pending for the user.
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+        assert_eq!(git(&fixture.bare, &["rev-parse", "refs/heads/main"]), remote_head);
+        assert_eq!(
+            git(&fixture.local, &["rev-parse", "--verify", "MERGE_HEAD"]),
+            remote_head
+        );
+        let status = git(&fixture.local, &["status", "--porcelain"]);
+        assert!(status.contains("UU file.txt"), "status: {status}");
+
+        // A second pull while the merge is pending explains how to finish or abort it.
+        let pending = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(pending.status, StatusCode::CONFLICT);
+        assert!(pending.message.contains("xung đột"));
+        assert!(pending.message.contains("git merge --abort"));
+
+        // The user can abort the pending merge and return to the original HEAD.
+        git(&fixture.local, &["merge", "--abort"]);
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+        assert_eq!(git(&fixture.local, &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn merge_pull_rejects_mismatched_branch_and_dirty_worktree_before_merge() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        commit_file(&fixture.seed, "remote.txt", "remote-change");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "local.txt", "local-change");
+
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+
+        // A branch name that is not the checked-out branch is rejected before any merge.
+        let mismatch = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "other")
+            .await
+            .unwrap_err();
+        assert_eq!(mismatch.status, StatusCode::BAD_REQUEST);
+        assert!(mismatch.message.contains("không khớp"));
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+        assert!(!git_try(
+            &fixture.local,
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]
+        )
+        .status
+        .success());
+
+        // A dirty worktree is rejected before the merge runs.
+        fs::write(fixture.local.join("local.txt"), "dirty local edit").unwrap();
+        let dirty = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(dirty.status, StatusCode::CONFLICT);
+        assert!(dirty.message.contains("thay đổi chưa commit"));
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+        assert_eq!(git(&fixture.bare, &["rev-parse", "refs/heads/main"]), remote_head);
+        assert!(!git_try(
+            &fixture.local,
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]
+        )
+        .status
+        .success());
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("local.txt")).unwrap(),
+            "dirty local edit"
+        );
+
+        // An untracked file also counts as an uncommitted change.
+        git(&fixture.local, &["checkout", "--", "local.txt"]);
+        fs::write(fixture.local.join("untracked.txt"), "untracked").unwrap();
+        let untracked = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(untracked.status, StatusCode::CONFLICT);
+        assert!(untracked.message.contains("thay đổi chưa commit"));
+        fs::remove_file(fixture.local.join("untracked.txt")).unwrap();
+
+        // A branch without an upstream is rejected.
+        git(&fixture.local, &["checkout", "-q", "-b", "no-upstream"]);
+        let no_upstream =
+            merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "no-upstream")
+                .await
+                .unwrap_err();
+        assert_eq!(no_upstream.status, StatusCode::BAD_REQUEST);
+        assert!(no_upstream.message.contains("chưa liên kết"));
+    }
+
+    #[tokio::test]
+    async fn pull_handler_keeps_legacy_path_only_request_and_accepts_merge_branch() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        commit_file(&fixture.seed, "remote.txt", "remote-change");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+
+        // Legacy request with only `path` still fast-forwards.
+        let legacy: PullGitBranchRequest =
+            serde_json::from_value(json!({ "path": fixture.local.to_string_lossy() })).unwrap();
+        assert!(legacy.merge_branch.is_none());
+        let Json(value) = pull_git_branch(Json(legacy)).await.unwrap();
+        assert_eq!(value["behind"], 0);
+        assert_eq!(value["ahead"], 0);
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("remote.txt")).unwrap(),
+            "remote-change"
+        );
+
+        // Diverge again: the legacy request still refuses, `mergeBranch` merges.
+        commit_file(&fixture.seed, "remote-2.txt", "remote-change-2");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "local-2.txt", "local-change-2");
+
+        let legacy_diverged: PullGitBranchRequest =
+            serde_json::from_value(json!({ "path": fixture.local.to_string_lossy() })).unwrap();
+        let err = pull_git_branch(Json(legacy_diverged)).await.unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert!(err.message.contains("--ff-only"));
+
+        let merge_request: PullGitBranchRequest = serde_json::from_value(json!({
+            "path": fixture.local.to_string_lossy(),
+            "mergeBranch": "main",
+        }))
+        .unwrap();
+        let Json(merged) = pull_git_branch(Json(merge_request)).await.unwrap();
+        assert_eq!(merged["branch"], "main");
+        assert_eq!(merged["behind"], 0);
+        assert_eq!(merged["ahead"], 2);
+    }
+
+    #[tokio::test]
+    async fn merge_pull_rejects_deleted_upstream_ref_without_touching_worktree() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        commit_file(&fixture.seed, "remote.txt", "remote-change");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "local.txt", "local-change");
+
+        let diverged = fetch_branch_in_worktree(&fixture.local.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(diverged.ahead, 1);
+        assert_eq!(diverged.behind, 1);
+
+        // Keep the stale remote-tracking ref: prune is disabled and the upstream branch is deleted directly on the bare remote.
+        git(&fixture.local, &["config", "fetch.prune", "false"]);
+        git(&fixture.local, &["config", "remote.origin.prune", "false"]);
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+        assert_eq!(
+            git(&fixture.local, &["rev-parse", "refs/remotes/origin/main"]),
+            remote_head
+        );
+        git(&fixture.bare, &["update-ref", "-d", "refs/heads/main"]);
+        assert!(!git_try(
+            &fixture.bare,
+            &["rev-parse", "--verify", "--quiet", "refs/heads/main"]
+        )
+        .status
+        .success());
+        assert_eq!(
+            git(&fixture.local, &["rev-parse", "refs/remotes/origin/main"]),
+            remote_head
+        );
+
+        let err = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert!(err.message.contains("không còn tồn tại"));
+        assert!(err.message.contains("refs/heads/main"));
+        assert!(err.message.contains("origin"));
+
+        // The local HEAD, worktree and merge state stay untouched.
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+        assert_eq!(git(&fixture.local, &["status", "--porcelain"]), "");
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("local.txt")).unwrap(),
+            "local-change"
+        );
+        assert!(!fixture.local.join("remote.txt").exists());
+        assert!(!git_try(
+            &fixture.local,
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]
+        )
+        .status
+        .success());
+        // The stale tracking ref is not advanced and the remote stays without the branch.
+        assert_eq!(
+            git(&fixture.local, &["rev-parse", "refs/remotes/origin/main"]),
+            remote_head
+        );
+        assert!(!git_try(
+            &fixture.bare,
+            &["rev-parse", "--verify", "--quiet", "refs/heads/main"]
+        )
+        .status
+        .success());
+    }
+
+    #[tokio::test]
+    async fn merge_pull_merges_upstream_when_local_branch_name_differs_from_remote() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        // Local branch name differs from the remote branch it tracks.
+        git(&fixture.local, &["checkout", "-q", "-b", "local-feature"]);
+        git(
+            &fixture.local,
+            &["branch", "--set-upstream-to=origin/main", "local-feature"],
+        );
+        assert_eq!(
+            git(&fixture.local, &["config", "--get", "branch.local-feature.merge"]),
+            "refs/heads/main"
+        );
+
+        commit_file(&fixture.seed, "remote.txt", "remote-change");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "local.txt", "local-change");
+
+        let diverged = fetch_branch_in_worktree(&fixture.local.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(diverged.branch.as_deref(), Some("local-feature"));
+        assert_eq!(diverged.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(diverged.ahead, 1);
+        assert_eq!(diverged.behind, 1);
+
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+
+        let merged = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "local-feature")
+            .await
+            .unwrap();
+        assert_eq!(merged.branch.as_deref(), Some("local-feature"));
+        assert_eq!(merged.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(merged.ahead, 2);
+        assert_eq!(merged.behind, 0);
+
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD^1"]), local_head);
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD^2"]), remote_head);
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("local.txt")).unwrap(),
+            "local-change"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("remote.txt")).unwrap(),
+            "remote-change"
+        );
+        assert_eq!(git(&fixture.bare, &["rev-parse", "refs/heads/main"]), remote_head);
+    }
+
+    #[tokio::test]
+    async fn merge_pull_rejects_non_fast_forward_fetch_with_custom_refspec_mapping() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        // Map origin/main to a local mirror ref and make the current branch track that mapping.
+        git(
+            &fixture.local,
+            &["config", "remote.origin.fetch", "refs/heads/main:refs/heads/mirror"],
+        );
+        git(&fixture.local, &["fetch", "-q", "origin"]);
+        assert_eq!(
+            git(&fixture.local, &["rev-parse", "--symbolic-full-name", "@{u}"]),
+            "refs/heads/mirror"
+        );
+        let mirror_head = git(&fixture.local, &["rev-parse", "refs/heads/mirror"]);
+
+        // Local work stays on main; the remote main is rewritten to an unrelated history.
+        commit_file(&fixture.local, "local.txt", "local-change");
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        fs::write(fixture.seed.join("file.txt"), "rewritten-initial").unwrap();
+        git(&fixture.seed, &["add", "--", "file.txt"]);
+        git(
+            &fixture.seed,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+            ],
+        );
+        git(&fixture.seed, &["push", "-q", "--force", "origin", "main"]);
+        let rewritten_remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+        assert_ne!(rewritten_remote_head, mirror_head);
+
+        let err = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert!(err.message.contains("bị từ chối"));
+        assert!(err.message.contains("refs/heads/main"));
+        assert!(err.message.contains("remote.origin.fetch"));
+
+        // The mirror ref, HEAD and worktree stay untouched and no merge starts.
+        assert_eq!(
+            git(&fixture.local, &["rev-parse", "refs/heads/mirror"]),
+            mirror_head
+        );
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+        assert_eq!(git(&fixture.local, &["status", "--porcelain"]), "");
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("local.txt")).unwrap(),
+            "local-change"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.local.join("file.txt")).unwrap(),
+            "initial"
+        );
+        assert!(!git_try(
+            &fixture.local,
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]
+        )
+        .status
+        .success());
     }
 }
