@@ -403,28 +403,6 @@
   flex-direction: column;
   gap: 2px;
 }
-.pullButton {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.pullButton:hover:enabled,
-.pullButton:focus-visible:enabled {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-.pullButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.pullButton:disabled { opacity: 0.65; cursor: progress; }
-.pullIcon { flex: none; color: var(--accent); }
 .pullText {
   flex: 1;
   min-width: 0;
@@ -446,29 +424,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.pullBadge {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  font-size: var(--font-12);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.mergeButton {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-.mergeButton:hover:enabled,
-.mergeButton:focus-visible:enabled {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-}
-.mergeBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 .pushButton {
   display: flex;
@@ -679,6 +634,7 @@
   color: var(--danger);
   font-size: var(--font-12);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .divider {
   height: 1px;

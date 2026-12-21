@@ -84,6 +84,14 @@ function clearCssFallback(): void {
   root.style.removeProperty("--app-zoom");
 }
 
+/** Publishes the effective zoom factor to layout CSS via `--app-zoom` (default `1` when unset). */
+function publishZoomFactor(scale: number): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (scale === DEFAULT_APP_ZOOM) root.style.removeProperty("--app-zoom");
+  else root.style.setProperty("--app-zoom", String(scale));
+}
+
 function applyCssFallback(scale: number): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
@@ -98,6 +106,9 @@ function applyCssFallback(scale: number): void {
 /**
  * Applies zoom via native Tauri WebView2 `setZoom`, falling back to CSS zoom
  * only if the running desktop shell predates `core:webview:allow-set-webview-zoom`.
+ * Both paths publish the effective factor to layout CSS through `--app-zoom`
+ * (default `1` when unset); `data-app-css-zoom` stays exclusive to the fallback
+ * so native zoom is never doubled by CSS `zoom`.
  */
 export async function applyAppZoom(scale: number): Promise<"native" | "css"> {
   const target = snapAppZoom(scale);
@@ -106,6 +117,7 @@ export async function applyAppZoom(scale: number): Promise<"native" | "css"> {
     try {
       await webview.setZoom(target);
       clearCssFallback();
+      publishZoomFactor(target);
       return "native";
     } catch {
       nativeZoomDisabled = true;
@@ -115,7 +127,10 @@ export async function applyAppZoom(scale: number): Promise<"native" | "css"> {
   return "css";
 }
 
-/** Returns the active CSS fallback zoom factor (`1` under native WebView2 zoom). */
+/**
+ * Returns the active CSS fallback zoom factor (`1` under native WebView2 zoom).
+ * Layout CSS should read `var(--app-zoom, 1)`; this stays for tooltip math.
+ */
 export function getCssZoomFactor(): number {
   if (typeof document === "undefined") return 1;
   const root = document.documentElement;

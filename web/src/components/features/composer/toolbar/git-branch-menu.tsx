@@ -791,6 +791,22 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
             : <ArrowDown size={12} aria-hidden="true" />}
           {chatText.gitBranch.pullCommits(behind)}
         </button>}
+        {canMergePull && <button
+          type="button"
+          className={styles.repoPullBtn}
+          disabled={busy}
+          aria-busy={isMergingThis}
+          aria-label={isMergingThis
+            ? chatText.gitBranch.pullingAndMerging
+            : chatText.gitBranch.pullAndMergeLabel(behind, ahead, remoteName)}
+          title={isMergingThis ? chatText.gitBranch.pullingAndMerging : chatText.gitBranch.pullAndMergeHint}
+          onClick={() => void mergePullRepo(repo)}
+        >
+          {isMergingThis
+            ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
+            : <ArrowDown size={12} aria-hidden="true" />}
+          {chatText.gitBranch.pullAndMerge}
+        </button>}
         {upstream && <button
           type="button"
           className={styles.refreshBtn}
@@ -808,29 +824,6 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         <code>{detachedHead}</code>
       </div>}
       {upstream && <div className={styles.remoteSection}>
-        {canMergePull && <button
-          type="button"
-          className={`${styles.pullButton} ${styles.mergeButton}`}
-          disabled={busy}
-          aria-busy={isMergingThis}
-          aria-label={isMergingThis
-            ? chatText.gitBranch.pullingAndMerging
-            : chatText.gitBranch.pullAndMergeLabel(behind, ahead, remoteName)}
-          title={isMergingThis ? chatText.gitBranch.pullingAndMerging : chatText.gitBranch.pullAndMergeHint}
-          onClick={() => void mergePullRepo(repo)}
-        >
-          {isMergingThis
-            ? <RefreshCw size={15} className={`${styles.pullIcon} ${styles.spin}`} aria-hidden="true" />
-            : <ArrowDown size={15} className={styles.pullIcon} aria-hidden="true" />}
-          <span className={styles.pullText}>
-            <strong>{isMergingThis ? chatText.gitBranch.pullingAndMerging : chatText.gitBranch.pullAndMerge}</strong>
-            <small>{chatText.gitBranch.pullAndMergeHint}</small>
-          </span>
-          <span className={`${styles.pullBadge} ${styles.mergeBadge}`}>
-            <span>↓{behind}</span>
-            <span>↑{ahead}</span>
-          </span>
-        </button>}
         {ahead > 0 && behind === 0 && branch && <button type="button" className={styles.pushButton} disabled={busy} onClick={() => void pushRepo(repo, !sideBySide)}>
           <ArrowUp size={15} className={styles.pushIcon} aria-hidden="true" />
           <span className={styles.pullText}>

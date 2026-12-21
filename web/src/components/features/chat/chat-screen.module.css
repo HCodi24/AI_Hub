@@ -30,13 +30,26 @@
    --dashboard-gutter-width is that distance from the workspace left edge,
    --dashboard-card-width fills it minus 36px, and left:12px pins the card, so the visible
    clearance is 12px on the workspace side and 24px toward the chat content (36px total),
-   and the card grows with the workspace instead of stopping at a fixed width cap.
+   with a 360px cap to keep the preview compact on wide or zoomed-out workspaces.
+   App zoom widens the CSS workspace, so the card would grow instead of shrinking with the
+   zoomed UI. --dashboard-zoom-extra-width is the CSS width that zoom adds to the whole app
+   frame (100vw): Sidebar and Preview keep their CSS widths, so the workspace gains exactly
+   that amount. --dashboard-gutter-width-at-100 subtracts it to recover the gutter of the
+   100% zoom level, and the card width is clamped to the current gutter so zooming in never
+   overflows it while zooming out shrinks the card and its SVG together with the UI.
+   Zooming out can reveal the card in a workspace that was below the 1040px threshold at
+   100%, where that recovered gutter is 0; --dashboard-min-card-width keeps the reference
+   width at least the card width of the 1040px threshold (98px with --space-6: 24px) so the
+   card still has room for its content, then the current gutter still caps it.
    Height follows the compact chart content instead of stretching to the workspace bottom;
    max-height keeps the 12px top/bottom clearance and lets overflow-y scroll taller content.
    Local z-index 1 keeps the visible card above the full-width message scroller (z-index 0),
    so its text, chart and padding receive the pointer events that open the Dashboard dialog.
    pointer-events: auto keeps the card hit-testable even if an ancestor ever disables them. */
-.dashboard { --dashboard-gutter-width: max(0px, calc((100cqw - 820px) / 2 + var(--space-6))); --dashboard-card-width: max(0px, calc(var(--dashboard-gutter-width) - 36px)); display: none; position: absolute; z-index: 1; top: 12px; left: 12px; height: auto; max-height: calc(100% - 24px - var(--chat-dock-height, 0px)); width: var(--dashboard-card-width); max-width: none; min-width: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; pointer-events: auto; }
+.dashboard { --dashboard-zoom: var(--app-zoom, 1); --dashboard-zoom-extra-width: calc(100vw * (1 - var(--dashboard-zoom))); --dashboard-gutter-width: max(0px, calc((100cqw - 820px) / 2 + var(--space-6))); --dashboard-gutter-width-at-100: max(0px, calc((100cqw - var(--dashboard-zoom-extra-width) - 820px) / 2 + var(--space-6))); --dashboard-min-card-width: calc((1040px - 820px) / 2 + var(--space-6) - 36px); --dashboard-card-width: max(0px, calc(min(max(var(--dashboard-min-card-width), calc(var(--dashboard-gutter-width-at-100) - 36px)), calc(var(--dashboard-gutter-width) - 36px)))); display: none; position: absolute; z-index: 1; top: 12px; left: 12px; height: auto; max-height: calc(100% - 24px - var(--chat-dock-height, 0px)); width: var(--dashboard-card-width); max-width: 360px; min-width: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; pointer-events: auto; }
+/* CSS fallback zoom scales <html> instead of the viewport, so 100vw stays at the physical
+   width and the extra CSS width is 100vw * (1 / zoom - 1). */
+:global(html[data-app-css-zoom="true"]) .dashboard { --dashboard-zoom-extra-width: calc(100vw * (1 / var(--dashboard-zoom) - 1)); }
 /* The frame opens the detailed Dashboard dialog; nested controls keep their own cursor. */
 .dashboard :is(a, button, summary, label) { cursor: pointer; }
 .dashboard :is(input, select, textarea) { cursor: auto; }

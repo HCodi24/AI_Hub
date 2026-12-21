@@ -7,6 +7,12 @@ export function hideMemory(source: string): string {
 export const LOCAL_IMAGE_API = "/api/folder-image?";
 /** A link with this prefix names a file on this machine, opened in the app's file viewer. */
 export const LOCAL_FILE_LINK = "#file=";
+/** A link with this prefix names a page on this machine's own dev server, shown in the app's preview panel. */
+export const LOCAL_PAGE_LINK = "#page=";
+/** A `http(s)://localhost|127.0.0.1|[::1]` link becomes a preview-panel link; anything else is returned unchanged. */
+export function localPageLink(href: string): string {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$|[?#])/i.test(href) ? LOCAL_PAGE_LINK + encodeURIComponent(href) : href;
+}
 /** `file:///C:/a%20b` and `/C:/a b` both mean `C:/a b`. */
 function localPath(href: string): string {
   const path = href.replace(/^file:\/*(?=[a-z]:)/i, "").replace(/^file:\/\//i, "").replace(/^\/(?=[a-z]:)/i, "");
@@ -28,7 +34,7 @@ export function markdownHtml(source: string, imageBase?: string): string {
   const html = marked.parse(hideMemory(source), { async: false, gfm: true, breaks: true, walkTokens: (token) => {
     if (imageBase !== undefined && (token.type === "link" || token.type === "image")) {
       token.href = localImageUrl(token.href, imageBase);
-      if (token.type === "link") token.href = localFileLink(token.href);
+      if (token.type === "link") token.href = localFileLink(localPageLink(token.href));
     }
   } });
   return DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "input", "form", "iframe"], FORBID_ATTR: ["style"] });

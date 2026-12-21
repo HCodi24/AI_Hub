@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { markdownHtml, highlight, LOCAL_IMAGE_API, LOCAL_FILE_LINK } from "@/lib/markdown";
+import { markdownHtml, highlight, LOCAL_IMAGE_API, LOCAL_FILE_LINK, LOCAL_PAGE_LINK } from "@/lib/markdown";
 import { extractRunnableCommand } from "@/lib/runnable-command";
 import { skillHighlightParts } from "@/lib/skill-tokens";
 import { chatText } from "@/text/chat";
@@ -42,7 +42,7 @@ function createActionIcon(kind: "play" | "copy" | "check"): SVGSVGElement {
   return svg;
 }
 
-export function MarkdownView({ source, skills, imageBase, onOpenFile, onRunCommand }: { source: string; skills?: ReadonlySet<string>; imageBase?: string; onOpenFile?: (path: string) => void; onRunCommand?: (command: string) => void }) {
+export function MarkdownView({ source, skills, imageBase, onOpenFile, onOpenPage, onRunCommand }: { source: string; skills?: ReadonlySet<string>; imageBase?: string; onOpenFile?: (path: string) => void; onOpenPage?: (url: string) => void; onRunCommand?: (command: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const runRef = useRef(onRunCommand);
   runRef.current = onRunCommand;
@@ -77,7 +77,7 @@ export function MarkdownView({ source, skills, imageBase, onOpenFile, onRunComma
       }
     }
     for (const link of root.current.querySelectorAll("a")) {
-      if (!link.getAttribute("href")?.startsWith(LOCAL_FILE_LINK)) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
+      if (!link.getAttribute("href")?.startsWith(LOCAL_FILE_LINK) && !link.getAttribute("href")?.startsWith(LOCAL_PAGE_LINK)) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
       // A link to a local image also shows the picture; a file that cannot be read leaves just the link.
       const href = link.getAttribute("href");
       if (href?.startsWith(LOCAL_IMAGE_API) && !link.querySelector("img")) {
@@ -157,6 +157,11 @@ export function MarkdownView({ source, skills, imageBase, onOpenFile, onRunComma
   }, [source, skills, imageBase, canRun]);
   return <div ref={root} className={styles.markdown} onClick={(event) => {
     const href = (event.target as Element).closest("a")?.getAttribute("href");
+    if (href?.startsWith(LOCAL_PAGE_LINK)) {
+      event.preventDefault();
+      onOpenPage?.(decodeURIComponent(href.slice(LOCAL_PAGE_LINK.length)));
+      return;
+    }
     if (!href?.startsWith(LOCAL_FILE_LINK)) return;
     event.preventDefault();
     onOpenFile?.(decodeURIComponent(href.slice(LOCAL_FILE_LINK.length)));
