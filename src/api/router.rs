@@ -178,6 +178,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/folder-tree", get(crate::api::folder::list_dir))
         .route("/api/folder-file", get(crate::api::folder::read_file))
         .route("/api/folder-image", get(crate::api::folder::read_image))
+        .route("/api/component-preview", post(crate::api::component_preview::build))
+        .route("/api/component-preview/entry", axum::routing::put(crate::api::component_preview::save_entry))
+        .route("/api/component-preview/file", post(crate::api::component_preview::build_saved))
+        .route("/api/component-preview/author", post(crate::api::component_preview::author))
+        .route("/api/component-preview/{id}/{file}", get(crate::api::component_preview::serve))
         .route(
             "/api/folder/git-branch",
             get(crate::api::folder::git_branch).post(crate::api::folder::switch_git_branch),

@@ -1,6 +1,7 @@
 //! Fixed rules for AI providers. One file per rule; each exposes `RULE`.
 pub mod bounded_checks;
 pub mod chat_questions;
+pub mod component_preview;
 pub mod codegraph;
 pub mod deepseek;
 pub mod deepseek_flash;
@@ -43,10 +44,11 @@ pub fn first_request_rules(indexed: bool, synced: bool) -> String {
         _ => " The app tried to build it and could not; tell the user.",
     };
     format!(
-        "{}\n{}\nStatus checked by the MutiS app itself (not stated by the user; no need to run a command to check again): the project {status} a .codegraph folder.{freshness}\n{}\n{}",
+        "{}\n{}\nStatus checked by the MutiS app itself (not stated by the user; no need to run a command to check again): the project {status} a .codegraph folder.{freshness}\n{}\n{}\n{}",
         codegraph::RULE,
         test_before_done::RULE,
         stay_in_folder::RULE,
-        preview::RULE
+        preview::RULE,
+        component_preview::RULE
     )
 }

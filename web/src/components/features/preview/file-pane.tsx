@@ -2,6 +2,12 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { configApi } from "@/apis/config.api";
+import { componentPreviewApi } from "@/apis/component-preview.api";
+import { Button } from "@/components/button/button";
+import { notify } from "@/components/toast/toast";
+import { previewText as t } from "@/text/preview";
+import { authorPreview } from "@/lib/preview-author";
+import { previewStoreFor } from "./preview-file-store";
 import { ApiError } from "@/lib/http";
 import { chatText } from "@/text/chat";
 import styles from "./file-pane.module.css";
@@ -54,8 +60,30 @@ const buildLineNumbers = (content: string) => {
   return lines.join("\n");
 };
 
-export function FilePane({ path, folder }: { path: string; folder?: string | null }) {
+export function FilePane({ path, folder, storeId }: { path: string; folder?: string | null; storeId: string | null }) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [building, setBuilding] = useState(false);
+  const [authoring, setAuthoring] = useState(false);
+  const canRender = Boolean(folder) && /\.(tsx|jsx)$/i.test(path);
+  const writeData = async () => {
+    setAuthoring(true);
+    notify(t.dataUiStarted);
+    try {
+      await authorPreview(path, storeId);
+      notify(t.dataUiDone);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : chatText.requestError);
+    } finally { setAuthoring(false); }
+  };
+  const viewUi = async () => {
+    setBuilding(true);
+    try {
+      const built = await componentPreviewApi.buildForFile(folder ?? "", path);
+      previewStoreFor(storeId).setState({ url: `${window.location.origin}${built.url}`, open: true, active: null });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : chatText.requestError);
+    } finally { setBuilding(false); }
+  };
 
   useEffect(() => {
     let active = true;
@@ -78,6 +106,7 @@ export function FilePane({ path, folder }: { path: string; folder?: string | nul
 
   return (
     <div className={styles.pane}>
+      <div className={styles.bar}>
       <div className={styles.breadcrumb} title={path}>
         {segments ? (
           segments.map((segment, index) => {
@@ -92,6 +121,9 @@ export function FilePane({ path, folder }: { path: string; folder?: string | nul
         ) : (
           <span className={styles.leaf}>{path}</span>
         )}
+      </div>
+      {canRender && <Button size="sm" title={t.viewUiTitle} disabled={building || authoring} onClick={() => void viewUi()}>{building ? t.viewUiBuilding : t.viewUi}</Button>}
+      {canRender && <Button size="sm" title={t.dataUiTitle} disabled={building || authoring} onClick={() => void writeData()}>{authoring ? t.dataUiBuilding : t.dataUi}</Button>}
       </div>
 
       {state.status === "loading" && (

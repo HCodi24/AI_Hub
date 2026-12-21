@@ -3,6 +3,7 @@ pub mod attachments;
 pub mod chat;
 pub mod config;
 pub mod debate;
+mod component_preview;
 mod demo;
 #[cfg(windows)]
 pub mod desktop;

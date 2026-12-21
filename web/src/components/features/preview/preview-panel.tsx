@@ -12,6 +12,7 @@ import { useChatStore } from "@/components/features/chat/chat-store";
 import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/web-test-view/web-test-view";
 import { http, parseResponse } from "@/lib/http";
 import { previewText as t } from "@/text/preview";
+import { authorPreview } from "@/lib/preview-author";
 import { FilePane } from "./file-pane";
 import { previewStoreFor, safePreviewUrl } from "./preview-file-store";
 import { PreviewTabs } from "./preview-tabs";
@@ -230,6 +231,21 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     return () => window.removeEventListener("message", listen);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `address` follows the same url as pickerOrigin
   }, [pickerOrigin, address?.origin]);
+  // An auto-built screen that needs data asks for it from its own error box.
+  useEffect(() => {
+    const listen = (event: MessageEvent) => {
+      const data: unknown = event.data;
+      if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
+      const { type, file } = data as { type?: unknown; file?: unknown };
+      if (type !== "mutis-preview-need-data" || typeof file !== "string" || file.length > 1000 || /[\r\n`]/.test(file)) return;
+      notify(t.dataUiStarted);
+      authorPreview(file, standalone ? null : chatId)
+        .then(() => notify(t.dataUiDone))
+        .catch(error => notify(error instanceof Error ? error.message : t.invalid));
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, [standalone, chatId]);
   const pick = () => {
     const target = frame.current?.contentWindow;
     if (!target || !pickerOrigin) return;
@@ -304,7 +320,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
         </div>
           : <p className={styles.note}>{url ? t.invalid : t.empty}</p>}
       </div>
-      {active !== null && <FilePane key={active} path={active} folder={folder} />}
+      {active !== null && <FilePane key={active} path={active} folder={folder} storeId={standalone ? null : chatId} />}
     </aside>}
   </>;
 }

@@ -15,5 +15,6 @@ mod tests {
     #[test]
     fn the_rule_reaches_the_first_request() {
         assert!(crate::core::rule::first_request_rules(true, true).contains(super::RULE));
+        assert!(crate::core::rule::first_request_rules(true, true).contains(crate::core::rule::component_preview::RULE));
     }
 }

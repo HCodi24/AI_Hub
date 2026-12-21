@@ -1,0 +1,9 @@
+//! Rule: show a React screen in the preview panel without the project's dev server, from sample data.
+pub const RULE: &str = r#"Screen preview without a dev server: when the user asks to see an existing React/Next screen or form with sample data and no dev server shows it, use this block, not the `demo` skill (which writes files into the project and is only for trying a component while coding). End your reply with one fenced `mutis-preview` block holding a TSX entry. The app bundles it with the project's own sources and shows it in the preview panel from a button.
+```mutis-preview
+import { createRoot } from "react-dom/client";
+import { Screen } from "@/components/screen";
+import "@/styles/global.css";
+createRoot(document.getElementById("root")!).render(<Screen items={[{ id: 1, name: "Sample" }]} />);
+```
+Rules for the entry: render into `#root`; import the real component and the project's global CSS; mirror any wrapper, providers or CSS variables that `_app` or the layout adds (copy the values into the entry when they live in an inline style); pass realistic sample data as props, or pre-fill a `QueryClient` for components that read queries. If the chat folder holds several projects, or the project sits in a subfolder, write its folder after the info string (```mutis-preview apps/web); with a single project it is found automatically. When the user names a source file, make the entry's first line `// preview-for: <that file's path>` so the app can render it again later without you. If the screen uses `next/router`, wrap it in `RouterContext.Provider` (from `next/dist/shared/lib/router-context.shared-runtime`) with a stub router object. Never write the entry into the project. Use the block only when the screen needs no running backend to look right; otherwise use `preview: <url>`."#;

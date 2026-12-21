@@ -1,0 +1,161 @@
+use super::*;
+
+fn state() -> AppState {
+    let root = std::env::temp_dir().join(format!("mutis-component-preview-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    AppState::new(crate::config::Config::seeded(), root.join("config.json"), root.join("chats"), None, 0)
+}
+
+#[test]
+fn serves_only_the_files_a_build_produces() {
+    let names: Vec<&str> = SERVED.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["index.html", "entry.js", "entry.css"]);
+    assert!(!names.contains(&"entry.tsx"));
+}
+
+#[test]
+fn tail_keeps_the_end_of_long_output() {
+    let long = format!("{}END", "x".repeat(5000));
+    let text = tail(long.as_bytes());
+    assert!(text.ends_with("END"));
+    assert!(text.chars().count() <= 2003);
+}
+
+#[test]
+fn prune_keeps_only_the_newest_builds() {
+    let root = std::env::temp_dir().join(format!("mutis-builds-{}", uuid::Uuid::new_v4()));
+    for index in 0..KEPT_BUILDS + 3 {
+        std::fs::create_dir_all(root.join(index.to_string())).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    prune(&root);
+    let left: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().collect();
+    assert_eq!(left.len(), KEPT_BUILDS);
+    assert!(!root.join("0").exists() && root.join(format!("{}", KEPT_BUILDS + 2)).exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn build_rejects_a_missing_folder_and_an_empty_entry() {
+    let state = state();
+    let missing = build(State(state.clone()), Json(BuildRequest { folder: "Z:/does/not/exist".into(), entry: "x".into(), root: None })).await;
+    assert_eq!(missing.unwrap_err().status, StatusCode::BAD_REQUEST);
+    let empty = build(State(state), Json(BuildRequest { folder: std::env::temp_dir().to_string_lossy().into(), entry: "  ".into(), root: None })).await;
+    assert_eq!(empty.unwrap_err().status, StatusCode::BAD_REQUEST);
+}
+
+fn project(dir: &Path) {
+    std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+    std::fs::write(dir.join("package.json"), "{}").unwrap();
+}
+
+#[test]
+fn project_root_finds_the_only_project_below_the_chat_folder() {
+    let root = std::env::temp_dir().join(format!("mutis-cp-root-{}", uuid::Uuid::new_v4()));
+    project(&root.join("apps/web"));
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    let folder = project_folder(root.to_str().unwrap()).unwrap();
+    assert_eq!(project_root(&folder, None).unwrap(), folder.join("apps/web"));
+    // A named root wins, and cannot leave the chat folder.
+    project(&root.join("apps/admin"));
+    assert_eq!(project_root(&folder, Some("apps/admin")).unwrap(), folder.join("apps/admin"));
+    assert_eq!(project_root(&folder, None).unwrap_err().status, StatusCode::BAD_REQUEST);
+    assert_eq!(project_root(&folder, Some("..")).unwrap_err().status, StatusCode::BAD_REQUEST);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn project_root_uses_the_chat_folder_when_it_is_the_project_or_none_is_found() {
+    let root = std::env::temp_dir().join(format!("mutis-cp-self-{}", uuid::Uuid::new_v4()));
+    project(&root);
+    let folder = project_folder(root.to_str().unwrap()).unwrap();
+    assert_eq!(project_root(&folder, None).unwrap(), folder);
+    let empty = std::env::temp_dir().join(format!("mutis-cp-none-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&empty).unwrap();
+    let empty = project_folder(empty.to_str().unwrap()).unwrap();
+    assert_eq!(project_root(&empty, None).unwrap(), empty);
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(empty);
+}
+
+#[tokio::test]
+async fn the_saved_key_ignores_slash_style_and_case() {
+    let state = state();
+    let folder = std::env::temp_dir();
+    let a = saved_path(&state, &folder, "C:\\Repo\\src\\Page.tsx").unwrap();
+    let b = saved_path(&state, &folder, "c:/repo/src/page.tsx").unwrap();
+    assert_eq!(a, b);
+    assert_ne!(a, saved_path(&state, &folder, "c:/repo/src/other.tsx").unwrap());
+    assert_eq!(saved_path(&state, &folder, "  ").unwrap_err().status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_saved_entry_is_found_by_file_and_a_missing_one_is_404() {
+    let state = state();
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    // No saved entry and no such source file: nothing to render.
+    let missing = build_saved(State(state.clone()), Json(FileRequest { folder: folder.clone(), file: "src/a.tsx".into() })).await;
+    assert_eq!(missing.unwrap_err().status, StatusCode::NOT_FOUND);
+    let request = SaveRequest { folder: folder.clone(), file: "src/a.tsx".into(), entry: "export {}".into(), root: Some("web".into()) };
+    let _ = save_entry(State(state.clone()), Json(request)).await.unwrap();
+    let path = saved_path(&state, &project_folder(&folder).unwrap(), "SRC\\a.tsx").unwrap();
+    let saved: Saved = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!((saved.entry.as_str(), saved.root.as_deref()), ("export {}", Some("web")));
+    let empty = SaveRequest { folder, file: "src/a.tsx".into(), entry: " ".into(), root: None };
+    assert_eq!(save_entry(State(state), Json(empty)).await.unwrap_err().status, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn find_entry_takes_the_first_complete_block_and_its_root() {
+    let reply = "Đây:\n```mutis-preview apps/web\n// preview-for: a.tsx\nrender();\n```\nxong";
+    assert_eq!(author::find_entry(reply), Some(("apps/web".into(), "// preview-for: a.tsx\nrender();".into())));
+    assert_eq!(author::find_entry("```mutis-preview\nx\n```").unwrap().0, "");
+    // A longer fence inside the entry does not close it; other blocks, empty or unclosed blocks give nothing.
+    assert_eq!(author::find_entry("```mutis-preview\na\n````\nb\n```").unwrap().1, "a\n````\nb");
+    for reply in ["```tsx\nx\n```", "```mutis-preview\n\n```", "```mutis-preview\nx", "```mutis-previews\nx\n```", "không có gì"] {
+        assert_eq!(author::find_entry(reply), None, "{reply}");
+    }
+}
+
+/// Needs Node and the network (installs esbuild once).
+#[tokio::test]
+#[ignore]
+async fn a_component_file_renders_without_an_entry() {
+    let state = state();
+    let project = std::env::temp_dir().join(format!("mutis-cp-auto-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(project.join("src/components")).unwrap();
+    std::fs::create_dir_all(project.join("node_modules")).unwrap();
+    std::fs::write(project.join("package.json"), "{}").unwrap();
+    let file = project.join("src/components/hello.tsx");
+    std::fs::write(&file, "export function Hello() { return <p>xin chào</p>; }").unwrap();
+    let request = FileRequest { folder: project.to_string_lossy().into(), file: file.to_string_lossy().into() };
+    // react is not installed in this stand-in project, so the build fails on it: the error must name the import.
+    let error = build_saved(State(state), Json(request)).await.unwrap_err();
+    assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(error.message.contains("react"), "{}", error.message);
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// Needs Node and the network (installs esbuild once): run with `cargo test component_preview -- --ignored`.
+#[tokio::test]
+#[ignore]
+async fn builds_a_project_page_with_an_alias_and_serves_it() {
+    let state = state();
+    let project = std::env::temp_dir().join(format!("mutis-cp-project-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("tsconfig.json"), "{\n // comment\n \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"], }, },\n \"include\": [\"**/*.ts\"]\n}").unwrap();
+    std::fs::write(project.join("src/label.ts"), "export const label = 'hóa đơn';").unwrap();
+    // Server-only code that requires a Node built-in must not break the browser bundle.
+    std::fs::write(project.join("src/server.js"), "module.exports = typeof window === 'undefined' ? require('fs') : null;").unwrap();
+    let entry = "import { label } from '@/label';\nimport '@/server';\ndocument.getElementById('root')!.textContent = label;";
+    let Json(built) = build(State(state.clone()), Json(BuildRequest { folder: project.to_string_lossy().into(), entry: entry.into(), root: None })).await.unwrap();
+    let id = built["id"].as_str().unwrap().to_owned();
+    for file in ["index.html", "entry.js", "entry.css"] {
+        let response = serve(State(state.clone()), UrlPath((id.clone(), file.into()))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().starts_with("sandbox"));
+    }
+    let missing = serve(State(state.clone()), UrlPath((id, "entry.tsx".into()))).await;
+    assert_eq!(missing.unwrap_err().status, StatusCode::NOT_FOUND);
+    let _ = std::fs::remove_dir_all(project);
+}

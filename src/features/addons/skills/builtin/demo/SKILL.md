@@ -1,6 +1,6 @@
 ---
 name: demo
-description: Xem riêng một thành phần giao diện của dự án trong bảng xem trước MutiS bằng dữ liệu mẫu.
+description: Dựng thử một thành phần giao diện đang viết hoặc đang sửa trong bảng xem trước MutiS bằng dữ liệu mẫu. Không dùng để chỉ xem một màn hình đã có sẵn; khi đó dùng khối `mutis-preview`.
 ---
 
 # /demo

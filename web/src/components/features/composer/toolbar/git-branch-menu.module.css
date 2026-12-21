@@ -216,8 +216,6 @@
   white-space: nowrap;
 }
 .headerSummary { flex: 0 0 100%; min-width: 0; }
-.multiHeader > .repoPullBtn,
-.detailHeader > .repoPullBtn { white-space: nowrap; }
 .repoList {
   overflow-y: auto;
   max-height: min(300px, 42dvh);
@@ -328,6 +326,7 @@
   font-size: var(--font-12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-out);
 }
@@ -398,66 +397,6 @@
   font-size: var(--font-12);
 }
 .detached code { color: var(--text); font-family: var(--font-mono); font-size: var(--font-12); }
-.remoteSection {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.pullText {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.pullText strong {
-  font-size: var(--font-13);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pullText small {
-  font-size: var(--font-12);
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pushButton {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--color-muted);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.pushButton:hover:enabled,
-.pushButton:focus-visible:enabled {
-  background: color-mix(in srgb, var(--color-muted) 75%, var(--border));
-}
-.pushButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.pushButton:disabled { opacity: 0.65; cursor: progress; }
-.pushIcon { flex: none; color: var(--text); }
-.pushBadge {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--border) 65%, transparent);
-  color: var(--text);
-  font-size: var(--font-12);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 .commitButton {
   display: flex;
   align-items: center;

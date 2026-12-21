@@ -1,4 +1,9 @@
 export const previewText = {
+  viewUi: "Xem giao diện", viewUiBuilding: "Đang dựng…", viewUiTitle: "Dựng giao diện thật của file này trong khung xem trước",
+  dataUi: "Dữ liệu mẫu (AI)", dataUiTitle: "Nhờ AI chạy ngầm viết dữ liệu mẫu cho file này (không vào chat)", dataUiBuilding: "AI đang viết…",
+  dataUiStarted: "AI đang viết dữ liệu mẫu ngầm, có thể mất vài phút.", dataUiDone: "Đã dựng bằng dữ liệu mẫu do AI viết.",
+  componentTitle: "Giao diện dựng từ mã dự án", componentOpen: "Xem giao diện", componentBuilding: "Đang dựng…",
+  componentNoFolder: "Chat này chưa có thư mục dự án nên chưa dựng được.", componentDone: (ms: number) => `Đã dựng trong ${ms} ms, xem ở khung xem trước.`,
   demoFiles: (files: number, size: string) => `Demo: ${files} file · ${size}`,
   removeDemo: "Xoá demo",
   demoRemoved: (files: number) => `Đã xoá ${files} file demo`,

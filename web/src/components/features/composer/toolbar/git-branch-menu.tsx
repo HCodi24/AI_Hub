@@ -81,6 +81,12 @@ function isFastForwardable(repo: GitRepoBranch) {
   return Boolean(repo.upstream && repo.branch && repo.behind > 0 && repo.ahead === 0);
 }
 
+function repoSyncAction(repo: GitRepoBranch) {
+  if (isFastForwardable(repo)) return "pull";
+  if (!repo.branch || !repo.upstream || repo.ahead <= 0) return null;
+  return repo.behind > 0 ? "merge" : "push";
+}
+
 function patchRepoState(current: GitBranch | undefined, repoPath: string, updated: GitBranch): GitBranch {
   if (!current || !current.repos.length) return updated;
   const nextRepos = current.repos.map(entry =>
@@ -723,6 +729,52 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     ? chatText.gitBranch.checkingRemote
     : formatFetchedAt(latestMultiFetchedAt);
 
+  function renderRepoSyncButton(repo: GitRepoBranch, action: ReturnType<typeof repoSyncAction>, inList: boolean) {
+    if (!action) return null;
+    const remote = repo.remote ?? "origin";
+    const closeOnSuccess = !inList && !sideBySide;
+    const sync = {
+      pull: {
+        busy: pullingRepoPath === repo.path || pullingAll,
+        busyLabel: chatText.gitBranch.pulling,
+        label: chatText.gitBranch.pullCommitsFrom(repo.behind, remote),
+        text: inList ? repo.behind : chatText.gitBranch.pullCommits(repo.behind),
+        run: () => pullRepo(repo, closeOnSuccess),
+      },
+      merge: {
+        busy: mergingRepoPath === repo.path,
+        busyLabel: chatText.gitBranch.pullingAndMerging,
+        label: chatText.gitBranch.pullAndMergeLabel(repo.behind, repo.ahead, remote),
+        text: chatText.gitBranch.pullAndMerge,
+        run: () => mergePullRepo(repo),
+      },
+      push: {
+        busy: pushingRepoPath === repo.path,
+        busyLabel: chatText.gitBranch.pushing,
+        label: `${chatText.gitBranch.pushRemote(remote)} · ${chatText.gitBranch.pushHint(repo.ahead)}`,
+        text: inList ? repo.ahead : chatText.gitBranch.pushRemote(remote),
+        run: () => pushRepo(repo, closeOnSuccess),
+      },
+    }[action];
+    const actionLabel = sync.busy ? sync.busyLabel : sync.label;
+    const label = inList ? `${repoDisplayName(repo)}: ${actionLabel}` : actionLabel;
+    const Icon = action === "push" ? ArrowUp : ArrowDown;
+    return <button
+      type="button"
+      className={styles.repoPullBtn}
+      disabled={busy}
+      aria-busy={sync.busy}
+      aria-label={label}
+      title={label}
+      onClick={() => void sync.run()}
+    >
+      {sync.busy
+        ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
+        : <Icon size={12} aria-hidden="true" />}
+      {sync.text}
+    </button>;
+  }
+
   function renderDetailContent(repo: GitRepoBranch, showBack: boolean) {
     const branch = repo.branch || null;
     const detachedHead = repo.detachedHead || null;
@@ -732,15 +784,11 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     const behind = repo.behind;
     const dirtyCount = repo.dirtyCount;
     const remoteName = remote ?? "origin";
-    const isPullingThis = pullingRepoPath === repo.path;
-    const isMergingThis = mergingRepoPath === repo.path;
-    const isPushingThis = pushingRepoPath === repo.path;
     const isFetchingThis = fetchingRepoPath === repo.path || repo.fetching;
     const fetchedLabel = isFetchingThis ? chatText.gitBranch.checkingRemote : formatFetchedAt(repo.lastFetchedAt);
     const detailTitle = multi ? repoDisplayName(repo) : repoBranchLabel(repo);
-    const canFastForward = isFastForwardable(repo);
-    const canMergePull = Boolean(branch && upstream && ahead > 0 && behind > 0);
-    const syncSummary = canMergePull
+    const syncAction = repoSyncAction(repo);
+    const syncSummary = syncAction === "merge"
       ? `${chatText.gitBranch.behindCount(behind)} · ${chatText.gitBranch.aheadCount(ahead)}`
       : ahead > 0
         ? chatText.gitBranch.aheadCount(ahead)
@@ -777,36 +825,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
           <ChevronLeft size={15} aria-hidden="true" />
         </button>}
         <strong title={detailTitle}>{detailTitle}</strong>
-        {canFastForward && <button
-          type="button"
-          className={styles.repoPullBtn}
-          disabled={busy}
-          aria-busy={isPullingThis}
-          aria-label={chatText.gitBranch.pullCommitsFrom(behind, remoteName)}
-          title={isPullingThis ? chatText.gitBranch.pulling : chatText.gitBranch.pullHint}
-          onClick={() => void pullRepo(repo, !sideBySide)}
-        >
-          {isPullingThis
-            ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
-            : <ArrowDown size={12} aria-hidden="true" />}
-          {chatText.gitBranch.pullCommits(behind)}
-        </button>}
-        {canMergePull && <button
-          type="button"
-          className={styles.repoPullBtn}
-          disabled={busy}
-          aria-busy={isMergingThis}
-          aria-label={isMergingThis
-            ? chatText.gitBranch.pullingAndMerging
-            : chatText.gitBranch.pullAndMergeLabel(behind, ahead, remoteName)}
-          title={isMergingThis ? chatText.gitBranch.pullingAndMerging : chatText.gitBranch.pullAndMergeHint}
-          onClick={() => void mergePullRepo(repo)}
-        >
-          {isMergingThis
-            ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
-            : <ArrowDown size={12} aria-hidden="true" />}
-          {chatText.gitBranch.pullAndMerge}
-        </button>}
+        {renderRepoSyncButton(repo, syncAction, false)}
         {upstream && <button
           type="button"
           className={styles.refreshBtn}
@@ -823,17 +842,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         <span>{chatText.gitBranch.detached}</span>
         <code>{detachedHead}</code>
       </div>}
-      {upstream && <div className={styles.remoteSection}>
-        {ahead > 0 && behind === 0 && branch && <button type="button" className={styles.pushButton} disabled={busy} onClick={() => void pushRepo(repo, !sideBySide)}>
-          <ArrowUp size={15} className={styles.pushIcon} aria-hidden="true" />
-          <span className={styles.pullText}>
-            <strong>{isPushingThis ? chatText.gitBranch.pushing : chatText.gitBranch.pushRemote(remoteName)}</strong>
-            <small>{chatText.gitBranch.pushHint(ahead)}</small>
-          </span>
-          <span className={styles.pushBadge}>{ahead} ↑</span>
-        </button>}
-        <div className={styles.divider} role="separator" />
-      </div>}
+      {upstream && <div className={styles.divider} role="separator" />}
       {ci && ciTitle && <>
         <a
           className={styles.ciRow}
@@ -1003,8 +1012,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
               {repos.map(repo => {
                 const name = repoDisplayName(repo);
                 const branchText = repoBranchLabel(repo);
-                const canQuickPull = isFastForwardable(repo);
-                const isPullingThis = pullingRepoPath === repo.path || (pullingAll && canQuickPull);
+                const syncAction = repoSyncAction(repo);
                 const isSelected = showSideSubmenu && activeRepo?.path === repo.path;
                 return <div key={repo.path} className={styles.repoRow} data-selected={isSelected ? "true" : undefined}>
                   <button
@@ -1028,25 +1036,13 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
                             aria-hidden="true"
                           />
                         )}
-                        {!canQuickPull && repo.behind > 0 && <span className={styles.behindCount}>↓{repo.behind}</span>}
-                        {repo.ahead > 0 && <span className={styles.aheadCount}>↑{repo.ahead}</span>}
+                        {syncAction !== "pull" && repo.behind > 0 && <span className={styles.behindCount}>↓{repo.behind}</span>}
+                        {syncAction !== "push" && repo.ahead > 0 && <span className={styles.aheadCount}>↑{repo.ahead}</span>}
                         {repo.dirtyCount > 0 && <span className={styles.dirtyTag}>• {repo.dirtyCount}</span>}
                       </span>
                     </span>
                   </button>
-                  {canQuickPull && <button
-                    type="button"
-                    className={styles.repoPullBtn}
-                    disabled={busy}
-                    title={chatText.gitBranch.pullRepo(name)}
-                    aria-label={`${chatText.gitBranch.pullRepo(name)} (${chatText.gitBranch.behindCount(repo.behind)})`}
-                    onClick={() => void pullRepo(repo, false)}
-                  >
-                    {isPullingThis
-                      ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
-                      : <ArrowDown size={12} aria-hidden="true" />}
-                    <span>{repo.behind}</span>
-                  </button>}
+                  {renderRepoSyncButton(repo, syncAction, true)}
                   <span className={styles.repoChevronWrap} aria-hidden="true">
                     <ChevronRight size={14} className={styles.repoChevron} />
                   </span>
