@@ -31,6 +31,8 @@ export const chatText = {
   deleteChat: "Xóa chat", deletingChat: "Đang xóa…", cancelDelete: "Hủy",
   chatMenu: "Tùy chọn phiên chat",
   chatRunning: "Phiên đang chạy",
+  chatFinishedUnread: "Đã xong · Chưa xem",
+  chatFailedUnread: "Có lỗi · Chưa xem",
   updateApp: (version: string) => `Cập nhật MutiS lên v${version}`,
   updatingApp: "Đang cài bản cập nhật…",
   ramUsage: (used: string, total: string) => `RAM ${used} / ${total} GB`,

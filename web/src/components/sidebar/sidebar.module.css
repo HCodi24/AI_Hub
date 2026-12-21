@@ -96,10 +96,13 @@
   .selectStatus { grid-row: 2; }
 }
 .chatStatus { display: flex; align-items: center; flex: 0 0 auto; margin-inline: 2px 10px; }
-.chatRunning { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: chatRunningPulse 2s ease-in-out infinite; }
+.chatStatusDot { width: 7px; height: 7px; border-radius: 50%; }
+.chatStatusDot[data-state="running"] { background: var(--color-warning); animation: chatRunningPulse 2s ease-in-out infinite; }
+.chatStatusDot[data-state="finished"] { background: var(--green); }
+.chatStatusDot[data-state="failed"] { background: var(--danger); }
 @keyframes chatRunningPulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) {
-  .chatRunning { animation: none; }
+  .chatStatusDot[data-state="running"] { animation: none; }
 }
 .deleteDialog { width: min(468px, calc(100vw - 32px)); padding: 20px 24px; }
 .deleteDialog > header { gap: 12px; margin-bottom: 12px; }

@@ -51,7 +51,10 @@ export async function startDebate(request: string, onStarted?: () => void) {
     controllers.delete(temp);
     controllers.delete(currentId);
     chatControllers.delete(chatId);
-    chatStoreFor(chatId)?.setState({ streaming: false });
-    releaseRunningChat(chatId);
+    const store = chatStoreFor(chatId);
+    store?.setState({ streaming: false });
+    const stopped = controller.signal.aborted || live.record.status === "stopped";
+    const failed = store?.getState().error || live.record.error || live.record.status === "error";
+    releaseRunningChat(chatId, stopped ? "stopped" : failed ? "failed" : "finished");
   }
 }

@@ -39,6 +39,7 @@ function stopCheckers(cards: LiveChecker[]): LiveChecker[] {
   return cards.map(card => card.state === "running" ? { ...card, state: "stopped" } : card);
 }
 export type QueuedMessage = { text: string; attachments: ChatAttachmentInput[] };
+type ChatOutcome = "finished" | "failed";
 type ChatState = {
   id: string; messages: ChatMessage[]; settings: Settings; streaming: boolean; drawer: boolean;
   status: StreamData; error: string; initialized: boolean;
@@ -46,6 +47,7 @@ type ChatState = {
   draftChatId: string;
   draftText: string;
   runningChats: ChatSummary[];
+  unseenChatOutcomes: { id: string; outcome: ChatOutcome }[];
   /** Live task board of the current MutiS run. Archived snapshots live on assistant messages. */
   tasks: TaskRow[];
   /** Live Tester checks, keyed by the checker's own id and independent of messages, status and tasks. */
@@ -122,12 +124,16 @@ export function forgetActiveChat(id: string) {
   try {
     if (localStorage.getItem(ACTIVE_CHAT_KEY) === id) localStorage.removeItem(ACTIVE_CHAT_KEY);
   } catch { /* Storage unavailable. */ }
+  useChatStore.setState(state => ({
+    unseenChatOutcomes: state.unseenChatOutcomes.filter(chat => chat.id !== id),
+  }));
 }
 const parkedChats = new Map<string, StoreApi<ChatState>>();
 
 const createChatState: StateCreator<ChatState> = (set, get) => ({
   id: "", messages: [], settings: defaults, streaming: false, drawer: false, status: {}, error: "", initialized: false, selection: 0, runningChats: [], tasks: [], checkers: [], queue: [], denied: null, approval: null,
   draftChatId: "", draftText: "", retryingIndex: null,
+  unseenChatOutcomes: [],
   setDraftText: (draftText) => set(state => {
     writeComposerDraft(state.draftChatId, draftText);
     return { draftText };
@@ -169,6 +175,7 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
       };
       saveModelSelection(chat.id, settings);
       return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1,
+        unseenChatOutcomes: state.unseenChatOutcomes.filter(item => item.id !== chat.id),
         draftChatId: chat.id, draftText: readComposerDraft(chat.id), retryingIndex: null };
     });
   },
@@ -304,9 +311,14 @@ export function trackRunningChat(id: string) {
   });
 }
 
-export function releaseRunningChat(id: string) {
-  parkedChats.delete(id);
-  useChatStore.setState(state => ({ runningChats: state.runningChats.filter(chat => chat.id !== id) }));
+export function releaseRunningChat(id: string, outcome: ChatOutcome | "stopped") {
+  if (!parkedChats.delete(id)) return;
+  useChatStore.setState(state => ({
+    runningChats: state.runningChats.filter(chat => chat.id !== id),
+    unseenChatOutcomes: state.id === id || outcome === "stopped"
+      ? state.unseenChatOutcomes
+      : [...state.unseenChatOutcomes.filter(chat => chat.id !== id), { id, outcome }],
+  }));
 }
 
 export function hasRunningChat(id?: string) {

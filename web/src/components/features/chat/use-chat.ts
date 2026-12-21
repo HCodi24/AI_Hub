@@ -57,7 +57,7 @@ export function useChat() {
     const settings = state.settings;
     const mutis = settings.provider_id === "mutis";
     if (!mutis && (!settings.provider_id || !settings.model.trim())) {
-      if (queuedChatId) releaseRunningChat(queuedChatId);
+      if (queuedChatId) releaseRunningChat(queuedChatId, "failed");
       store.setState({ error: chatText.selectRequired }); companionReact("error"); return false;
     }
     const source = config.data?.providers.find(item => item.id === settings.provider_id);
@@ -133,7 +133,11 @@ export function useChat() {
     const retryFailed = retryFrom !== undefined && finished?.messages.at(-1)?.error;
     const next = finished?.error || retryFailed ? undefined : finished?.dequeue();
     if (next) await sendMessage(next.text, next.attachments, id);
-    else releaseRunningChat(id);
+    else {
+      const error = finished?.error || finished?.messages.at(-1)?.error;
+      const stopped = controller.signal.aborted || error === chatText.stopped;
+      releaseRunningChat(id, stopped ? "stopped" : error ? "failed" : "finished");
+    }
     return true;
   }
   async function stop() {

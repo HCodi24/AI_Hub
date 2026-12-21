@@ -24,7 +24,7 @@ const storeModule = loadSource("components/features/chat/chat-store.ts", {
   "@/lib/recent-folders": recentFolders,
   "../preview/preview-file-store": { clearChatPreview() {}, openReplyPreview() {}, saveDraftPreview() {} },
 });
-const { canChangeDraftFolder, failedTurnIndex, useChatStore, trackRunningChat, releaseRunningChat, restoreRunningChat } = storeModule;
+const { canChangeDraftFolder, chatStoreFor, failedTurnIndex, forgetActiveChat, useChatStore, trackRunningChat, releaseRunningChat, restoreRunningChat } = storeModule;
 
 function memoryStorage() {
   const values = new Map();
@@ -59,11 +59,59 @@ test("drafts follow chat selection and survive an attachment's temporary ID", ()
   store().setDraftText("Bản nháp khác");
   assert.equal(restoreRunningChat(first.id), true);
   assert.equal(store().draftText, "Bản nháp mới có đính kèm");
-  releaseRunningChat(first.id);
+  releaseRunningChat(first.id, "finished");
   store().reset();
   assert.equal(store().draftText, "");
   store().load(second);
   assert.equal(store().draftText, "Bản nháp khác");
+});
+
+test("marks background runs as finished until the chat opens or is removed", () => {
+  const store = useChatStore.getState;
+  const record = id => schema.ChatRecordSchema.parse({ id, title: "", folder: "", updated_at: 0, provider_id: "", model: "", messages: [] });
+  const first = record("00000000-0000-4000-8000-000000000011");
+  const second = record("00000000-0000-4000-8000-000000000012");
+  const viewed = record("00000000-0000-4000-8000-000000000013");
+
+  store().load(first);
+  store().begin("First request");
+  trackRunningChat(first.id);
+  store().load(second);
+  store().begin("Second request");
+  trackRunningChat(second.id);
+  store().load(viewed);
+
+  chatStoreFor(first.id).getState().finish();
+  assert.deepEqual(store().unseenChatOutcomes, []);
+  releaseRunningChat(first.id, "finished");
+  releaseRunningChat(first.id, "failed");
+  assert.deepEqual(store().unseenChatOutcomes, [{ id: first.id, outcome: "finished" }]);
+  assert.deepEqual(store().runningChats.map(chat => chat.id), [second.id]);
+  chatStoreFor(second.id).getState().finish("Request failed");
+  releaseRunningChat(second.id, "failed");
+  assert.deepEqual(store().unseenChatOutcomes, [
+    { id: first.id, outcome: "finished" },
+    { id: second.id, outcome: "failed" },
+  ]);
+
+  store().load(first);
+  assert.deepEqual(store().unseenChatOutcomes, [{ id: second.id, outcome: "failed" }]);
+  forgetActiveChat(second.id);
+  assert.deepEqual(store().unseenChatOutcomes, []);
+
+  store().begin("Visible request");
+  trackRunningChat(first.id);
+  store().finish();
+  releaseRunningChat(first.id, "finished");
+  assert.deepEqual(store().unseenChatOutcomes, []);
+  assert.deepEqual(store().runningChats, []);
+
+  store().begin("Stopped request");
+  trackRunningChat(first.id);
+  store().load(viewed);
+  chatStoreFor(first.id).getState().finish(text.chatText.stopped);
+  releaseRunningChat(first.id, "stopped");
+  assert.deepEqual(store().unseenChatOutcomes, []);
 });
 
 test("clears submitted text without removing a newer draft", () => {
@@ -172,7 +220,7 @@ test("retries only the latest failed turn in the same chat with its original att
   const store = useChatStore.getState;
   store().load(record);
   store().setDraftText("Keep draft");
-  const { retryTurn } = useChat();
+  const { retryTurn, send } = useChat();
   assert.equal(failedTurnIndex(store()), 2);
   assert.equal(retryTurn(id, 0), undefined);
   assert.equal(retryTurn("other-chat", 2), undefined);
@@ -200,5 +248,10 @@ test("retries only the latest failed turn in the same chat with its original att
   assert.equal(failedTurnIndex(store()), -1);
   assert.equal(retryTurn(id, 2), undefined);
   assert.equal(store().draftText, "Keep draft");
+  const background = send("Background request", true);
   store().reset();
+  reply("error", { text: "Background stream failed" });
+  await background;
+  assert.deepEqual(store().unseenChatOutcomes, [{ id, outcome: "failed" }]);
+  forgetActiveChat(id);
 });

@@ -95,6 +95,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const [restored, setRestored] = useState(false);
   const running = useCardStore(s => s.running);
   const runningChats = useChatStore(s => s.runningChats);
+  const unseenChatOutcomes = useChatStore(s => s.unseenChatOutcomes);
   const update = useUpdateStore(s => s.update);
   const installing = useUpdateStore(s => s.installing);
   const updateBusy = streaming || Boolean(running) || runningChats.length > 0;
@@ -102,6 +103,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     ? installing ? chatText.updatingApp : updateBusy ? settingsText.update.busy : chatText.updateApp(update.version)
     : null;
   const runningChatIds = new Set(runningChats.map(chat => chat.id));
+  const chatOutcomes = new Map(unseenChatOutcomes.map(chat => [chat.id, chat.outcome]));
   const settingsFolder = useChatStore(s => s.settings.folder);
   const [treeOpen, setTreeOpen] = useState(false);
   const [chatMenu, setChatMenu] = useState<{ chatId: string; x: number; y: number } | null>(null);
@@ -402,6 +404,11 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
               {open && items.length > 0 && <div className={styles.groupItems}>
                 {items.map((chat) => {
                   const isRunning = runningChatIds.has(chat.id);
+                  const dotState = isRunning ? "running" : chatOutcomes.get(chat.id);
+                  const chatStatus = dotState === "running" ? chatText.chatRunning
+                    : dotState === "finished" ? chatText.chatFinishedUnread
+                    : dotState === "failed" ? chatText.chatFailedUnread : "";
+                  const title = chat.title || chatText.newChat;
                   return <div key={chat.id} className={styles.chatRow} data-active={chat.id === id || undefined} data-selected={selecting && selected.has(chat.id) || undefined} onContextMenu={event => {
                     event.preventDefault();
                     if (selecting) return;
@@ -411,11 +418,13 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
                     setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
                   }}>
                     {selecting && <input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={isRunning || deleting}
-                      aria-label={chat.title || chatText.newChat} onChange={() => toggleSelected(chat.id)} />}
-                    <button className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined} title={chat.title || chatText.newChat}
-                      onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{chat.title || chatText.newChat}</span></button>
-                    {isRunning && <div className={styles.chatStatus}>
-                      <span className={styles.chatRunning} role="img" aria-label={chatText.chatRunning} />
+                      aria-label={title} onChange={() => toggleSelected(chat.id)} />}
+                    <button className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined}
+                      aria-label={chatStatus ? `${title}, ${chatStatus}` : undefined}
+                      title={chatStatus ? `${title}\n${chatStatus}` : title}
+                      onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{title}</span></button>
+                    {chatStatus && <div className={styles.chatStatus} aria-hidden="true">
+                      <span className={styles.chatStatusDot} data-state={dotState} />
                     </div>}
                   </div>;
                 })}
