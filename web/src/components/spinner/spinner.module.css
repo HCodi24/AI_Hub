@@ -5,6 +5,11 @@
   padding: var(--space-4);
 }
 
+.inline {
+  display: inline-flex;
+  flex: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

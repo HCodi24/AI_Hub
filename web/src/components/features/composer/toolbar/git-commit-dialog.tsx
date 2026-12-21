@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
 import { parseDiff } from "@/components/features/chat/file_changes/diff-panel";
+import { Spinner } from "@/components/spinner/spinner";
 import { notify } from "@/components/toast/toast";
 import { chatText } from "@/text/chat";
 import styles from "./git-commit-dialog.module.css";
@@ -666,9 +667,10 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
             size="sm"
             variant="secondary"
             disabled={!canSubmit}
+            aria-busy={submitting === "commit"}
             onClick={() => void submitCommit(false)}
           >
-            <GitCommitHorizontal size={15} aria-hidden="true" />
+            {submitting === "commit" ? <Spinner inline /> : <GitCommitHorizontal size={15} aria-hidden="true" />}
             <span>
               {submitting === "commit"
                 ? chatText.gitBranch.commitDialog.committing
@@ -679,10 +681,11 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
             size="sm"
             variant="primary"
             disabled={!canSubmit || !canPush}
+            aria-busy={submitting === "push"}
             title={pushDisabledReason}
             onClick={() => void submitCommit(true)}
           >
-            <ArrowUp size={15} aria-hidden="true" />
+            {submitting === "push" ? <Spinner inline /> : <ArrowUp size={15} aria-hidden="true" />}
             <span>
               {submitting === "push"
                 ? chatText.gitBranch.commitDialog.committingAndPushing
