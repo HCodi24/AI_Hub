@@ -23,6 +23,8 @@ const GitBranchFieldsSchema = z.object({
   ahead: z.number().int().nonnegative().default(0),
   behind: z.number().int().nonnegative().default(0),
   dirtyCount: z.number().int().nonnegative().default(0),
+  hasConflicts: z.boolean().default(false),
+  mergeState: z.enum(["none", "pending", "ready"]).default("none"),
   lastFetchedAt: z.number().int().nullable().default(null),
   fetching: z.boolean().default(false),
   ci: GitCiStatusSchema.nullable().default(null),
@@ -141,6 +143,13 @@ export const gitBranchApi = {
   },
   async push(folder: string) {
     const response = await http.request("/folder/git-branch/push", {
+      method: "POST",
+      body: JSON.stringify({ path: folder }),
+    });
+    return parseResponse(GitBranchSchema, await response.json());
+  },
+  async continueMerge(folder: string) {
+    const response = await http.request("/folder/git-branch/merge/continue", {
       method: "POST",
       body: JSON.stringify({ path: folder }),
     });

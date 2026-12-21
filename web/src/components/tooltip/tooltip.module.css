@@ -23,6 +23,7 @@
 
 .tooltip:popover-open { display: grid; }
 .tooltip:not([data-positioned]) { visibility: hidden; }
+.tooltip [hidden] { display: none; }
 
 .tooltip[data-rich="true"] {
   gap: 0;

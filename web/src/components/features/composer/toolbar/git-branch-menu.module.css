@@ -325,6 +325,7 @@
   color: var(--accent);
   font-size: var(--font-12);
   font-weight: 600;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
@@ -336,6 +337,14 @@
 }
 .repoPullBtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .repoPullBtn:disabled { opacity: 0.6; cursor: progress; }
+.repoPullBtn[data-conflict="true"] {
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+  color: var(--danger);
+}
+.repoPullBtn[data-conflict="true"]:hover:enabled,
+.repoPullBtn[data-conflict="true"]:focus-visible:enabled {
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
+}
 .detailHeader {
   display: flex;
   align-items: center;

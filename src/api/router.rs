@@ -196,6 +196,10 @@ pub fn router(state: AppState) -> Router {
             post(crate::api::folder::pull_git_branch),
         )
         .route(
+            "/api/folder/git-branch/merge/continue",
+            post(crate::api::folder::continue_git_merge),
+        )
+        .route(
             "/api/folder/git-branch/push",
             post(crate::api::folder::push_git_branch),
         )

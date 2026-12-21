@@ -1,6 +1,7 @@
 use super::git_branch::{
     branch_json, format_network_error, format_pull_error, git_branch_info_in_dir,
-    git_network_output, is_inside_work_tree, record_fetch_done, valid_workdir, PathRequest,
+    git_network_output, is_conflict_status, is_inside_work_tree, record_fetch_done, valid_workdir,
+    PathRequest,
 };
 use super::git_ci::trigger_ci_refresh;
 use crate::api::{ApiError, ApiResult};
@@ -542,7 +543,7 @@ fn classify_status(x: char, y: char) -> &'static str {
     if x == '?' && y == '?' {
         return "untracked";
     }
-    if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+    if is_conflict_status(x, y) {
         return "conflict";
     }
     if x == 'R' || y == 'R' || x == 'C' || y == 'C' {

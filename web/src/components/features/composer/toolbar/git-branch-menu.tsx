@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, GitCommitHorizontal, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, GitCommitHorizontal, GitMerge, RefreshCw } from "lucide-react";
 import { gitBranchApi, type GitBranch, type GitRepoBranch } from "@/apis/git-branch.api";
 import { notify } from "@/components/toast/toast";
 import type { TooltipRow, TooltipStat } from "@/components/tooltip/tooltip-layer";
@@ -11,6 +11,8 @@ import styles from "./git-branch-menu.module.css";
 
 type Props = {
   folder: string;
+  chatBusy: boolean;
+  onResolveConflicts: (text: string) => Promise<boolean> | undefined;
 };
 
 const SEARCH_THRESHOLD = 6;
@@ -78,10 +80,13 @@ function repoBranchLabel(repo: GitRepoBranch) {
 }
 
 function isFastForwardable(repo: GitRepoBranch) {
-  return Boolean(repo.upstream && repo.branch && repo.behind > 0 && repo.ahead === 0);
+  return Boolean(!repo.hasConflicts && repo.mergeState === "none" && repo.upstream && repo.branch && repo.behind > 0 && repo.ahead === 0);
 }
 
 function repoSyncAction(repo: GitRepoBranch) {
+  if (repo.hasConflicts) return "resolve";
+  if (repo.mergeState === "ready") return "continueMerge";
+  if (repo.mergeState === "pending") return null;
   if (isFastForwardable(repo)) return "pull";
   if (!repo.branch || !repo.upstream || repo.ahead <= 0) return null;
   return repo.behind > 0 ? "merge" : "push";
@@ -101,6 +106,8 @@ function patchRepoState(current: GitBranch | undefined, repoPath: string, update
           ahead: updated.ahead,
           behind: updated.behind,
           dirtyCount: updated.dirtyCount,
+          hasConflicts: updated.hasConflicts,
+          mergeState: updated.mergeState,
           lastFetchedAt: updated.lastFetchedAt,
           fetching: updated.fetching,
           ci: updated.ci,
@@ -120,6 +127,8 @@ function patchRepoState(current: GitBranch | undefined, repoPath: string, update
           ahead: updated.ahead,
           behind: updated.behind,
           dirtyCount: updated.dirtyCount,
+          hasConflicts: updated.hasConflicts,
+          mergeState: updated.mergeState,
           lastFetchedAt: updated.lastFetchedAt,
           fetching: updated.fetching,
           ci: updated.ci,
@@ -129,7 +138,7 @@ function patchRepoState(current: GitBranch | undefined, repoPath: string, update
   };
 }
 
-export function GitBranchMenu({ folder }: Props) {
+export function GitBranchMenu({ folder, chatBusy, onResolveConflicts }: Props) {
   const query = useQuery({
     queryKey: ["git-branch", folder],
     queryFn: ({ signal }) => gitBranchApi.get(folder, signal),
@@ -164,6 +173,8 @@ export function GitBranchMenu({ folder }: Props) {
         ahead: data.ahead,
         behind: data.behind,
         dirtyCount: data.dirtyCount,
+        hasConflicts: data.hasConflicts,
+        mergeState: data.mergeState,
         lastFetchedAt: data.lastFetchedAt,
         fetching: data.fetching,
         ci: data.ci,
@@ -198,7 +209,8 @@ export function GitBranchMenu({ folder }: Props) {
     return <GitMissingMenu key={folder} onRecheck={recheckMissingGit} rechecking={query.isFetching} />;
   }
 
-  return <GitBranchMenuContent key={folder} rootFolder={folder} repos={repos} onRefresh={refresh} />;
+  return <GitBranchMenuContent key={folder} rootFolder={folder} repos={repos} onRefresh={refresh}
+    chatBusy={chatBusy} onResolveConflicts={onResolveConflicts} />;
 }
 
 function GitMissingMenu({ onRecheck, rechecking }: {
@@ -275,11 +287,11 @@ function GitMissingMenu({ onRecheck, rechecking }: {
   </details>;
 }
 
-function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
+function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolveConflicts }: {
   rootFolder: string;
   repos: GitRepoBranch[];
   onRefresh: () => void;
-}) {
+} & Pick<Props, "chatBusy" | "onResolveConflicts">) {
   const queryClient = useQueryClient();
   const popup = useRef<HTMLDetailsElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -297,6 +309,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
   const [fetchingRepoPath, setFetchingRepoPath] = useState<string | null>(null);
   const [fetchingAll, setFetchingAll] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [resolvingRepoPath, setResolvingRepoPath] = useState<string | null>(null);
 
   const multi = repos.length > 1;
   const sideBySide = multi && canSideBySide;
@@ -427,6 +440,34 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     notify(copied ? chatText.gitBranch.copied : chatText.gitBranch.copyFailed);
   }
 
+  async function resolveConflicts(repo: GitRepoBranch) {
+    if (busy || chatBusy || resolvingRepoPath) return;
+    setResolvingRepoPath(repo.path);
+    setActionError(null);
+    try {
+      const { files, truncated } = await gitBranchApi.status(repo.path);
+      const conflictingPaths = files.filter(file => file.status === "conflict").map(file => file.path);
+      if (!conflictingPaths.length && !truncated) {
+        notify(chatText.gitBranch.noConflicts);
+        return;
+      }
+      const request = onResolveConflicts(chatText.gitBranch.resolveConflictRequest(repo.path, conflictingPaths, truncated));
+      if (!request) {
+        notify(chatText.gitBranch.resolveConflictUnavailable);
+        return;
+      }
+      closeMenu();
+      if (!await request) notify(chatText.gitBranch.resolveConflictUnavailable);
+    } catch (error: unknown) {
+      const message = error instanceof Error && error.message ? error.message : chatText.gitBranch.resolveConflictFailed;
+      setActionError(message);
+      notify(message);
+    } finally {
+      setResolvingRepoPath(null);
+      onRefresh();
+    }
+  }
+
   async function switchBranch(repo: GitRepoBranch, target: string) {
     if (busy) return;
     if (target === repo.branch) {
@@ -471,18 +512,24 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     }
   }
 
-  async function mergePullRepo(repo: GitRepoBranch) {
+  async function mergeRepo(repo: GitRepoBranch, action: "merge" | "continueMerge") {
+    const continuing = action === "continueMerge";
     const branch = repo.branch;
-    if (busy || !branch) return;
+    if (busy || (continuing ? chatBusy || resolvingRepoPath !== null : !branch)) return;
     setMergingRepoPath(repo.path);
     setActionError(null);
     try {
-      const updated = await gitBranchApi.pull(repo.path, branch);
+      const updated = continuing
+        ? await gitBranchApi.continueMerge(repo.path)
+        : await gitBranchApi.pull(repo.path, branch ?? undefined);
       queryClient.setQueryData<GitBranch>(["git-branch", rootFolder], current => patchRepoState(current, repo.path, updated));
-      const targetName = updated.branch ?? branch;
-      notify(multi ? `${repoDisplayName(repo)}: ${chatText.gitBranch.merged(targetName)}` : chatText.gitBranch.merged(targetName));
+      const message = continuing
+        ? chatText.gitBranch.mergeCompleted
+        : chatText.gitBranch.merged(updated.branch ?? branch ?? repoBranchLabel(repo));
+      notify(multi ? `${repoDisplayName(repo)}: ${message}` : message);
     } catch (error: unknown) {
-      const message = error instanceof Error && error.message ? error.message : chatText.gitBranch.mergeFailed;
+      const fallback = continuing ? chatText.gitBranch.continueMergeFailed : chatText.gitBranch.mergeFailed;
+      const message = error instanceof Error && error.message ? error.message : fallback;
       const prefixed = multi ? `${repoDisplayName(repo)}: ${message}` : message;
       setActionError(prefixed);
       notify(prefixed);
@@ -733,7 +780,15 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     if (!action) return null;
     const remote = repo.remote ?? "origin";
     const closeOnSuccess = !inList && !sideBySide;
+    const resolving = resolvingRepoPath === repo.path;
     const sync = {
+      resolve: {
+        busy: resolving,
+        busyLabel: chatText.gitBranch.resolvingConflicts,
+        label: chatText.gitBranch.resolveConflictLabel(repoDisplayName(repo)),
+        text: resolving ? chatText.gitBranch.resolvingConflicts : chatText.gitBranch.resolveConflicts,
+        run: () => resolveConflicts(repo),
+      },
       pull: {
         busy: pullingRepoPath === repo.path || pullingAll,
         busyLabel: chatText.gitBranch.pulling,
@@ -746,7 +801,14 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         busyLabel: chatText.gitBranch.pullingAndMerging,
         label: chatText.gitBranch.pullAndMergeLabel(repo.behind, repo.ahead, remote),
         text: chatText.gitBranch.pullAndMerge,
-        run: () => mergePullRepo(repo),
+        run: () => mergeRepo(repo, "merge"),
+      },
+      continueMerge: {
+        busy: mergingRepoPath === repo.path,
+        busyLabel: chatText.gitBranch.continuingMerge,
+        label: chatText.gitBranch.continueMerge,
+        text: chatText.gitBranch.continueMerge,
+        run: () => mergeRepo(repo, "continueMerge"),
       },
       push: {
         busy: pushingRepoPath === repo.path,
@@ -757,12 +819,15 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
       },
     }[action];
     const actionLabel = sync.busy ? sync.busyLabel : sync.label;
-    const label = inList ? `${repoDisplayName(repo)}: ${actionLabel}` : actionLabel;
-    const Icon = action === "push" ? ArrowUp : ArrowDown;
+    const resolvingAction = action === "resolve";
+    const label = inList && !resolvingAction ? `${repoDisplayName(repo)}: ${actionLabel}` : actionLabel;
+    const waitsForChat = resolvingAction || action === "continueMerge";
+    const Icon = resolvingAction ? AlertTriangle : action === "continueMerge" ? GitMerge : action === "push" ? ArrowUp : ArrowDown;
     return <button
       type="button"
       className={styles.repoPullBtn}
-      disabled={busy}
+      data-conflict={resolvingAction ? "true" : undefined}
+      disabled={busy || (waitsForChat && (chatBusy || resolvingRepoPath !== null))}
       aria-busy={sync.busy}
       aria-label={label}
       title={label}
@@ -795,7 +860,11 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         : behind > 0
           ? remoteName
           : chatText.gitBranch.synced(remoteName);
-    const remoteSummary = fetchedLabel ? `${syncSummary} · ${fetchedLabel}` : syncSummary;
+    const remoteSummary = repo.hasConflicts
+      ? chatText.gitBranch.unresolvedConflicts
+      : repo.mergeState !== "none" ? chatText.gitBranch.mergePending
+        : fetchedLabel ? `${syncSummary} · ${fetchedLabel}` : syncSummary;
+    const showSummary = Boolean(upstream || repo.hasConflicts || repo.mergeState !== "none");
 
     const ci = repo.ci;
     const failureStep = ci?.state === "failure" ? ci.failureStep : null;
@@ -809,10 +878,10 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
     const ciAction = failureStep ? chatText.gitBranch.ci.openStepLog : chatText.gitBranch.ci.openRun;
 
     return <>
-      {(multi || upstream) && <div
+      {(multi || showSummary) && <div
         className={styles.detailHeader}
         data-with-back={showBack ? "true" : undefined}
-        data-with-remote={upstream ? "true" : undefined}
+        data-with-remote={showSummary ? "true" : undefined}
       >
         {showBack && <button
           type="button"
@@ -836,13 +905,13 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh }: {
         >
           <RefreshCw size={14} className={isFetchingThis ? styles.spin : undefined} aria-hidden="true" />
         </button>}
-        {upstream && <small className={styles.headerSummary} title={remoteSummary}>{remoteSummary}</small>}
+        {showSummary && <small className={styles.headerSummary} title={remoteSummary}>{remoteSummary}</small>}
       </div>}
       {detachedHead && <div className={styles.detached}>
         <span>{chatText.gitBranch.detached}</span>
         <code>{detachedHead}</code>
       </div>}
-      {upstream && <div className={styles.divider} role="separator" />}
+      {showSummary && <div className={styles.divider} role="separator" />}
       {ci && ciTitle && <>
         <a
           className={styles.ciRow}

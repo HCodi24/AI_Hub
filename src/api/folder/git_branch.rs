@@ -3,7 +3,7 @@ use crate::api::{ApiError, ApiResult};
 use crate::core::process::{configure_hidden, git_output, run_with_timeout};
 use axum::{http::StatusCode, Json};
 use futures_util::future::join_all;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -28,6 +28,15 @@ struct FetchEntry {
 
 static FETCH_STATE: OnceLock<Mutex<HashMap<PathBuf, FetchEntry>>> = OnceLock::new();
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum GitMergeState {
+    #[default]
+    None,
+    Pending,
+    Ready,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct GitBranchInfo {
     pub(super) branch: Option<String>,
@@ -38,6 +47,8 @@ pub(super) struct GitBranchInfo {
     pub(super) ahead: u32,
     pub(super) behind: u32,
     pub(super) dirty_count: u32,
+    pub(super) has_conflicts: bool,
+    merge_state: GitMergeState,
     pub(super) last_fetched_at: Option<u64>,
     pub(super) fetching: bool,
     pub(super) ci: Option<GitCiStatus>,
@@ -87,6 +98,8 @@ fn repo_entry_json(entry: &RepoBranchEntry) -> Value {
         "ahead": entry.info.ahead,
         "behind": entry.info.behind,
         "dirtyCount": entry.info.dirty_count,
+        "hasConflicts": entry.info.has_conflicts,
+        "mergeState": entry.info.merge_state,
         "lastFetchedAt": entry.info.last_fetched_at,
         "fetching": entry.info.fetching,
         "ci": entry.info.ci,
@@ -111,6 +124,8 @@ fn branch_json_with_status(
         "ahead": info.ahead,
         "behind": info.behind,
         "dirtyCount": info.dirty_count,
+        "hasConflicts": info.has_conflicts,
+        "mergeState": info.merge_state,
         "lastFetchedAt": info.last_fetched_at,
         "fetching": info.fetching,
         "ci": info.ci,
@@ -279,6 +294,8 @@ async fn discover_repos_with_probe(
             ahead: entry.info.ahead,
             behind: entry.info.behind,
             dirty_count: entry.info.dirty_count,
+            has_conflicts: entry.info.has_conflicts,
+            merge_state: entry.info.merge_state,
             last_fetched_at: entry.info.last_fetched_at,
             fetching: entry.info.fetching,
             ci: entry.info.ci.clone(),
@@ -326,6 +343,11 @@ pub(crate) async fn pull_git_branch(
         Some(branch) => merge_pull_branch_in_worktree(&body.path, branch).await?,
         None => pull_branch_in_worktree(&body.path).await?,
     };
+    Ok(Json(branch_json(info, &[])))
+}
+
+pub(crate) async fn continue_git_merge(Json(body): Json<PathRequest>) -> ApiResult<Json<Value>> {
+    let info = continue_merge_in_worktree(&body.path).await?;
     Ok(Json(branch_json(info, &[])))
 }
 
@@ -552,8 +574,14 @@ async fn git_branch_info(path: &str) -> GitBranchInfo {
     git_branch_info_in_dir(&dir).await
 }
 
-fn count_porcelain_entries(stdout: &[u8]) -> u32 {
+/// Shared XY conflict detection with the Commit box status classification.
+pub(super) fn is_conflict_status(x: char, y: char) -> bool {
+    x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D')
+}
+
+fn parse_porcelain_summary(stdout: &[u8]) -> (u32, bool) {
     let mut count = 0u32;
+    let mut has_conflicts = false;
     let mut parts = stdout.split(|b| *b == 0);
     while let Some(entry) = parts.next() {
         if entry.len() < 3 {
@@ -565,27 +593,40 @@ fn count_porcelain_entries(stdout: &[u8]) -> u32 {
             // Porcelain v1 -z puts the original path in the next NUL-delimited field.
             let _ = parts.next();
         }
+        if is_conflict_status(x, y) {
+            has_conflicts = true;
+        }
         count = count.saturating_add(1);
     }
-    count
+    (count, has_conflicts)
 }
 
-async fn dirty_entry_count(dir: &Path) -> Option<u32> {
+async fn worktree_status_summary(dir: &Path) -> Option<(u32, bool)> {
     let output = git_output(dir, &["status", "--porcelain=v1", "-z"])
         .await
         .ok()?;
     if !output.status.success() {
         return None;
     }
-    Some(count_porcelain_entries(&output.stdout))
+    Some(parse_porcelain_summary(&output.stdout))
 }
 
-async fn count_dirty_entries(dir: &Path) -> u32 {
-    dirty_entry_count(dir).await.unwrap_or(0)
+async fn dirty_entry_count(dir: &Path) -> Option<u32> {
+    worktree_status_summary(dir).await.map(|(count, _)| count)
 }
 
 pub(super) async fn git_branch_info_in_dir(dir: &Path) -> GitBranchInfo {
-    let (mut branches, dirty_count) = tokio::join!(list_local_branches(dir), count_dirty_entries(dir));
+    let (mut branches, status, merging) = tokio::join!(
+        list_local_branches(dir),
+        worktree_status_summary(dir),
+        merge_in_progress(dir)
+    );
+    let merge_state = match (merging, status) {
+        (Some(true), Some((_, false))) => GitMergeState::Ready,
+        (Some(true), _) => GitMergeState::Pending,
+        _ => GitMergeState::None,
+    };
+    let (dirty_count, has_conflicts) = status.unwrap_or((0, false));
     let (fetching, last_fetched_at) = fetch_state_for(dir);
 
     // symbolic-ref also works before the first commit, when HEAD points to an unborn branch.
@@ -609,6 +650,8 @@ pub(super) async fn git_branch_info_in_dir(dir: &Path) -> GitBranchInfo {
                         ahead,
                         behind,
                         dirty_count,
+                        has_conflicts,
+                        merge_state,
                         last_fetched_at,
                         fetching,
                         ci,
@@ -630,6 +673,8 @@ pub(super) async fn git_branch_info_in_dir(dir: &Path) -> GitBranchInfo {
                             ahead: 0,
                             behind: 0,
                             dirty_count,
+                            has_conflicts,
+                            merge_state,
                             last_fetched_at,
                             fetching,
                             ci: None,
@@ -876,6 +921,77 @@ async fn merge_in_progress(dir: &Path) -> Option<bool> {
         Ok(output) if output.status.code() == Some(1) => Some(false),
         _ => None,
     }
+}
+
+async fn continue_merge_in_worktree(path: &str) -> ApiResult<GitBranchInfo> {
+    let Some(dir) = valid_workdir(path) else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Thư mục không hợp lệ.",
+        ));
+    };
+    if !is_inside_work_tree(&dir).await {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Thư mục không thuộc kho Git.",
+        ));
+    }
+    match merge_in_progress(&dir).await {
+        Some(true) => {}
+        Some(false) => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Repo này không có phiên merge đang chờ.",
+            ));
+        }
+        None => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Không thể xác minh trạng thái merge. Hãy kiểm tra thủ công.",
+            ));
+        }
+    }
+    match worktree_status_summary(&dir).await {
+        Some((_, false)) => {}
+        Some((_, true)) => return Err(merge_pending_error()),
+        None => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Không thể xác minh tình trạng xung đột. Hãy kiểm tra thủ công.",
+            ));
+        }
+    }
+
+    // Accept the existing merge message without opening an editor.
+    let mut command = Command::new("git");
+    command
+        .args(["merge", "--continue"])
+        .current_dir(&dir)
+        .env("GIT_EDITOR", "true")
+        .stdin(Stdio::null());
+    configure_hidden(&mut command);
+    let output = run_with_timeout(&mut command, PULL_TIMEOUT)
+        .await
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                ApiError::new(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Không thể tiếp tục merge: quá thời gian chờ Git.",
+                )
+            } else {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Không chạy được git: {error}"),
+                )
+            }
+        })?;
+    if !output.status.success() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format_merge_error(&output.stderr),
+        ));
+    }
+    Ok(git_branch_info_in_dir(&dir).await)
 }
 
 async fn merge_pull_branch_in_worktree(path: &str, merge_branch: &str) -> ApiResult<GitBranchInfo> {
@@ -1467,6 +1583,8 @@ mod tests {
                 "ahead": 0,
                 "behind": 0,
                 "dirtyCount": 0,
+                "hasConflicts": false,
+                "mergeState": "none",
                 "lastFetchedAt": null,
                 "fetching": false,
                 "ci": null,
@@ -1482,6 +1600,8 @@ mod tests {
                     "ahead": 0,
                     "behind": 0,
                     "dirtyCount": 0,
+                    "hasConflicts": false,
+                    "mergeState": "none",
                     "lastFetchedAt": null,
                     "fetching": false,
                     "ci": null,
@@ -1800,6 +1920,125 @@ mod tests {
         git(&fixture.local, &["merge", "--abort"]);
         assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
         assert_eq!(git(&fixture.local, &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn reports_has_conflicts_for_diverged_branch_until_merge_abort() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+
+        commit_file(&fixture.seed, "file.txt", "remote-edit");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "file.txt", "local-edit");
+
+        // Diverged branches before merging: no conflict in the worktree yet.
+        let before = fetch_branch_in_worktree(&fixture.local.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(before.ahead, 1);
+        assert_eq!(before.behind, 1);
+        assert_eq!(before.dirty_count, 0);
+        assert!(!before.has_conflicts);
+
+        // The merge stops on a UU file; the same status run reports the conflict.
+        let err = merge_pull_branch_in_worktree(&fixture.local.to_string_lossy(), "main")
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        let status = git(&fixture.local, &["status", "--porcelain"]);
+        assert!(status.contains("UU file.txt"), "status: {status}");
+
+        let conflicted = git_branch_info(&fixture.local.to_string_lossy()).await;
+        assert!(conflicted.has_conflicts);
+        assert_eq!(conflicted.dirty_count, 1);
+
+        // Root and per-repo responses both expose the flag.
+        let (top, repos, _) = discover_repos_in_dir(&fixture.local, false).await;
+        assert!(top.has_conflicts);
+        assert_eq!(top.dirty_count, 1);
+        assert_eq!(repos.len(), 1);
+        assert!(repos[0].info.has_conflicts);
+        let payload = branch_json(top, &repos);
+        assert_eq!(payload["hasConflicts"], Value::Bool(true));
+        assert_eq!(payload["dirtyCount"], json!(1));
+        assert_eq!(payload["repos"][0]["hasConflicts"], Value::Bool(true));
+        assert_eq!(payload["repos"][0]["dirtyCount"], json!(1));
+
+        // Aborting the merge clears the conflict flag again.
+        git(&fixture.local, &["merge", "--abort"]);
+        let after = git_branch_info(&fixture.local.to_string_lossy()).await;
+        assert!(!after.has_conflicts);
+        assert_eq!(after.merge_state, GitMergeState::None);
+        assert_eq!(after.dirty_count, 0);
+    }
+
+    #[tokio::test]
+    async fn continues_only_a_resolved_merge_and_leaves_other_files_untouched() {
+        let root = TempRoot::new();
+        let fixture = init_remote_fixture(&root.0);
+        let path = fixture.local.to_string_lossy().into_owned();
+        let request = || Json(PathRequest { path: path.clone() });
+
+        commit_file(&fixture.seed, "file.txt", "remote-edit");
+        git(&fixture.seed, &["push", "-q", "origin", "main"]);
+        commit_file(&fixture.local, "file.txt", "local-edit");
+        let local_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let remote_head = git(&fixture.bare, &["rev-parse", "refs/heads/main"]);
+        merge_pull_branch_in_worktree(&path, "main")
+            .await
+            .unwrap_err();
+
+        let blocked = git_branch_info(&path).await;
+        assert!(blocked.has_conflicts);
+        assert_eq!(blocked.merge_state, GitMergeState::Pending);
+        let err = continue_git_merge(request()).await.unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), local_head);
+
+        std::fs::write(fixture.local.join("file.txt"), "resolved\n").unwrap();
+        git(&fixture.local, &["add", "--", "file.txt"]);
+        std::fs::write(fixture.local.join("draft.txt"), "keep this untracked\n").unwrap();
+        let (top, repos, _) = discover_repos_in_dir(&fixture.local, false).await;
+        let ready = branch_json(top, &repos);
+        assert_eq!(ready["hasConflicts"], json!(false));
+        assert_eq!(ready["mergeState"], json!("ready"));
+        assert_eq!(ready["repos"][0]["mergeState"], json!("ready"));
+
+        let Json(completed) = continue_git_merge(request()).await.unwrap();
+        assert_eq!(completed["mergeState"], json!("none"));
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD^1"]), local_head);
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD^2"]), remote_head);
+        assert_eq!(git(&fixture.local, &["show", "HEAD:file.txt"]), "resolved");
+        assert_eq!(git(&fixture.local, &["status", "--porcelain"]), "?? draft.txt");
+        assert_eq!(git(&fixture.bare, &["rev-parse", "refs/heads/main"]), remote_head);
+        assert_eq!(merge_in_progress(&fixture.local).await, Some(false));
+
+        let merge_head = git(&fixture.local, &["rev-parse", "HEAD"]);
+        let err = continue_git_merge(request()).await.unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert_eq!(git(&fixture.local, &["rev-parse", "HEAD"]), merge_head);
+    }
+
+    #[test]
+    fn porcelain_summary_counts_entries_and_detects_conflicts() {
+        assert_eq!(parse_porcelain_summary(b""), (0, false));
+
+        // Rename/copy entries carry the original path in the next NUL field; it is not counted.
+        assert_eq!(
+            parse_porcelain_summary(b"R  new.txt\0old.txt\0 M dirty.txt\0"),
+            (2, false)
+        );
+
+        // Conflict codes match classify_status in the Commit box.
+        for code in ["UU", "AA", "DD", "AU", "UA", "DU", "UD"] {
+            let raw = format!("{code} conflict.txt\0");
+            assert_eq!(
+                parse_porcelain_summary(raw.as_bytes()),
+                (1, true),
+                "code {code}"
+            );
+        }
+        assert_eq!(parse_porcelain_summary(b"?? untracked.txt\0"), (1, false));
     }
 
     #[tokio::test]

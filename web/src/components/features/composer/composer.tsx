@@ -64,6 +64,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
   const [debate, setDebate] = useState(false);
   const running = useCardStore(s => s.running);
   const chatId = useChatStore(s => s.id);
+  const chatSelection = useChatStore(s => s.selection);
   const folder = useChatStore(s => s.settings.folder);
   const folderEditable = useChatStore(canChangeDraftFolder);
   const queue = useChatStore(s => s.queue);
@@ -291,6 +292,13 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     };
   }, [addFiles, dropTarget]);
   const canSend = Boolean(value.trim()) || attachments.length > 0 || previewSelections.length > 0;
+  function sendGitConflictRequest(text: string) {
+    const current = useChatStore.getState();
+    if (current.selection !== chatSelection || current.settings.folder !== folder || current.streaming ||
+        pending.current || useCardStore.getState().running) return;
+    return send(text, true);
+  }
+
   async function submit() {
     if (pending.current || importing.current || Boolean(running) || !canSend) return;
     pending.current = true;
@@ -450,7 +458,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
           <Folder size={16} aria-hidden="true" />
           <span>{folderLabel}</span>
         </span>}
-        {folder && <GitBranchMenu folder={folder} />}
+        {folder && <GitBranchMenu folder={folder} chatBusy={streaming || Boolean(running)} onResolveConflicts={sendGitConflictRequest} />}
       </>} />
     </div>
     {(uploading || dragging) && <p className={styles.fileHint} role="status">{uploading ? chatText.importingFiles : chatText.dropFiles}</p>}
