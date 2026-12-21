@@ -43,6 +43,8 @@ pub(super) async fn open(
     // `untrusted`: Codex asks the app before running a command, and the gate declines paths outside the folder.
     let mut gate = Gate::new(folder, request.messages.iter().filter(|m| m.role == "user").map(|m| m.content.as_str()));
     gate.allow(&home.join("plugins/cache"));
+    // The context tells the AI to read MutiS's own skill index here, so the gate must let it.
+    if let Ok(data) = crate::core::paths::data_dir(config_path) { gate.allow(&data.join("builtin-skills")); }
     let params = json!({"cwd":request.folder,"model":request.model,"approvalPolicy":"untrusted","sandbox":sandbox,
         "developerInstructions":context,"selectedCapabilityRoots":[],"config":{"mcp_servers":mcp}});
     let mut resumed = native_id.is_some();
