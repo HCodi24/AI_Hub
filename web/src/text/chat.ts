@@ -183,6 +183,7 @@ export const chatText = {
     dirtyCount: (count: number) => `${count} thay đổi`,
     uncommittedCount: (count: number) => `${count} thay đổi chưa commit`,
     openCommit: "Commit…",
+    commitRepo: (name: string) => `Commit trong ${name}`,
     openHistory: "Lịch sử commit…",
     ci: {
       running: "Actions đang chạy",

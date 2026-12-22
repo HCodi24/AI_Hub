@@ -1111,6 +1111,17 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
                       </span>
                     </span>
                   </button>
+                  {repo.dirtyCount > 0 && <button
+                    type="button"
+                    className={styles.repoPullBtn}
+                    disabled={busy}
+                    aria-label={chatText.gitBranch.commitRepo(name)}
+                    title={chatText.gitBranch.commitRepo(name)}
+                    onClick={() => openCommitDialog(repo, "changes")}
+                  >
+                    {!syncAction && <GitCommitHorizontal size={12} aria-hidden="true" />}
+                    {chatText.gitBranch.openCommit}
+                  </button>}
                   {renderRepoSyncButton(repo, syncAction, true)}
                   <span className={styles.repoChevronWrap} aria-hidden="true">
                     <ChevronRight size={14} className={styles.repoChevron} />
