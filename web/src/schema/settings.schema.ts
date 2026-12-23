@@ -23,7 +23,7 @@ export const FullConfigSchema = z.object({
   antigravity: z.object({ project_skills: z.boolean().default(false), project_instructions: z.boolean().default(false) }).default({}),
   chat_idle_timeout_minutes: z.number().default(10), thread_token_budget: z.number().default(150000), api_thread_token_budget: z.number().default(400000), approval_wait_seconds: z.number().default(120), planner_provider_id: z.string().default(""),
   planner_model: z.string().default(""), memory: MemoryConfigSchema.default({}), mcp_servers: z.array(McpServerSchema).default([]), pets: z.record(z.string(), z.string()).default({}), pets_enabled: z.boolean().default(true),
-  codegraph_enabled: z.boolean().default(true), claude_usage_api: z.boolean().default(true),
+  codegraph_enabled: z.boolean().default(true), claude_usage_api: z.boolean().default(true), chat_diagrams: z.boolean().default(true),
   model_prices: z.record(z.object({ input: z.number(), output: z.number(), cache: z.number() })).default({}),
 }).passthrough();
 export const ConnectionTestSchema = z.object({

@@ -38,7 +38,7 @@ export function AiMessageText({ content, streaming, hideQuestion = false, chatId
   if (!text && entries.length === 0) return null;
   return (
     <>
-      {text ? <MarkdownView onOpenFile={openFile} onRunCommand={streaming ? undefined : runCommand} source={text} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} /> : null}
+      {text ? <MarkdownView diagrams={!streaming} onOpenFile={openFile} onRunCommand={streaming ? undefined : runCommand} source={text} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} /> : null}
       {entries.map(({ entry, root }, index) => <ComponentPreviewCard key={index} entry={entry} root={root} folder={folder} chatId={chatId} />)}
     </>
   );

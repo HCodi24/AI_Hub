@@ -270,6 +270,7 @@ export const settingsText = {
     pricesHint: "Dùng để ước tính chi phí trong bảng Token của chat. Điền Vào và Ra thì model mới có giá; để trống ô Cache thì tính bằng giá Vào. Model để trống không hiện chi phí. Chưa gồm Task Units của nhà cung cấp.",
     pricesEmpty: "Chưa có model API nào. Thêm nguồn API ở tab Nhà cung cấp.",
     priceFields: { input: "Vào", output: "Ra", cache: "Cache" } as Record<"input" | "output" | "cache", string>,
+    chatDiagrams: "AI tự vẽ bảng và sơ đồ khi giúp dễ hiểu hơn (tốn thêm một ít token mỗi lượt)",
     claudeUsageApi: "Lấy hạn mức Claude từ Anthropic bằng đăng nhập của Claude Code (hiện ngay khi mở app; tắt thì chỉ cập nhật sau mỗi lượt chat)",
     approvalWait: "Chờ bạn cho phép lệnh ghi (giây, 10–3600); hết giờ mà chưa trả lời thì lệnh bị từ chối",
     memory: "Bộ nhớ dự án", memoryEnabled: "Bật bộ nhớ dự án", memoryScopes: "Số scope đưa vào prompt (1–10)",

@@ -7,4 +7,5 @@
 .attachmentMenu > button[aria-pressed="true"] { color: var(--accent); background: var(--green-bg); }
 .attachments[data-debate="true"] > summary { color: var(--accent); }
 .debateCheck { margin-left: auto; flex: none; }
+.sendActions { display: flex; gap: var(--space-1); }
 .sendButton.sendButton { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; }

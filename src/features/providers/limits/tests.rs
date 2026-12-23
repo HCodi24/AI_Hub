@@ -195,3 +195,11 @@ fn only_known_windows_with_room_thaw_a_frozen_source() {
     assert!(!super::has_room(&[window(None, "allowed")]), "placeholder windows prove nothing");
     assert!(!super::has_room(&[]));
 }
+
+#[test]
+fn claude_warns_only_when_the_request_is_not_plainly_allowed() {
+    let warn = |status: &str| super::claude_limit_warning(&json!({ "status": status, "resetsAt": 1_798_039_200_u64 }));
+    assert_eq!(warn("allowed"), None);
+    assert!(warn("allowed_warning").is_some_and(|text| text.contains("reset sau")));
+    assert!(warn("rejected").is_some());
+}

@@ -292,3 +292,12 @@ fn the_task_list_rule_goes_in_front_of_the_latest_user_message() {
     assert!(provider_request.messages[2].content.starts_with("- For a request that takes three or more steps"));
     assert!(provider_request.messages[2].content.ends_with("second"));
 }
+
+#[test]
+fn the_diagram_rule_goes_in_front_of_the_latest_user_message() {
+    let mut turn = request(json!([{"role":"user","content":"first"},{"role":"user","content":"second"}]));
+    super::rules::add_diagram_rule(&mut turn);
+    assert_eq!(turn.messages[0].content, "first");
+    assert!(turn.messages[1].content.starts_with(crate::core::rule::diagrams::RULE));
+    assert!(turn.messages[1].content.ends_with("second"));
+}

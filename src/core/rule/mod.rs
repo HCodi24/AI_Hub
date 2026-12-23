@@ -5,6 +5,7 @@ pub mod component_preview;
 pub mod codegraph;
 pub mod deepseek;
 pub mod deepseek_flash;
+pub mod diagrams;
 pub mod english_rules;
 pub mod keep_features;
 pub mod mutis_checker;

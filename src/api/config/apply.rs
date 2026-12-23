@@ -38,6 +38,9 @@ pub(super) fn apply(config: &mut Config, input: ConfigInput) {
     if let Some(on) = input.claude_usage_api {
         config.claude_usage_api = on;
     }
+    if let Some(on) = input.chat_diagrams {
+        config.chat_diagrams = on;
+    }
     if let Some(minutes) = input.chat_idle_timeout_minutes {
         config.chat_idle_timeout_minutes = minutes;
     }

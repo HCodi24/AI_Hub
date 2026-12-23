@@ -77,7 +77,8 @@ impl ClaudeParser {
             });
         }
         match event_type {
-            "system" => {}
+            // tool_progress is a heartbeat of a long tool call; the call already has its own line.
+            "system" | "tool_progress" => {}
             "user" => {
                 if self.permission != Permission::Full && !self.denial_hint_seen {
                     let denied = value["message"]["content"]

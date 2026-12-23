@@ -91,6 +91,7 @@ impl Config {
             pets_enabled: true,
             codegraph_enabled: true,
             claude_usage_api: true,
+            chat_diagrams: true,
         }
     }
 }

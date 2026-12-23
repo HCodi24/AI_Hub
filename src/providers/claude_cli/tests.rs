@@ -213,6 +213,12 @@ mod separator_tests {
     }
 
     #[test]
+    fn a_tool_progress_heartbeat_adds_no_line() {
+        let events = ClaudeParser::default().parse(r#"{"type":"tool_progress","elapsed_time_seconds":30}"#);
+        assert!(events.is_empty());
+    }
+
+    #[test]
     fn a_skill_run_shows_as_its_own_line() {
         let mut parser = ClaudeParser::default();
         let mut shown = String::new();

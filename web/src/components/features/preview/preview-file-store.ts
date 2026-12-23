@@ -92,5 +92,9 @@ export function safePreviewUrl(value: string): string | null {
 
 export function openReplyPreview(id: string, reply: string) {
   const target = /^preview:\s*(\S+)\s*$/im.exec(reply)?.[1];
-  if (target && safePreviewUrl(target)) previewStoreFor(id).setState({ url: target, open: true });
+  if (!target || !safePreviewUrl(target)) return;
+  // A reply opens the panel once per chat: a saved open state means the user has already seen it, so a closed panel stays closed.
+  let seen = false;
+  try { seen = localStorage.getItem(openKey(id)) !== null; } catch { /* Storage unavailable. */ }
+  previewStoreFor(id).setState(seen ? { url: target } : { url: target, open: true });
 }

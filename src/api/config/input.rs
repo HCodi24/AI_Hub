@@ -23,6 +23,8 @@ pub(crate) struct ConfigInput {
     #[serde(default)]
     pub(super) claude_usage_api: Option<bool>,
     #[serde(default)]
+    pub(super) chat_diagrams: Option<bool>,
+    #[serde(default)]
     pub(super) memory: Option<crate::features::memory::MemoryConfig>,
     // Optional on purpose: a partial update (e.g. the UI saving only the working folder) must NOT reset
     // settings it did not send. Only fields that are present are applied.

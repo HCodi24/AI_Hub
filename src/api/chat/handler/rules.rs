@@ -107,6 +107,13 @@ pub(super) fn add_task_rule(request: &mut ProviderRequest) {
     }
 }
 
+/// Every turn, while the setting is on.
+pub(super) fn add_diagram_rule(request: &mut ProviderRequest) {
+    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
+        message.content = format!("{}\n\n{}", crate::core::rule::diagrams::RULE, message.content);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_rules(
     provider_request: &mut ProviderRequest,
@@ -121,6 +128,9 @@ pub(super) async fn apply_rules(
 ) {
     if !is_plan_task {
         add_question_rules(provider_request);
+        if state.config.read().await.chat_diagrams {
+            add_diagram_rule(provider_request);
+        }
         if !is_mutis {
             add_task_rule(provider_request);
         }

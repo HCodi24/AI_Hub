@@ -165,9 +165,20 @@ export function TooltipLayer() {
     let active: { element: Element; text: string; addedLabel: boolean } | undefined;
     let timer: number | undefined;
     const isDisabled = (element: Element) => element.hasAttribute("data-tooltip-disabled");
-    const observer = new MutationObserver(() => {
+    const observer = new MutationObserver(records => {
       if (!active) return;
-      if (!active.element.isConnected || isDisabled(active.element)) hide();
+      const { element } = active;
+      if (!element.isConnected || isDisabled(element)) { hide(); return; }
+      // A live anchor changes its content while hovered: take the new text and redraw in place.
+      if (!element.hasAttribute("data-tooltip-live") || !records.some(record => record.target === element
+        && (record.attributeName === "data-tooltip-rows" || (record.attributeName === "title" && element.hasAttribute("title"))))) return;
+      const text = element.getAttribute("title");
+      if (text) {
+        active.text = text;
+        element.setAttribute("data-tooltip-text", text);
+        element.removeAttribute("title");
+      }
+      if (timer === undefined) show();
     });
 
     const clearTimer = () => {
@@ -290,7 +301,7 @@ export function TooltipLayer() {
       element.setAttribute("data-tooltip-text", text);
       element.removeAttribute("title");
       if (addedLabel) element.setAttribute("aria-label", text);
-      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tooltip-disabled"] });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tooltip-disabled", "data-tooltip-rows", "title"] });
       if (immediate) show();
       else timer = window.setTimeout(show, DELAY);
     };
@@ -313,6 +324,12 @@ export function TooltipLayer() {
     const onFocusOut = (event: FocusEvent) => {
       if (event.target === active?.element) hide();
     };
+    // Right-clicking a live anchor switches its content, so its tooltip stays open.
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button === 2 && event.target instanceof Node && active?.element.hasAttribute("data-tooltip-live")
+        && active.element.contains(event.target)) return;
+      hide();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") hide();
     };
@@ -321,7 +338,7 @@ export function TooltipLayer() {
     document.addEventListener("pointerout", onPointerOut, true);
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("focusout", onFocusOut, true);
-    document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
@@ -330,7 +347,7 @@ export function TooltipLayer() {
       document.removeEventListener("pointerout", onPointerOut, true);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("focusout", onFocusOut, true);
-      document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);

@@ -30,3 +30,4 @@
 .markdown :global(.hljs-addition), .markdown :global(.hljs-bullet) { color: var(--green); }
 .markdown :global(.hljs-comment), .markdown :global(.hljs-quote) { color: var(--muted); font-style: italic; }
 .markdown :global(.hljs-emphasis) { font-style: italic; } .markdown :global(.hljs-strong) { font-weight: 700; }
+.diagram { overflow-x: auto; text-align: center; margin: var(--space-3) 0 var(--space-2); }

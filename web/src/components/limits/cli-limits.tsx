@@ -16,6 +16,7 @@ export function CliLimits({ providerId, name, kind }: { providerId: string; name
   const popup = useRef<HTMLDetailsElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [span, setSpan] = useState<"5h" | "Weekly">("5h");
   const query = useQuery({
     queryKey: ["cli-limits", providerId],
     queryFn: async ({ signal }) => parseResponse(LimitsSchema, await http.get(`/providers/${encodeURIComponent(providerId)}/limits`, signal)),
@@ -58,11 +59,15 @@ export function CliLimits({ providerId, name, kind }: { providerId: string; name
     : kind === "antigravity_cli" ? "Antigravity" : name;
   const limitTitle = `Hạn mức ${providerName}`;
   const summaryLabel = `${limitTitle}: ${statusLabel}`;
-  const isCodex = kind === "codex_cli";
-  const progressPercent = percent != null && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null;
-  const tooltipRows: TooltipRow[] | null = !open && isCodex && !rejected && progressPercent != null
+  // Codex and Claude hover text covers one window (right-click switches); the ring still shows the fullest one.
+  const hasSpans = kind === "codex_cli" || kind === "claude_cli";
+  const shown = current.find(w => t.limitWindowLabels[w.label as keyof typeof t.limitWindowLabels] === span);
+  const progressPercent = shown?.used_percent ?? null;
+  const hoverText = !hasSpans || rejected ? statusLabel
+    : `${span}: ${progressPercent != null ? t.limitUsed(Math.round(progressPercent)) : shown?.status === "allowed_warning" ? t.limitWarning : t.limitUnknown}`;
+  const tooltipRows: TooltipRow[] | null = !open && hasSpans && !rejected && progressPercent != null
     ? [{
-        label: t.limitUsedLabel,
+        label: span,
         stats: [{ text: `${Math.round(progressPercent)}%`, tone: "mono" }],
         progress: progressPercent,
       }]
@@ -70,7 +75,7 @@ export function CliLimits({ providerId, name, kind }: { providerId: string; name
   const tooltipRowsJson = tooltipRows ? JSON.stringify(tooltipRows) : undefined;
   const updatedTime = query.data?.updated_at == null ? null : new Date(query.data.updated_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return <details ref={popup} className={limitStyles.limits} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary aria-label={summaryLabel} title={open ? undefined : statusLabel} data-tooltip-title={open ? undefined : limitTitle} data-tooltip-rows={tooltipRowsJson} data-tooltip-disabled={open ? "true" : undefined}>
+    <summary onContextMenu={hasSpans ? event => { event.preventDefault(); setSpan(value => value === "5h" ? "Weekly" : "5h"); } : undefined} aria-label={summaryLabel} title={open ? undefined : hoverText} data-tooltip-title={open ? undefined : limitTitle} data-tooltip-rows={tooltipRowsJson} data-tooltip-live={hasSpans ? "true" : undefined} data-tooltip-disabled={open ? "true" : undefined}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" className={limitStyles.limitRing} data-state={state} data-stale={stale ? "true" : undefined}>
         <circle cx="12" cy="12" r="9" className={limitStyles.limitTrack} />
         {(percent != null || rejected) && <circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray={`${rejected ? 100 : percent} 100`} className={limitStyles.limitProgress} />}

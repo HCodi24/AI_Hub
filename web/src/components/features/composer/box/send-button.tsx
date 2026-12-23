@@ -10,13 +10,14 @@ type Props = {
 };
 
 export function SendButton({ streaming, disabled, onStop }: Props) {
-  return streaming ? (
-    <Button className={styles.sendButton} variant="primary" onClick={onStop} aria-label={chatText.stop} title={chatText.stop}>
+  // During a run the send button queues the message; it appears once there is something to send.
+  const label = streaming ? chatText.sendQueued : chatText.send;
+  return <div className={styles.sendActions}>
+    {streaming && <Button className={styles.sendButton} variant="primary" onClick={onStop} aria-label={chatText.stop} title={chatText.stop}>
       <Square size={18} aria-hidden="true" />
-    </Button>
-  ) : (
-    <Button className={styles.sendButton} variant="primary" type="submit" disabled={disabled} aria-label={chatText.send} title={chatText.send}>
+    </Button>}
+    {(!streaming || !disabled) && <Button className={styles.sendButton} variant="primary" type="submit" disabled={disabled} aria-label={label} title={label}>
       <ArrowUp size={20} aria-hidden="true" />
-    </Button>
-  );
+    </Button>}
+  </div>;
 }

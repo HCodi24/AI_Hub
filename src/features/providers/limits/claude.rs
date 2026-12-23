@@ -35,16 +35,20 @@ pub(crate) fn claude_limit_warning(info: &Value) -> Option<String> {
         .get("resetsAt")
         .filter(|value| !value.is_null())
         .or_else(|| info.get("resets_at").filter(|value| !value.is_null()));
-    if matches!(status.to_ascii_lowercase().as_str(), "allowed" | "ok") && reset.is_none() {
+    // An allowed request always carries its reset time, so that alone is no warning.
+    if matches!(status.to_ascii_lowercase().as_str(), "allowed" | "ok") {
         return None;
     }
     Some(match reset {
         Some(time) => {
-            let time = time
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| time.to_string());
-            format!("Claude đang gần/chạm giới hạn lượt dùng — reset lúc {time}")
+            let time = match time.as_u64() {
+                Some(at) => {
+                    let minutes = at.saturating_sub(now_secs()).div_ceil(60);
+                    format!("reset sau {} giờ {} phút", minutes / 60, minutes % 60)
+                }
+                None => format!("reset lúc {}", time.as_str().map(str::to_owned).unwrap_or_else(|| time.to_string())),
+            };
+            format!("Claude đang gần/chạm giới hạn lượt dùng — {time}")
         }
         None => "Claude đang gần/chạm giới hạn lượt dùng".to_owned(),
     })

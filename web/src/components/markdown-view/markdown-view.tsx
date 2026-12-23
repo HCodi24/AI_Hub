@@ -3,6 +3,7 @@ import { markdownHtml, highlight, LOCAL_IMAGE_API, LOCAL_FILE_LINK } from "@/lib
 import { extractRunnableCommand } from "@/lib/runnable-command";
 import { skillHighlightParts } from "@/lib/skill-tokens";
 import { chatText } from "@/text/chat";
+import { renderDiagrams } from "./diagrams";
 import styles from "./markdown-view.module.css";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -42,7 +43,7 @@ function createActionIcon(kind: "play" | "copy" | "check"): SVGSVGElement {
   return svg;
 }
 
-export function MarkdownView({ source, skills, imageBase, onOpenFile, onRunCommand }: { source: string; skills?: ReadonlySet<string>; imageBase?: string; onOpenFile?: (path: string) => void; onRunCommand?: (command: string) => void }) {
+export function MarkdownView({ source, skills, imageBase, diagrams = false, onOpenFile, onRunCommand }: { source: string; skills?: ReadonlySet<string>; imageBase?: string; diagrams?: boolean; onOpenFile?: (path: string) => void; onRunCommand?: (command: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const runRef = useRef(onRunCommand);
   runRef.current = onRunCommand;
@@ -151,10 +152,12 @@ export function MarkdownView({ source, skills, imageBase, onOpenFile, onRunComma
       actions.append(button);
       header.append(label, actions); code.parentElement?.before(header);
     }
+    const stopDiagrams = diagrams ? renderDiagrams(root.current) : undefined;
     return () => {
+      stopDiagrams?.();
       for (const id of timers) window.clearTimeout(id);
     };
-  }, [source, skills, imageBase, canRun]);
+  }, [source, skills, imageBase, canRun, diagrams]);
   return <div ref={root} className={styles.markdown} onClick={(event) => {
     const href = (event.target as Element).closest("a")?.getAttribute("href");
     if (!href?.startsWith(LOCAL_FILE_LINK)) return;

@@ -85,6 +85,9 @@ pub struct Config {
     /// chat; off = only the limit events the CLI prints during a run.
     #[serde(default = "default_true")]
     pub claude_usage_api: bool,
+    /// Each chat turn tells the AI to illustrate with tables and mermaid diagrams when that explains better than prose.
+    #[serde(default = "default_true")]
+    pub chat_diagrams: bool,
 }
 
 fn default_true() -> bool {
