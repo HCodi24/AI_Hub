@@ -31,6 +31,7 @@ pub(crate) fn interaction(permission: Permission) -> cli_support::Interact {
         // Asking again per call would interrupt every test step.
         if LOOK_ONLY.contains(&tool) || tool.starts_with("mcp__desktop__") || tool.starts_with("mcp__codegraph__")
             || tool.starts_with("mcp__playwright__") || tool.starts_with("mcp__docsift__")
+            || crate::config::is_cad_function(tool)
         {
             return Some(cli_support::Reaction::Reply(permission_reply(&id, true, &input)));
         }

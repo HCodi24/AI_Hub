@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Blocks, Boxes, Hammer, Keyboard, LayoutDashboard, Palette, PawPrint, Puzzle, SlidersHorizontal, Users, Volume2 } from "lucide-react";
+import { Blocks, Boxes, Hammer, Keyboard, LayoutDashboard, Palette, PawPrint, Plug, Puzzle, SlidersHorizontal, Users, Volume2 } from "lucide-react";
 import { PetsSection } from "@/components/features/settings/pet/sprite/pets-section";
 import { Dialog } from "@/components/dialog/dialog";
 import { ScrollArea } from "@/components/scroll-area";
@@ -11,6 +11,7 @@ import { chatSoundEnabled, chatSoundVolume, playChatSound, setChatSoundEnabled, 
 import { settingsText as t } from "@/text/settings";
 import { AddonsTab } from "./addons";
 import { AppearanceTab } from "./appearance";
+import { AppsTab } from "./apps-tab";
 import { UpdateSection } from "./update-section";
 import { DesktopBuild } from "./desktop-build";
 import { ExtensionsTab } from "./extensions-tab";
@@ -24,7 +25,7 @@ const TABS = [
   { id: "appearance", icon: Palette },
   { id: "shortcuts", icon: Keyboard },
   { id: "sound", icon: Volume2 }, { id: "mutis", icon: Users },
-  { id: "addons", icon: Puzzle }, { id: "extensions", icon: Blocks }, { id: "pets", icon: PawPrint }, { id: "dev", icon: Hammer },
+  { id: "addons", icon: Puzzle }, { id: "apps", icon: Plug }, { id: "extensions", icon: Blocks }, { id: "pets", icon: PawPrint }, { id: "dev", icon: Hammer },
   { id: "dashboard", icon: LayoutDashboard },
 ] as const;
 export type TabId = typeof TABS[number]["id"];
@@ -65,7 +66,7 @@ export function SettingsDialog({ initialTab = "providers", folder, close, dashbo
       {tab === "appearance" && <AppearanceTab />}
       {tab === "shortcuts" && <ShortcutsTab />}
       {tab === "providers" && <ProvidersTab />}{tab === "general" && <GeneralTab taskBoardEnabled={taskBoardEnabled} onTaskBoardEnabledChange={onTaskBoardEnabledChange} />}{tab === "mutis" && <MutisTab />}
-      {tab === "addons" && <AddonsTab />}
+      {tab === "addons" && <AddonsTab />}{tab === "apps" && <AppsTab />}
       {tab === "extensions" && <ExtensionsTab folder={folder} />}{tab === "pets" && <PetsSection />}{tab === "dev" && <><UpdateSection /><DesktopBuild /></>}
       {tab === "sound" && <form className={styles.form}>
         <fieldset className={styles.group}><legend>{t.sound.title}</legend>

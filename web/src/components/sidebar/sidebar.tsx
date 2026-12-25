@@ -323,12 +323,13 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     };
   }, [drawer, setDrawer]);
   return <>
+    {/* Outside the sidebar: a narrow window hides it, and the window buttons must stay. */}
+    <WindowControls />
     {drawer && <button className={styles.backdrop} aria-label={chatText.close} onClick={() => setDrawer(false)} />}
     <aside ref={panel} data-glass="sidebar" className={cn(styles.sidebar, drawer && styles.open, collapsed && styles.collapsed)}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties} data-resizing={resizing || undefined}
       role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} aria-label={treeOpen ? chatText.projectTree : chatText.history}>
       <div data-glass="menu-labels" className={styles.menuLabels}><span>File</span><span>Edit</span><span>View</span><RamMeter /></div>
-      <WindowControls />
       <div data-glass="rail" className={styles.rail}>
         <div className={styles.collapse}><IconButton className={styles.collapseButton} aria-label={collapsed ? chatText.expandSidebar : chatText.collapseSidebar} aria-expanded={!collapsed} aria-controls="sidebar-content" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={23} /> : <PanelLeftClose size={23} />}</IconButton></div>
         <nav className={styles.railNav} aria-label={chatText.navigation}>

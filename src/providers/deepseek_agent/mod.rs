@@ -102,9 +102,10 @@ impl Provider for DeepSeekAgentProvider {
                 messages.push(newest);
             }
         }
-        // Only the explicit "mcp_agent" source may use every MCP server; the file agent gets just the document reader.
-        let docs: Vec<_> = crate::config::docs_server(&request.mcp, &request.folder).into_iter().collect();
-        let mcp_servers = if files { &docs[..] } else { &request.mcp[..] };
+        // Only the explicit "mcp_agent" source may use every MCP server; the file agent gets just the document reader and CAD.
+        let mut file_servers: Vec<_> = crate::config::docs_server(&request.mcp, &request.folder).into_iter().collect();
+        file_servers.extend(request.mcp.iter().filter(|server| crate::config::is_cad_server(&server.name)).cloned());
+        let mcp_servers = if files { &file_servers[..] } else { &request.mcp[..] };
         let mcp =
             super::mcp::McpTools::start(mcp_servers, &request.folder, can_write, &events).await;
         let mut agent_tools = AgentTools::new(

@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ChangeEvent } from "react";
-import { Check, FileEdit, FileText, FileUp, ImagePlus, Plus, Scale } from "lucide-react";
+import { Box, Check, FileEdit, FileText, FileUp, ImagePlus, Plus, Scale } from "lucide-react";
+import { systemApi } from "@/apis/system.api";
 import { Button } from "@/components/button/button";
+import { notify } from "@/components/toast/toast";
 import { chatText } from "@/text/chat";
 import { cardText } from "@/text/cards";
 import styles from "./box.module.css";
@@ -69,6 +71,10 @@ export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisable
           }
           onMemory();
         }}><FileEdit size={18} aria-hidden="true" />{chatText.memory}</Button>
+        <Button variant="ghost" type="button" onClick={() => {
+          if (attachmentMenu.current) attachmentMenu.current.open = false;
+          systemApi.openSolidcraft().catch(error => notify(error instanceof Error ? error.message : chatText.requestError));
+        }}><Box size={18} aria-hidden="true" />{chatText.openSolidcraft}</Button>
         <Button variant="ghost" type="button" aria-pressed={debate} disabled={debateDisabled} onClick={onDebate}>
           <Scale size={18} aria-hidden="true" />{cardText.debate}{debate && <Check size={16} aria-hidden="true" className={styles.debateCheck} />}
         </Button>

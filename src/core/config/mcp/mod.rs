@@ -27,6 +27,40 @@ pub const MAX_MCP_SERVERS: usize = 20;
 /// The document reader every role gets: it only reads, so it is safe for a checker or a read-only source.
 pub const DOCS_SERVER: &str = "docsift";
 
+/// The CAD servers and the tools that run without asking. Enabling a server in the app is the user's consent.
+/// SOMA's `install_packages` is left out: it downloads Python packages.
+pub const CAD_TOOLS: [(&str, &[&str]); 2] = [
+    ("soma", &["status", "new_model", "open_model", "build", "render", "screenshot", "show", "save", "soma"]),
+    ("solidcraft", &["find_commands", "call_command", "batch", "run_script", "inspect_design", "measure", "body_topology", "screenshot", "conjure_mode", "pending", "skill_reference"]),
+];
+
+pub fn is_cad_server(name: &str) -> bool {
+    CAD_TOOLS.iter().any(|(server, _)| *server == name)
+}
+
+/// Whether `mcp__<server>__<tool>` is one of [`CAD_TOOLS`].
+pub fn is_cad_function(function: &str) -> bool {
+    function.strip_prefix("mcp__").and_then(|rest| rest.split_once("__"))
+        .is_some_and(|(server, tool)| CAD_TOOLS.iter().any(|(name, tools)| *name == server && tools.contains(&tool)))
+}
+
+/// The control port the app's "Open SolidCraft" button starts the window on.
+pub const SOLIDCRAFT_PORT: u16 = 27878;
+
+pub fn solidcraft_window_open() -> bool {
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], SOLIDCRAFT_PORT));
+    std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(200)).is_ok()
+}
+
+/// With that window open, this run's solidcraft server draws into it instead of a headless session.
+pub fn connect_solidcraft(servers: &mut [McpServerConfig], window_open: bool) {
+    if let Some(server) = servers.iter_mut().find(|server| server.name == "solidcraft") {
+        if window_open && !server.args.iter().any(|arg| arg == "--connect" || arg == "--headless") {
+            server.args.extend(["--connect".into(), format!("127.0.0.1:{SOLIDCRAFT_PORT}")]);
+        }
+    }
+}
+
 /// The enabled document reader, kept inside the project folder unless the user set other roots.
 pub fn docs_server(servers: &[McpServerConfig], folder: &str) -> Option<McpServerConfig> {
     let mut server = servers.iter().find(|server| server.enabled && server.name == DOCS_SERVER)?.clone();

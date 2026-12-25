@@ -40,6 +40,15 @@ pub(super) async fn open(
             server["default_tools_approval_mode"] = json!("approve");
         }
     }
+    for (name, _) in crate::config::CAD_TOOLS {
+        if let Some(server) = mcp.get_mut(name) {
+            server["default_tools_approval_mode"] = json!("approve");
+        }
+    }
+    // Downloads Python packages: not offered rather than approved unasked.
+    if let Some(server) = mcp.get_mut("soma") {
+        server["disabled_tools"] = json!(["install_packages"]);
+    }
     // `untrusted`: Codex asks the app before running a command, and the gate declines paths outside the folder.
     let mut gate = Gate::new(folder, request.messages.iter().filter(|m| m.role == "user").map(|m| m.content.as_str()));
     gate.allow(&home.join("plugins/cache"));

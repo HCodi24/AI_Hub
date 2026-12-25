@@ -6,7 +6,7 @@ export const settingsText = {
     providers: "Nguồn AI", general: "Chung",
     appearance: "Giao diện",
     shortcuts: "Phím tắt",
-    sound: "Âm thanh", mutis: "MutiS", addons: "Plugin & Skill", extensions: "Tiện ích", pets: "Pet", dev: "Phát triển", dashboard: "Dashboard",
+    sound: "Âm thanh", mutis: "MutiS", addons: "Plugin & Skill", apps: "Ứng dụng kết nối", extensions: "Tiện ích", pets: "Pet", dev: "Phát triển", dashboard: "Dashboard",
   },
   save: "Lưu", saved: "Đã lưu", delete: "Xoá", cancel: "Hủy", loading: "Đang tải…", error: "Có lỗi xảy ra",
   dashboard: { title: "Dashboard", enabled: "Hiển thị Dashboard", ramMeter: "Hiển thị RAM máy trên thanh tiêu đề" },
@@ -390,6 +390,15 @@ export const settingsText = {
     docsiftUse: "Cho AI dùng docsift trong chat để đọc PDF, Word, Excel và PowerPoint",
     confirm: (label: string, command: string, modifies: string) => `Thực hiện: ${label}\nLệnh: ${command}\nCó thể sửa: ${modifies}`,
     run: "Chạy", empty: "Chưa có hoạt động.",
+  },
+  apps: {
+    intro: "Bật một ứng dụng để AI trong chat điều khiển được nó. Có hiệu lực từ tin nhắn tiếp theo.",
+    connect: "Kết nối", open: "Mở", missing: "Chưa cài trên máy này.", download: "Tải về",
+    connected: (name: string) => `Đã kết nối ${name}`, disconnected: (name: string) => `Đã ngắt ${name}`,
+    list: {
+      soma: { title: "SOMA", about: "Dựng mô hình 3D theo từng bước có kiểm tra, xuất STEP.", download: "https://github.com/Kai-Jungsthoefel/SOMA" },
+      solidcraft: { title: "SolidCraft", about: "CAD tham số: xem, đo và chỉnh tay mô hình AI vừa vẽ.", download: "https://github.com/tangency-labs/solidcraft" },
+    },
   },
   mcp: {
     title: "MCP của ứng dụng", intro: "MCP đã bật dùng được với Claude, Codex và nguồn API hỗ trợ MCP.",

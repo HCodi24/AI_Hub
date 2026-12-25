@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import { systemApi } from "@/apis/system.api";
 import styles from "./window-controls.module.css";
 type TauriWindow = { minimize(): void; toggleMaximize(): void; close(): void };
 const appWindow = () => (window as unknown as { __TAURI__?: { window: { getCurrentWindow(): TauriWindow } } }).__TAURI__?.window.getCurrentWindow();
@@ -24,12 +26,20 @@ function CloseIcon() {
 /** Minimize / maximize / close in the top strip. Only exists inside the desktop app, which has no native title bar. */
 export function WindowControls() {
   const win = typeof window === "undefined" ? undefined : appWindow();
+  // Resting on the maximize button shows Windows' Snap Layouts, as on a native title bar.
+  const hover = useRef<number | undefined>(undefined);
+  const cancelHover = () => window.clearTimeout(hover.current);
+  useEffect(() => cancelHover, []);
+  const hoverMaximize = () => {
+    // Win+Z acts on the window in front, so only ask while that is this one.
+    hover.current = window.setTimeout(() => { if (document.hasFocus()) void systemApi.showSnapLayouts().catch(() => {}); }, 500);
+  };
   if (!win) return null;
   return <>
     <div className={styles.drag} data-tauri-drag-region onDoubleClick={() => win.toggleMaximize()} />
     <div className={styles.controls} data-glass="window-controls">
       <button type="button" className={styles.min} data-action="min" aria-label="Minimize" onClick={() => win.minimize()}><MinimizeIcon /></button>
-      <button type="button" className={styles.max} data-action="max" aria-label="Maximize" onClick={() => win.toggleMaximize()}><MaximizeIcon /></button>
+      <button type="button" className={styles.max} data-action="max" aria-label="Maximize" onClick={() => { cancelHover(); win.toggleMaximize(); }} onMouseEnter={hoverMaximize} onMouseLeave={cancelHover}><MaximizeIcon /></button>
       <button type="button" className={styles.close} data-action="close" aria-label="Close" onClick={() => win.close()}><CloseIcon /></button>
     </div>
   </>;

@@ -34,5 +34,6 @@
   .panel { border-top: 1px solid var(--border); border-radius: var(--radius) 0 0 var(--radius); overflow: hidden; }
 }
 @media (max-width: 767px) {
+  :global(body:has([data-glass="window-controls"])) .layer { top: var(--titlebar-height); }
   .panel { width: 100%; border-left: 0; }
 }

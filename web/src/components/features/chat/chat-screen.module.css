@@ -72,6 +72,10 @@
 @container (min-width: 1040px) {
   .dashboard { display: block; }
 }
+/* A narrow desktop window: keep a title strip for the window buttons and for dragging. */
+@media (max-width: 767px) {
+  .shell:has(> [data-glass="window-controls"]) { padding-top: var(--titlebar-height); }
+}
 @media (min-width: 768px) {
   .shell { --workspace-top: var(--titlebar-height); --workspace-radius: 12px; --preview-toggle-inset: 12px; --preview-divider-highlight: color-mix(in srgb, var(--accent) 40%, var(--border)); position: relative; padding: 0 3px 3px 0; }
   .main { position: relative; --terminal-toggle-offset: 44px; margin-top: var(--workspace-top); height: calc(100% - var(--workspace-top)); border: 1px solid var(--border); border-left: 0; border-radius: 0 var(--workspace-radius) var(--workspace-radius) 0; overflow: hidden; box-shadow: var(--shadow-edge); }

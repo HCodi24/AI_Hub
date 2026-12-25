@@ -107,6 +107,17 @@ pub(super) fn add_task_rule(request: &mut ProviderRequest) {
     }
 }
 
+/// Every turn with a CAD server attached. A plain `openai_compat` turn runs no tools, so it gets no rule.
+pub(super) fn add_cad_rule(request: &mut ProviderRequest) {
+    if request.provider.kind == "openai_compat" {
+        return;
+    }
+    let Some(rule) = crate::core::rule::cad::rule(&request.mcp) else { return };
+    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
+        message.content = format!("{rule}\n\n{}", message.content);
+    }
+}
+
 /// Every turn, while the setting is on.
 pub(super) fn add_diagram_rule(request: &mut ProviderRequest) {
     if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
@@ -128,6 +139,7 @@ pub(super) async fn apply_rules(
 ) {
     if !is_plan_task {
         add_question_rules(provider_request);
+        add_cad_rule(provider_request);
         if state.config.read().await.chat_diagrams {
             add_diagram_rule(provider_request);
         }

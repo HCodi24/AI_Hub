@@ -17,6 +17,7 @@ export const McpServerSchema = z.object({
   name: z.string(), command: z.string(), args: z.array(z.string()).default([]),
   env: z.record(z.string(), z.string()).default({}), enabled: z.boolean().default(true),
 });
+export const AppsSchema = z.array(z.object({ name: z.enum(["soma", "solidcraft"]), server: McpServerSchema.nullable() }));
 export const McpToolsSchema = z.object({ tools: z.array(z.object({ name: z.string(), description: z.string().default(""), read_only: z.boolean().default(false) })) });
 export const FullConfigSchema = z.object({
   providers: z.array(ProviderSchema), default_folder: z.string().default(""),

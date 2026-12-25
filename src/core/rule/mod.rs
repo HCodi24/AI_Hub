@@ -1,5 +1,6 @@
 //! Fixed rules for AI providers. One file per rule; each exposes `RULE`.
 pub mod bounded_checks;
+pub mod cad;
 pub mod chat_questions;
 pub mod component_preview;
 pub mod codegraph;

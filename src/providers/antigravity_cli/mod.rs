@@ -118,6 +118,11 @@ impl Provider for AntigravityCliProvider {
                 format!("mcp({}/{tool})", crate::config::DOCS_SERVER)
             }));
         }
+        for (server, tools) in crate::config::CAD_TOOLS {
+            if request.mcp.iter().any(|configured| configured.name == server) {
+                allowed.extend(tools.iter().map(|tool| format!("mcp({server}/{tool})")));
+            }
+        }
         let mut round = 0;
         loop {
             let mut round_args = args.clone();

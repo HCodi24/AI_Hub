@@ -43,3 +43,21 @@ fn docsift_attachment_root_preserves_configured_roots() {
         vec![project, custom, chat],
     );
 }
+
+#[test]
+fn only_listed_cad_tools_run_without_asking() {
+    assert!(is_cad_function("mcp__soma__build"));
+    assert!(is_cad_function("mcp__solidcraft__run_script"));
+    assert!(!is_cad_function("mcp__soma__install_packages"));
+    assert!(!is_cad_function("mcp__other__build"));
+}
+
+#[test]
+fn solidcraft_joins_the_open_window_once() {
+    let mut servers = vec![server("solidcraft", "solidcraft-cli")];
+    connect_solidcraft(&mut servers, false);
+    assert!(servers[0].args.is_empty());
+    connect_solidcraft(&mut servers, true);
+    connect_solidcraft(&mut servers, true);
+    assert_eq!(servers[0].args, ["--connect", "127.0.0.1:27878"]);
+}

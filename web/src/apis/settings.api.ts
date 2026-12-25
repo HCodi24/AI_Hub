@@ -1,7 +1,7 @@
 import { http, parseResponse } from "@/lib/http";
 import {
   CliCandidatesSchema, CliStatusSchema, ConnectionTestSchema, FullConfigSchema, LoginResultSchema, LoginStartSchema,
-  McpToolsSchema, ModelsSchema, type FullConfig, type McpServer, type MemoryConfig, type ProviderInput,
+  AppsSchema, McpToolsSchema, ModelsSchema, type FullConfig, type McpServer, type MemoryConfig, type ProviderInput,
 } from "@/schema/settings.schema";
 const send = async (path: string, method: string, body?: unknown) =>
   (await http.request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json() as Promise<unknown>;
@@ -14,6 +14,7 @@ export const settingsApi = {
     codegraph_enabled?: boolean; claude_usage_api?: boolean; chat_diagrams?: boolean; antigravity?: Partial<FullConfig["antigravity"]> }) {
     return parseResponse(FullConfigSchema, await send("/config", "PUT", body));
   },
+  async apps(signal?: AbortSignal) { return parseResponse(AppsSchema, await http.get("/apps", signal)); },
   async testMcp(server: McpServer) { return parseResponse(McpToolsSchema, await send("/mcp/test", "POST", server)).tools; },
   async createProvider(body: ProviderInput) { return parseResponse(FullConfigSchema, await send("/providers", "POST", body)); },
   async updateProvider(provider: string, body: ProviderInput) {
