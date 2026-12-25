@@ -17,7 +17,7 @@ export function ComponentPreviewCard({ entry, root, folder, chatId }: { entry: s
     try {
       const built = await componentPreviewApi.build(folder, entry, root);
       // The panel treats a localhost address like any dev server (same frame, same element picker).
-      previewStoreFor(chatId).setState({ url: `${window.location.origin}${built.url}`, open: true, active: null });
+      previewStoreFor(chatId).setState({ url: built.url, open: true, active: null });
       setStatus({ kind: "done", ms: built.ms });
       // Remember it for the file it shows, so the file viewer can render it again without an AI turn.
       const target = previewTarget(entry);

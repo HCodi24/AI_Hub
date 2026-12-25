@@ -1,6 +1,6 @@
 //! The "sample data" step: a hidden, one-off AI run (no chat, no session history) writes the entry for one source
 //! file, the app bundles it, and only then saves it for that file.
-use super::{failure, project_folder, run_build, saved_path, ApiResult, Saved, Source, MAX_ENTRY_BYTES};
+use super::{failure, full_path, project_folder, run_build, saved_path, source_file, ApiResult, Saved, Source, MAX_ENTRY_BYTES};
 use crate::{
     app::{AppState, JobGuard},
     chat::{self, ChatMessage},
@@ -9,7 +9,7 @@ use crate::{
 use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -91,7 +91,7 @@ async fn pick_source(state: &AppState, provider_id: &str, model: &str) -> ApiRes
 
 pub(crate) async fn author(State(state): State<AppState>, Json(request): Json<AuthorRequest>) -> ApiResult<Json<Value>> {
     let folder = project_folder(&request.folder)?;
-    let file = PathBuf::from(request.file.trim());
+    let file = source_file(&folder, &request.file)?;
     let source = std::fs::read_to_string(&file).map_err(|_| failure(StatusCode::NOT_FOUND, "Không tìm thấy file nguồn"))?;
     let source: String = source.chars().take(MAX_SOURCE_BYTES).collect();
     let (provider, model, effort) = pick_source(&state, &request.provider_id, &request.model).await?;
@@ -152,7 +152,7 @@ pub(crate) async fn author(State(state): State<AppState>, Json(request): Json<Au
     let root = (!root.is_empty()).then_some(root);
     let built = run_build(&state, &request.folder, root.as_deref(), Source::Entry(&entry)).await?;
     // Only an entry that bundles is kept for the file.
-    let path = saved_path(&state, &folder, &file_text)?;
+    let path = saved_path(&state, &folder, &full_path(&folder, root.as_deref(), &file_text))?;
     if let Ok(body) = serde_json::to_vec(&Saved { entry, root }) {
         let _ = tokio::fs::create_dir_all(path.parent().unwrap_or(&path)).await;
         let _ = crate::core::fs::write_atomic(&path, &body, false);

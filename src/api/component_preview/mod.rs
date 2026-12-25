@@ -18,6 +18,7 @@ use std::{
 use tokio::{process::Command, sync::Mutex};
 
 mod author;
+mod listener;
 pub(crate) use author::author;
 
 const BUILD_SCRIPT: &str = include_str!("build.js");
@@ -177,13 +178,43 @@ fn fnv1a(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// A source file the app may read: it must really be inside the chat folder. The path can come from the previewed
+/// page itself, so anything else is refused.
+fn source_file(folder: &Path, file: &str) -> ApiResult<PathBuf> {
+    let path = folder
+        .join(file.trim())
+        .canonicalize()
+        .map(crate::core::text::strip_verbatim)
+        .map_err(|_| failure(StatusCode::NOT_FOUND, "Không tìm thấy file nguồn"))?;
+    if !path.starts_with(folder) {
+        return Err(failure(StatusCode::FORBIDDEN, "File nằm ngoài thư mục chat"));
+    }
+    if !path.is_file() {
+        return Err(failure(StatusCode::NOT_FOUND, "Không tìm thấy file nguồn"));
+    }
+    Ok(path)
+}
+
+/// The AI may write `preview-for` relative to the chat folder or to the project in `root`; the file viewer asks with
+/// the full path, so an entry is saved under that one.
+fn full_path(folder: &Path, root: Option<&str>, file: &str) -> String {
+    let file = file.trim();
+    let file = file.strip_prefix("./").unwrap_or(file);
+    if file.is_empty() || Path::new(file).is_absolute() {
+        return file.to_owned();
+    }
+    let in_folder = folder.join(file);
+    let in_root = root.map(|root| folder.join(root.trim()).join(file)).filter(|path| !in_folder.is_file() && path.is_file());
+    in_root.unwrap_or(in_folder).to_string_lossy().into_owned()
+}
+
 /// Windows paths differ in case and slashes between the file viewer and the AI, so the key ignores both.
 fn saved_path(state: &AppState, folder: &Path, file: &str) -> ApiResult<PathBuf> {
     let file = file.trim();
     if file.is_empty() || file.len() > 1000 {
         return Err(failure(StatusCode::BAD_REQUEST, "Đường dẫn file không hợp lệ"));
     }
-    let key = format!("{}\n{}", folder.to_string_lossy(), file).replace('\\', "/").to_lowercase();
+    let key = format!("{}\n{}", folder.to_string_lossy(), full_path(folder, None, file)).replace('\\', "/").to_lowercase();
     Ok(crate::core::paths::data_dir(&state.config_path)
         .map_err(|error| failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .join("component-preview/entries")
@@ -195,7 +226,7 @@ pub(crate) async fn save_entry(State(state): State<AppState>, Json(request): Jso
     if request.entry.trim().is_empty() || request.entry.len() > MAX_ENTRY_BYTES {
         return Err(failure(StatusCode::BAD_REQUEST, "Nội dung entry rỗng hoặc quá lớn"));
     }
-    let path = saved_path(&state, &folder, &request.file)?;
+    let path = saved_path(&state, &folder, &full_path(&folder, request.root.as_deref(), &request.file))?;
     let body = serde_json::to_vec(&Saved { entry: request.entry, root: request.root })
         .map_err(|error| failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let internal = |error: std::io::Error| failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
@@ -212,10 +243,7 @@ pub(crate) async fn build_saved(State(state): State<AppState>, Json(request): Js
         return run_build(&state, &request.folder, saved.root.as_deref(), Source::Entry(&saved.entry)).await;
     }
     // No entry from the AI yet: the app renders the file's component by itself, with empty props.
-    let file = PathBuf::from(request.file.trim());
-    if !file.is_file() {
-        return Err(failure(StatusCode::NOT_FOUND, "Không tìm thấy file nguồn"));
-    }
+    let file = source_file(&folder, &request.file)?;
     run_build(&state, &request.folder, None, Source::File(&file)).await
 }
 
@@ -270,28 +298,25 @@ async fn run_build(state: &AppState, folder: &str, root: Option<&str>, source: S
     }
     let builds_dir = builds.clone();
     let _ = tokio::task::spawn_blocking(move || prune(&builds_dir)).await;
+    let port = listener::port(builds).await?;
     Ok(Json(json!({
         "id": id,
-        "url": format!("/api/component-preview/{id}/index.html"),
+        "url": format!("http://127.0.0.1:{port}/{id}/index.html"),
         "ms": started.elapsed().as_millis() as u64,
     })))
 }
 
-pub(crate) async fn serve(State(state): State<AppState>, UrlPath((id, file)): UrlPath<(String, String)>) -> ApiResult<Response> {
+async fn serve(State(builds): State<PathBuf>, UrlPath((id, file)): UrlPath<(String, String)>) -> ApiResult<Response> {
     let missing = || failure(StatusCode::NOT_FOUND, "Không tìm thấy trang xem trước");
     let id = uuid::Uuid::parse_str(&id).map_err(|_| missing())?;
     let (name, mime) = SERVED.iter().find(|(name, _)| *name == file).ok_or_else(missing)?;
-    let path = crate::core::paths::data_dir(&state.config_path)
-        .map_err(|_| missing())?
-        .join("component-preview/builds")
-        .join(id.to_string())
-        .join(name);
+    let path = builds.join(id.to_string()).join(name);
     let bytes = tokio::fs::read(path).await.map_err(|_| missing())?;
     Ok((
         [
             (header::CONTENT_TYPE, *mime),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            // The page runs AI-written code: without allow-same-origin it cannot reach the app's own storage or session.
+            // The page runs AI-written code: opened directly it is sandboxed; through the preview proxy its own port isolates it.
             (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts allow-forms allow-popups"),
             (header::CACHE_CONTROL, "no-store"),
         ],

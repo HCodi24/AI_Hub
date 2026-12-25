@@ -79,7 +79,7 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
     setBuilding(true);
     try {
       const built = await componentPreviewApi.buildForFile(folder ?? "", path);
-      previewStoreFor(storeId).setState({ url: `${window.location.origin}${built.url}`, open: true, active: null });
+      previewStoreFor(storeId).setState({ url: built.url, open: true, active: null });
     } catch (error) {
       notify(error instanceof Error ? error.message : chatText.requestError);
     } finally { setBuilding(false); }

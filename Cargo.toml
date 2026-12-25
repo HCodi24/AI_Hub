@@ -1,6 +1,6 @@
 [package]
 name = "ai-hub"
-version = "0.1.47"
+version = "0.1.48"
 edition = "2021"
 default-run = "ai-hub"
 

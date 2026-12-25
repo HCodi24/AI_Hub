@@ -13,6 +13,7 @@ import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/we
 import { http, parseResponse } from "@/lib/http";
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
+import { isComponentPreview } from "@/lib/component-preview";
 import { FilePane } from "./file-pane";
 import { previewStoreFor, safePreviewUrl } from "./preview-file-store";
 import { PreviewTabs } from "./preview-tabs";
@@ -51,7 +52,8 @@ function demoSize(bytes: number) {
 function ServerStatus({ address, folder, dev, onUp }: { address: URL | null; folder: string; dev: boolean; onUp: () => void }) {
   const client = useQueryClient();
   const hostname = address?.hostname;
-  const host = hostname === "localhost" ? "localhost" : hostname === "127.0.0.1" ? "ipv4" : hostname === "[::1]" ? "ipv6" : null;
+  // A built screen is served by the app itself: there is no project server to report on or stop.
+  const host = isComponentPreview(address) ? null : hostname === "localhost" ? "localhost" : hostname === "127.0.0.1" ? "ipv4" : hostname === "[::1]" ? "ipv6" : null;
   const port = Number(address?.port || (address?.protocol === "https:" ? 443 : 80));
   const own = !address || (port === 7880 && (host === "localhost" || host === "ipv4"));
   const managed = own ? dev : host !== null && folder !== "";
@@ -231,11 +233,13 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     return () => window.removeEventListener("message", listen);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `address` follows the same url as pickerOrigin
   }, [pickerOrigin, address?.origin]);
-  // An auto-built screen that needs data asks for it from its own error box.
+  // An auto-built screen that needs data asks for it from its own error box. Only such a screen may ask: any other
+  // page in the frame could name a file and start an AI run.
+  const componentPage = isComponentPreview(address);
   useEffect(() => {
     const listen = (event: MessageEvent) => {
       const data: unknown = event.data;
-      if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
+      if (!componentPage || event.source !== frame.current?.contentWindow || event.origin !== pickerOrigin || typeof data !== "object" || data === null) return;
       const { type, file } = data as { type?: unknown; file?: unknown };
       if (type !== "mutis-preview-need-data" || typeof file !== "string" || file.length > 1000 || /[\r\n`]/.test(file)) return;
       notify(t.dataUiStarted);
@@ -245,7 +249,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     };
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
-  }, [standalone, chatId]);
+  }, [standalone, chatId, componentPage, pickerOrigin]);
   const pick = () => {
     const target = frame.current?.contentWindow;
     if (!target || !pickerOrigin) return;

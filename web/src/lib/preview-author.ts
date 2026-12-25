@@ -6,5 +6,5 @@ import { previewStoreFor } from "@/components/features/preview/preview-file-stor
 export async function authorPreview(file: string, storeId: string | null): Promise<void> {
   const { folder, provider_id, model } = useChatStore.getState().settings;
   const built = await componentPreviewApi.author(folder, file, provider_id, model);
-  previewStoreFor(storeId).setState({ url: `${window.location.origin}${built.url}`, open: true, active: null });
+  previewStoreFor(storeId).setState({ url: built.url, open: true, active: null });
 }

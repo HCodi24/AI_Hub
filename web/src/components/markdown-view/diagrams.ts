@@ -10,11 +10,47 @@ function isDark() {
   return theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
 }
 
+/** Flowchart colors by role: where the flow starts, what happens on the way, where it ends. */
+const ROLES = { start: "#3b82f6", step: "#8b5cf6", end: "#10b981" };
+
+/** `part` of `color` over `base`, both as #rrggbb (mermaid and SVG both take that). */
+const mix = (color: string, base: string, part: number) => "#" + [1, 3, 5].map(at =>
+  Math.round(parseInt(color.slice(at, at + 2), 16) * part + parseInt(base.slice(at, at + 2), 16) * (1 - part)).toString(16).padStart(2, "0")).join("");
+
+function paintRoles(svg: string, surface: string, dark: boolean) {
+  const box = document.createElement("div");
+  box.innerHTML = svg;
+  const edges = [...box.querySelectorAll('[data-ast^="e:"]')].map(edge => edge.getAttribute("data-ast")!.slice(2).split(">"));
+  for (const node of box.querySelectorAll("g.node")) {
+    const id = node.getAttribute("data-id");
+    const color = !edges.some(([, to]) => to === id) ? ROLES.start : !edges.some(([from]) => from === id) ? ROLES.end : ROLES.step;
+    for (const shape of node.querySelectorAll<SVGElement>(":scope > rect, :scope > polygon, :scope > path, :scope > circle")) {
+      if (shape.tagName === "rect") {
+        shape.setAttribute("rx", "12");
+        shape.setAttribute("ry", "12");
+      }
+      shape.style.cssText = `fill:${mix(color, surface, dark ? 0.22 : 0.1)};stroke:${mix(color, surface, 0.65)};stroke-width:1.5px`;
+    }
+  }
+  return box.innerHTML;
+}
+
 async function draw(code: string): Promise<string | null> {
   const { default: mermaid } = await import("mermaid");
-  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: isDark() ? "dark" : "default" });
+  const dark = isDark();
+  // Only flowcharts get the compact colored look; other diagrams keep mermaid's own theme.
+  const flow = /^\s*(flowchart|graph)\b/m.test(code);
+  const surface = dark ? "#171717" : "#ffffff", text = dark ? "#f4f4f5" : "#18181b", line = dark ? "#71717a" : "#a1a1aa";
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true,
+    ...(flow ? {
+      theme: "base",
+      themeVariables: { darkMode: dark, fontSize: "13px", fontFamily: getComputedStyle(document.body).fontFamily,
+        background: surface, primaryColor: surface, primaryBorderColor: line, primaryTextColor: text, lineColor: line, textColor: text },
+      flowchart: { nodeSpacing: 16, rankSpacing: 32, padding: 10, wrappingWidth: 160 },
+    } : { theme: dark ? "dark" : "default" }) });
   if (!await mermaid.parse(code, { suppressErrors: true })) return null;
-  return (await mermaid.render(`mutis-diagram-${++renders}`, code)).svg;
+  const { svg } = await mermaid.render(`mutis-diagram-${++renders}`, code);
+  return flow ? paintRoles(svg, surface, dark) : svg;
 }
 
 /**

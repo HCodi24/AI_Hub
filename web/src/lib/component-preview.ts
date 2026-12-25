@@ -7,6 +7,11 @@ export function previewTarget(entry: string): string | null {
   return /^\s*\/\/\s*preview-for:\s*(\S.*?)\s*(?:\r?\n|$)/.exec(entry)?.[1] ?? null;
 }
 
+/** A page built from project sources: the app serves it as `127.0.0.1:<its own port>/<build id>/index.html`. */
+export function isComponentPreview(address: URL | null): boolean {
+  return address?.hostname === "127.0.0.1" && /^\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/index\.html$/.test(address.pathname);
+}
+
 /** Hide an in-progress `mutis-preview` fenced block while the message streams. */
 export function hideStreamingComponentPreview(content: string): string {
   return content.replace(/^```mutis-preview\s*$[\s\S]*$/m, "");
