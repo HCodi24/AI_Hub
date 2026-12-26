@@ -12,13 +12,15 @@ type Props = {
   memoryDisabled: boolean;
   debate: boolean;
   debateDisabled: boolean;
+  solidcraftLinked?: boolean;
   onDebate: () => void;
+  onSolidcraftOpen?: () => void;
   onFiles: (files: File[]) => void;
   onPickPdf: () => void;
   onMemory: () => void;
 };
 
-export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisabled, onFiles, onPickPdf, onMemory, onDebate }: Props) {
+export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisabled, solidcraftLinked = false, onFiles, onPickPdf, onMemory, onDebate, onSolidcraftOpen }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const attachmentMenu = useRef<HTMLDetailsElement>(null);
@@ -71,10 +73,12 @@ export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisable
           }
           onMemory();
         }}><FileEdit size={18} aria-hidden="true" />{chatText.memory}</Button>
-        <Button variant="ghost" type="button" onClick={() => {
+        <Button variant="ghost" type="button" aria-pressed={solidcraftLinked} onClick={() => {
           if (attachmentMenu.current) attachmentMenu.current.open = false;
-          systemApi.openSolidcraft().catch(error => notify(error instanceof Error ? error.message : chatText.requestError));
-        }}><Box size={18} aria-hidden="true" />{chatText.openSolidcraft}</Button>
+          systemApi.openSolidcraft()
+            .then(() => onSolidcraftOpen?.())
+            .catch(error => notify(error instanceof Error ? error.message : chatText.requestError));
+        }}><Box size={18} aria-hidden="true" />{chatText.openSolidcraft}{solidcraftLinked && <Check size={16} aria-hidden="true" className={styles.debateCheck} />}</Button>
         <Button variant="ghost" type="button" aria-pressed={debate} disabled={debateDisabled} onClick={onDebate}>
           <Scale size={18} aria-hidden="true" />{cardText.debate}{debate && <Check size={16} aria-hidden="true" className={styles.debateCheck} />}
         </Button>

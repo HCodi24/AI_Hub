@@ -59,7 +59,10 @@ type ChatState = {
   denied: "write" | "full" | null;
   /** A command the run is waiting on: the user allows or refuses it from a card. */
   approval: { id: string; command: string } | null;
+  /** True only for chat sessions where the user explicitly opened SolidCraft from the composer. */
+  cadLinked: boolean;
   enqueue: (item: QueuedMessage) => void; dequeue: () => QueuedMessage | undefined; unqueue: (index: number) => void; clearQueue: () => void;
+  linkSolidcraft: () => void;
   configure: (settings: Partial<Settings>) => void;
   initialize: (folder: string, provider_id: string, model: string) => void;
   setDraftText: (text: string) => void;
@@ -72,6 +75,22 @@ type ChatState = {
 const defaults: Settings = { provider_id: "", model: "", folder: "", permission: "write", effort: "medium", file_tools: "none", dev_chat: false };
 const DRAFT_ID = "draft";
 export const ACTIVE_CHAT_KEY = "ai-hub-active-chat";
+const SOLIDCRAFT_CHATS_KEY = "ai-hub-solidcraft-chats";
+function readSolidcraftChats(): string[] {
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem(SOLIDCRAFT_CHATS_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string" && Boolean(item)) : [];
+  } catch { return []; }
+}
+const solidcraftChats = new Set<string>(readSolidcraftChats());
+function rememberSolidcraftChat(id: string) {
+  if (!id) return;
+  solidcraftChats.add(id);
+  try { sessionStorage.setItem(SOLIDCRAFT_CHATS_KEY, JSON.stringify([...solidcraftChats])); } catch { /* Storage unavailable. */ }
+}
+function isSolidcraftLinked(id: string): boolean {
+  return Boolean(id) && solidcraftChats.has(id);
+}
 export function failedTurnIndex({ id, messages, streaming, denied }: ChatState): number {
   const reply = messages.at(-1);
   if (!id || streaming || denied || reply?.role !== "assistant" || !reply.error || reply.error === chatText.stopped) return -1;
@@ -118,6 +137,9 @@ export function readRememberedActiveChat(): string | null {
   }
 }
 export function forgetActiveChat(id: string) {
+  if (solidcraftChats.delete(id)) {
+    try { sessionStorage.setItem(SOLIDCRAFT_CHATS_KEY, JSON.stringify([...solidcraftChats])); } catch { /* Storage unavailable. */ }
+  }
   try {
     if (sessionStorage.getItem(ACTIVE_CHAT_KEY) === id) sessionStorage.removeItem(ACTIVE_CHAT_KEY);
   } catch { /* Storage unavailable. */ }
@@ -132,8 +154,12 @@ const parkedChats = new Map<string, StoreApi<ChatState>>();
 
 const createChatState: StateCreator<ChatState> = (set, get) => ({
   id: "", messages: [], settings: defaults, streaming: false, drawer: false, status: {}, error: "", initialized: false, selection: 0, runningChats: [], tasks: [], checkers: [], queue: [], denied: null, approval: null,
-  draftChatId: "", draftText: "", retryingIndex: null,
+  draftChatId: "", draftText: "", retryingIndex: null, cadLinked: false,
   unseenChatOutcomes: [],
+  linkSolidcraft: () => set(state => {
+    if (state.id) rememberSolidcraftChat(state.id);
+    return { cadLinked: true };
+  }),
   setDraftText: (draftText) => set(state => {
     writeComposerDraft(state.draftChatId, draftText);
     return { draftText };
@@ -176,7 +202,7 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
       saveModelSelection(chat.id, settings);
       return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1,
         unseenChatOutcomes: state.unseenChatOutcomes.filter(item => item.id !== chat.id),
-        draftChatId: chat.id, draftText: readComposerDraft(chat.id), retryingIndex: null };
+        draftChatId: chat.id, draftText: readComposerDraft(chat.id), retryingIndex: null, cadLinked: isSolidcraftLinked(chat.id) };
     });
   },
   reset: () => {
@@ -185,7 +211,7 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
       const settings = { ...state.settings, dev_chat: false };
       saveModelSelection(DRAFT_ID, settings);
       return { id: "", messages: [], streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings, selection: state.selection + 1,
-        draftChatId: "", draftText: readComposerDraft(""), retryingIndex: null };
+        draftChatId: "", draftText: readComposerDraft(""), retryingIndex: null, cadLinked: false };
     });
   },
   begin: (text, attachments = [], initialProvider = "", initialModel = "", retryFrom) => set((state) => {
@@ -278,7 +304,10 @@ export const useChatStore = create(createChatState);
 useChatStore.subscribe((state, previous) => {
   if (state.id !== previous.id) parkedChats.get(previous.id)?.setState(chatSnapshot(previous));
   if (state.selection !== previous.selection) clearChatPreview("");
-  else if (state.id && !previous.id) saveDraftPreview(state.id);
+  else if (state.id && !previous.id) {
+    saveDraftPreview(state.id);
+    if (state.cadLinked) rememberSolidcraftChat(state.id);
+  }
   syncReplyPreview(state, previous);
 });
 
@@ -288,8 +317,8 @@ function syncReplyPreview(state: ChatState, previous: ChatState) {
   if (reply) openReplyPreview(state.id, reply.content);
 }
 
-function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex }: ChatState) {
-  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex };
+function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex, cadLinked }: ChatState) {
+  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex, cadLinked };
 }
 
 export function trackRunningChat(id: string) {

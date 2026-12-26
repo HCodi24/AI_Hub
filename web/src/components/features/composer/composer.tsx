@@ -3,6 +3,8 @@ import { z } from "zod";
 import { X, FileEdit, MousePointerClick, Folder } from "lucide-react";
 import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput, ChatSummary } from "@/schema/chat.schema";
+import { useQuery } from "@tanstack/react-query";
+import { systemApi } from "@/apis/system.api";
 import { http } from "@/lib/http";
 import { markdownHtml } from "@/lib/markdown";
 import { skillHighlightParts, UNICODE_WHITESPACE, useKnownSkills } from "@/lib/skill-tokens";
@@ -69,6 +71,8 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
   const folderEditable = useChatStore(canChangeDraftFolder);
   const queue = useChatStore(s => s.queue);
   const unqueue = useChatStore(s => s.unqueue);
+  const cadLinked = useChatStore(s => s.cadLinked);
+  const linkSolidcraft = useChatStore(s => s.linkSolidcraft);
   const [memory, setMemory] = useState(false);
   const folderLabel = folder ? folderName(folder) : chatText.chooseFolder;
   const folderTitle = folder ? chatText.workingFolder(folder) : chatText.chooseFolder;
@@ -291,6 +295,16 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       target.removeEventListener("drop", drop);
     };
   }, [addFiles, dropTarget]);
+  // Only poll SolidCraft selection in chat sessions that explicitly opened SolidCraft.
+  const cad = useQuery({
+    queryKey: ["cad-selection"],
+    queryFn: ({ signal }) => systemApi.cadSelection(signal),
+    enabled: cadLinked,
+    refetchInterval: cadLinked ? 1500 : false,
+  });
+  const [dismissedCad, setDismissedCad] = useState("");
+  useEffect(() => { setDismissedCad(""); }, [chatSelection]);
+  const cadSelection = cadLinked && cad.data && cad.data.text !== dismissedCad ? cad.data : null;
   const canSend = Boolean(value.trim()) || attachments.length > 0 || previewSelections.length > 0;
   function sendGitConflictRequest(text: string) {
     const current = useChatStore.getState();
@@ -319,7 +333,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         : `${context}\n\n${prompt}`;
     }
     const svgs = sent.flatMap(file => file.kind === "svg" ? [file.content] : []);
-    const text = [prompt, ...svgs, previewSelectionText(sentSelections), importedFileText(sent.filter((file): file is Extract<Attachment, { kind: "text" }> => file.kind === "text"))].filter(Boolean).join("\n\n");
+    const text = [prompt, ...svgs, previewSelectionText(cadSelection ? [...sentSelections, cadSelection] : sentSelections), importedFileText(sent.filter((file): file is Extract<Attachment, { kind: "text" }> => file.kind === "text"))].filter(Boolean).join("\n\n");
     const restore = () => {
       const current = useChatStore.getState();
       if (draft && replaceComposerDraft(draftChatId, "", draft)
@@ -355,7 +369,15 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     {previewSelections.length > 0 && <div className={styles.recalled} aria-label={previewText.selectedElements}>{previewSelections.map(item => <span key={item.id}>
       <MousePointerClick size={14} aria-hidden="true" /><span className={styles.previewSelector} title={item.label}>{item.label.split(" > ").pop()}</span>
       <button type="button" aria-label={`${previewText.removeElement}: ${item.label}`} onClick={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
-    {attachments.length > 0 && <div className={styles.tray} aria-label={chatText.attachedFiles}>{attachments.map(file => file.kind === "text" || file.kind === "pdf" || file.kind === "docx"
+    {(attachments.length > 0 || cadSelection) && <div className={styles.tray} aria-label={chatText.attachedFiles}>
+      {cadSelection && <AttachmentCard
+        name={cadSelection.label}
+        kind="solidcraft"
+        dodgeOnly
+        removeLabel={`${previewText.removeElement}: ${cadSelection.label}`}
+        remove={() => setDismissedCad(cadSelection.text)}
+      />}
+      {attachments.map(file => file.kind === "text" || file.kind === "pdf" || file.kind === "docx"
       ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "text" ? undefined : file.kind} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
       : file.kind === "svg"
       ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
@@ -377,7 +399,9 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         memoryDisabled={!folder}
         debate={debate}
         debateDisabled={streaming || Boolean(running)}
+        solidcraftLinked={cadLinked}
         onDebate={() => { setDebate(!debate); try { localStorage.setItem("debateMode", !debate ? "1" : "0"); } catch { /* Storage unavailable. */ } }}
+        onSolidcraftOpen={linkSolidcraft}
         onFiles={(files) => void addFiles(files)}
         onPickPdf={() => void pickDocument()}
         onMemory={() => setMemory(true)}

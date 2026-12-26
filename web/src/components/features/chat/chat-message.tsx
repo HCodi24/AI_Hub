@@ -10,6 +10,7 @@ import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { stripDevChatPreamble } from "@/lib/dev-chat-preamble";
 import { useKnownSkills } from "@/lib/skill-tokens";
 import { AttachmentCard } from "./attachment-card";
+import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { ChatActivity } from "./activity/chat-activity";
 import { FileChanges } from "./file_changes/file-changes";
@@ -107,7 +108,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {imported.text && <MarkdownView source={imported.text} skills={knownSkills} />}
       {imported.selections.length > 0 && <section className={styles.selections} aria-label="Phần tử đã chọn">
         {imported.selections.map((item, index) => <details key={index} className={styles.selection}>
-          <summary title={item.label}><MousePointerClick size={16} aria-hidden="true" /><span>{item.label.split(" > ").pop()}</span><ChevronRight className={styles.selectionArrow} size={16} aria-hidden="true" /></summary>
+          <summary title={item.label}>{/^SolidCraft:/i.test(item.label) ? <SolidcraftIcon size={16} style={{ color: "#0284c7" }} aria-hidden="true" /> : <MousePointerClick size={16} aria-hidden="true" />}<span>{item.label.split(" > ").pop()}</span><ChevronRight className={styles.selectionArrow} size={16} aria-hidden="true" /></summary>
           <div className={styles.selectionContent}><p>{item.label}</p><MarkdownView source={item.text} /></div>
         </details>)}
       </section>}

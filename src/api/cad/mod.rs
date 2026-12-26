@@ -1,8 +1,10 @@
 //! Opens the SolidCraft window with its control port, so a chat's AI draws where the user is watching.
 mod apps;
+mod selection;
 mod tile;
 
 pub(crate) use apps::list_apps;
+pub(crate) use selection::selection;
 
 use crate::{
     api::{ApiError, ApiResult},

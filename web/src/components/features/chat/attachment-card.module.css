@@ -3,7 +3,8 @@
 .icon > svg { width: 24px; height: 24px; }
 .icon[data-kind="pdf"] { background: color-mix(in srgb, #e53935 14%, transparent); color: #dc2626; }
 .icon[data-kind="word"] { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
-.icon[data-kind="pdf"] > svg, .icon[data-kind="word"] > svg { width: 28px; height: 28px; }
+.icon[data-kind="solidcraft"] { background: color-mix(in srgb, #0284c7 14%, transparent); color: #0284c7; }
+.icon[data-kind="pdf"] > svg, .icon[data-kind="word"] > svg, .icon[data-kind="solidcraft"] > svg { width: 28px; height: 28px; }
 .label { display: grid; gap: 3px; min-width: 0; }
 .label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--text); }
 .label > span { font-size: 12px; color: var(--muted); }
