@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, File, Folder } from "lucide-react";
+import { CadFileIcon, cadFileKind } from "@/components/icons/cad-file-icon";
+import { PdfIcon } from "@/components/icons/pdf-icon";
+import { WordIcon } from "@/components/icons/word-icon";
 import { Button } from "@/components/button/button";
 import { ScrollArea } from "@/components/scroll-area";
 import { configApi } from "@/apis/config.api";
@@ -22,9 +25,19 @@ function Node({ path, entry, depth }: { path: string; entry: Entry; depth: numbe
   const [loading, setLoading] = useState(false);
   const full = SEP(path) + entry.name;
   const pad = { paddingLeft: depth * 16 + 8 };
-  if (!entry.dir) return <button type="button" className={styles.row} style={pad} title={entry.name} onClick={() => previewStoreFor(useChatStore.getState().id).getState().openFile({ path: full, name: entry.name })}>
-    <span className={styles.spacer} /><File size={16} aria-hidden="true" /><span className={styles.name}>{entry.name}</span>
-  </button>;
+  if (!entry.dir) {
+    const cad = cadFileKind(entry.name);
+    const icon = cad
+      ? <CadFileIcon kind={cad} size={16} aria-hidden="true" />
+      : /\.pdf$/i.test(entry.name)
+        ? <PdfIcon size={16} style={{ color: "#dc2626" }} aria-hidden="true" />
+        : /\.docx?$/i.test(entry.name)
+          ? <WordIcon size={16} style={{ color: "#2563eb" }} aria-hidden="true" />
+          : <File size={16} aria-hidden="true" />;
+    return <button type="button" className={styles.row} style={pad} title={entry.name} onClick={() => previewStoreFor(useChatStore.getState().id).getState().openFile({ path: full, name: entry.name })}>
+      <span className={styles.spacer} />{icon}<span className={styles.name}>{entry.name}</span>
+    </button>;
+  }
   async function toggle() {
     if (loading) return;
     if (open && !error) { setOpen(false); return; }

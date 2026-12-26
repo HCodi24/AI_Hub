@@ -14,9 +14,23 @@ export const configApi = {
     const data = await http.get(`/folder-file?path=${encodeURIComponent(path)}`);
     return parseResponse(z.object({ content: z.string(), truncated: z.boolean() }), data);
   },
+  async readModel(path: string, signal?: AbortSignal) {
+    const response = await http.request(`/folder-model?path=${encodeURIComponent(path)}`, { signal });
+    return new Uint8Array(await response.arrayBuffer());
+  },
   /** Opens the native folder dialog on this machine; resolves to null when the user cancels. */
   async pickFolder() {
     const data = await (await http.request("/pick-folder", { method: "POST" })).json();
     return parseResponse(z.object({ path: z.string().nullable() }), data).path;
+  },
+  /** Opens the native 3D model dialog on this machine; resolves to null when the user cancels. */
+  async pickModel() {
+    const data = await (await http.request("/pick-model", { method: "POST" })).json();
+    const parsed = parseResponse(
+      z.object({ path: z.string().nullable(), name: z.string().optional() }),
+      data,
+    );
+    if (!parsed.path) return null;
+    return { path: parsed.path, name: parsed.name || parsed.path.split(/[\\/]/).pop() || parsed.path };
   },
 };

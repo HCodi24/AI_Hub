@@ -4,8 +4,12 @@ import { X, FileEdit, MousePointerClick, Folder } from "lucide-react";
 import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput, ChatSummary } from "@/schema/chat.schema";
 import { useQuery } from "@tanstack/react-query";
+import { configApi } from "@/apis/config.api";
 import { systemApi } from "@/apis/system.api";
-import { http } from "@/lib/http";
+import { ApiError, http } from "@/lib/http";
+import { MODEL_FILE } from "@/lib/cad/load-model";
+import { isLocalModelPath, registerLocalModel } from "@/lib/cad/local-model-cache";
+import { previewStoreFor } from "@/components/features/preview/preview-file-store";
 import { markdownHtml } from "@/lib/markdown";
 import { skillHighlightParts, UNICODE_WHITESPACE, useKnownSkills } from "@/lib/skill-tokens";
 import { chatText } from "@/text/chat";
@@ -21,6 +25,7 @@ import { AttachmentMenu } from "./box/attachment-menu";
 import { SendButton } from "./box/send-button";
 import { SkillSuggestions } from "./skill-suggestions";
 import { AttachmentCard } from "@/components/features/chat/attachment-card";
+import { CAD_FILE_META, cadFileKind, parseCadSelectionLabel, type CadFileKind } from "@/components/icons/cad-file-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { previewSelectionText } from "@/lib/preview-selection";
 import { replaceComposerDraft } from "@/lib/composer-draft";
@@ -55,7 +60,17 @@ type Upload = z.infer<typeof UploadSchema>;
 const PickedSchema = z.object({ id: z.string().nullable(), mime: z.string().optional(), name: z.string().optional() });
 type Attachment = (Upload & { kind: "image" | "pdf" | "docx"; name: string })
   | (ImportedFile & { kind: "text"; id: string })
+  | { kind: "model"; id: string; path: string; name: string; cadKind: CadFileKind }
   | { kind: "svg"; id: string; content: string };
+
+const extractModelPath = (text: string): string | null => {
+  const match = /^Mô hình 3D:\s*(.+)$/m.exec(text);
+  const candidate = match?.[1]?.trim();
+  if (!candidate) return null;
+  return (/^([a-z]:[\\/]|[\\/])/i.test(candidate) || isLocalModelPath(candidate)) && MODEL_FILE.test(candidate)
+    ? candidate
+    : null;
+};
 const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onerror = () => reject(reader.error);
@@ -223,6 +238,16 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
             const imported = await importDirectory(file, () => useChatStore.getState().id !== id);
             if (!imported) break;
             attachment = { ...imported, id: crypto.randomUUID(), kind: "text" };
+          } else if (MODEL_FILE.test(file.name)) {
+            const registered = await registerLocalModel(file);
+            previewStoreFor(useChatStore.getState().id).getState().openFile(registered);
+            attachment = {
+              kind: "model",
+              id: crypto.randomUUID(),
+              path: registered.path,
+              name: registered.name,
+              cadKind: cadFileKind(registered.name) ?? "step",
+            };
           } else if (isPdfFile(file) || isDocxFile(file) || file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
             const docKind = isPdfFile(file) ? "pdf" : isDocxFile(file) ? "docx" : null;
             if (!docKind && file.size > 10 * 1024 * 1024) throw new Error(chatText.imageTooLarge);
@@ -267,6 +292,30 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     } catch (error) { notify(fileReadError(error)); }
     finally { importing.current = false; setUploading(false); }
   }
+  async function pickModel() {
+    if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
+    importing.current = true; setUploading(true);
+    let id = useChatStore.getState().id;
+    if (!id) { id = crypto.randomUUID(); owner.current = id; useChatStore.setState({ id }); }
+    try {
+      const picked = await configApi.pickModel();
+      if (!picked || useChatStore.getState().id !== id) return;
+      previewStoreFor(id).getState().openFile(picked);
+      if (attached.current.length < MAX_FILES && !attached.current.some(item => item.kind === "model" && item.path === picked.path)) {
+        updateAttachments([...attached.current, {
+          kind: "model",
+          id: crypto.randomUUID(),
+          path: picked.path,
+          name: picked.name,
+          cadKind: cadFileKind(picked.name) ?? "step",
+        }]);
+        companionReact("attached");
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) notify(previewText.model.backendOutdated);
+      else notify(error instanceof Error ? error.message : previewText.model.openModelFailed);
+    } finally { importing.current = false; setUploading(false); }
+  }
   useEffect(() => {
     const target = dropTarget.current;
     if (!target) return;
@@ -305,6 +354,14 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
   const [dismissedCad, setDismissedCad] = useState("");
   useEffect(() => { setDismissedCad(""); }, [chatSelection]);
   const cadSelection = cadLinked && cad.data && cad.data.text !== dismissedCad ? cad.data : null;
+  const cadPreviewSelections = useMemo(() => previewSelections.flatMap(item => {
+    const parsed = parseCadSelectionLabel(item.label);
+    return parsed ? [{ item, parsed }] : [];
+  }), [previewSelections]);
+  const webPreviewSelections = useMemo(
+    () => previewSelections.filter(item => !parseCadSelectionLabel(item.label)),
+    [previewSelections],
+  );
   const canSend = Boolean(value.trim()) || attachments.length > 0 || previewSelections.length > 0;
   function sendGitConflictRequest(text: string) {
     const current = useChatStore.getState();
@@ -333,7 +390,14 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         : `${context}\n\n${prompt}`;
     }
     const svgs = sent.flatMap(file => file.kind === "svg" ? [file.content] : []);
-    const text = [prompt, ...svgs, previewSelectionText(cadSelection ? [...sentSelections, cadSelection] : sentSelections), importedFileText(sent.filter((file): file is Extract<Attachment, { kind: "text" }> => file.kind === "text"))].filter(Boolean).join("\n\n");
+    const modelSelections = sent
+      .filter((file): file is Extract<Attachment, { kind: "model" }> => file.kind === "model")
+      .map(file => ({
+        label: file.name,
+        text: `Mô hình 3D: ${isLocalModelPath(file.path) ? file.name : file.path}`,
+      }));
+    const allSelections = [...modelSelections, ...sentSelections, ...(cadSelection ? [cadSelection] : [])];
+    const text = [prompt, ...svgs, previewSelectionText(allSelections), importedFileText(sent.filter((file): file is Extract<Attachment, { kind: "text" }> => file.kind === "text"))].filter(Boolean).join("\n\n");
     const restore = () => {
       const current = useChatStore.getState();
       if (draft && replaceComposerDraft(draftChatId, "", draft)
@@ -366,10 +430,10 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     {recalled.length > 0 && <div className={styles.recalled} aria-label={t.recalled}>{recalled.map((item, index) => <span key={item.label}>
       <FileEdit size={14} aria-hidden="true" /><span title={item.label}>{item.label}</span>
       <button type="button" aria-label={`${t.removeMemory}: ${item.label}`} onClick={() => setRecalled(current => current.filter((_, i) => i !== index))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
-    {previewSelections.length > 0 && <div className={styles.recalled} aria-label={previewText.selectedElements}>{previewSelections.map(item => <span key={item.id}>
+    {webPreviewSelections.length > 0 && <div className={styles.recalled} aria-label={previewText.selectedElements}>{webPreviewSelections.map(item => <span key={item.id}>
       <MousePointerClick size={14} aria-hidden="true" /><span className={styles.previewSelector} title={item.label}>{item.label.split(" > ").pop()}</span>
       <button type="button" aria-label={`${previewText.removeElement}: ${item.label}`} onClick={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
-    {(attachments.length > 0 || cadSelection) && <div className={styles.tray} aria-label={chatText.attachedFiles}>
+    {(attachments.length > 0 || cadSelection || cadPreviewSelections.length > 0) && <div className={styles.tray} aria-label={chatText.attachedFiles}>
       {cadSelection && <AttachmentCard
         name={cadSelection.label}
         kind="solidcraft"
@@ -377,7 +441,30 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         removeLabel={`${previewText.removeElement}: ${cadSelection.label}`}
         remove={() => setDismissedCad(cadSelection.text)}
       />}
-      {attachments.map(file => file.kind === "text" || file.kind === "pdf" || file.kind === "docx"
+      {cadPreviewSelections.map(({ item, parsed }) => {
+        const modelPath = extractModelPath(item.text);
+        return <AttachmentCard
+          key={item.id}
+          name={parsed.fileName}
+          kind={parsed.kind}
+          subtitle={parsed.detail ? `${CAD_FILE_META[parsed.kind].label} · ${parsed.detail}` : CAD_FILE_META[parsed.kind].label}
+          onOpen={modelPath ? () => previewStoreFor(chatId).getState().openFile({ path: modelPath, name: parsed.fileName }) : undefined}
+          dodgeOnly
+          removeLabel={`${previewText.removeElement}: ${item.label}`}
+          remove={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}
+        />;
+      })}
+      {attachments.map(file => file.kind === "model"
+      ? <AttachmentCard
+          key={file.id}
+          name={file.name}
+          kind={file.cadKind}
+          subtitle={`${CAD_FILE_META[file.cadKind].label} · ${previewText.model.clickToView}`}
+          onOpen={() => previewStoreFor(chatId).getState().openFile({ path: file.path, name: file.name })}
+          disabled={uploading}
+          remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))}
+        />
+      : file.kind === "text" || file.kind === "pdf" || file.kind === "docx"
       ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "text" ? undefined : file.kind} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
       : file.kind === "svg"
       ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
@@ -404,6 +491,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         onSolidcraftOpen={linkSolidcraft}
         onFiles={(files) => void addFiles(files)}
         onPickPdf={() => void pickDocument()}
+        onPickModel={() => void pickModel()}
         onMemory={() => setMemory(true)}
       />
       <div className={styles.inputWrap}>

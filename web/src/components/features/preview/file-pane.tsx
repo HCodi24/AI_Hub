@@ -7,6 +7,9 @@ import { Button } from "@/components/button/button";
 import { notify } from "@/components/toast/toast";
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
+import { MODEL_FILE } from "@/lib/cad/load-model";
+import { isLocalModelPath, localModelDisplayName } from "@/lib/cad/local-model-cache";
+import { ModelPane } from "./model-pane";
 import { previewStoreFor } from "./preview-file-store";
 import { ApiError } from "@/lib/http";
 import { chatText } from "@/text/chat";
@@ -65,6 +68,7 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
   const [building, setBuilding] = useState(false);
   const [authoring, setAuthoring] = useState(false);
   const canRender = Boolean(folder) && /\.(tsx|jsx)$/i.test(path);
+  const isModel = MODEL_FILE.test(path);
   const writeData = async () => {
     setAuthoring(true);
     notify(t.dataUiStarted);
@@ -86,6 +90,7 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
   };
 
   useEffect(() => {
+    if (isModel) return;
     let active = true;
     setState({ status: "loading" });
     configApi.readFile(path)
@@ -96,9 +101,10 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
         if (active) setState({ status: "error", message: fileLoadError(error) });
       });
     return () => { active = false; };
-  }, [path]);
+  }, [path, isModel]);
 
-  const segments = useMemo(() => relativeSegments(path, folder), [path, folder]);
+  const segments = useMemo(() => isLocalModelPath(path) ? null : relativeSegments(path, folder), [path, folder]);
+  const displayPath = useMemo(() => isLocalModelPath(path) ? localModelDisplayName(path) : path, [path]);
   const lineNumbers = useMemo(
     () => (state.status === "ready" ? buildLineNumbers(state.content) : ""),
     [state],
@@ -107,7 +113,7 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
   return (
     <div className={styles.pane}>
       <div className={styles.bar}>
-      <div className={styles.breadcrumb} title={path}>
+      <div className={styles.breadcrumb} title={displayPath}>
         {segments ? (
           segments.map((segment, index) => {
             const isLast = index === segments.length - 1;
@@ -119,28 +125,34 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
             );
           })
         ) : (
-          <span className={styles.leaf}>{path}</span>
+          <span className={styles.leaf}>{displayPath}</span>
         )}
       </div>
       {canRender && <Button size="sm" title={t.viewUiTitle} disabled={building || authoring} onClick={() => void viewUi()}>{building ? t.viewUiBuilding : t.viewUi}</Button>}
       {canRender && <Button size="sm" title={t.dataUiTitle} disabled={building || authoring} onClick={() => void writeData()}>{authoring ? t.dataUiBuilding : t.dataUi}</Button>}
       </div>
 
-      {state.status === "loading" && (
-        <div className={styles.status} role="status">{chatText.loading}</div>
-      )}
-      {state.status === "error" && (
-        <div className={styles.alert} role="alert">{state.message}</div>
-      )}
-      {state.status === "ready" && (
+      {isModel ? (
+        <ModelPane path={path} />
+      ) : (
         <>
-          <div className={styles.viewer}>
-            <div className={styles.codeGrid}>
-              <pre className={styles.gutter} aria-hidden="true">{lineNumbers}</pre>
-              <pre className={styles.code}>{state.content}</pre>
-            </div>
-          </div>
-          {state.truncated && <p className={styles.note}>{chatText.fileTruncated}</p>}
+          {state.status === "loading" && (
+            <div className={styles.status} role="status">{chatText.loading}</div>
+          )}
+          {state.status === "error" && (
+            <div className={styles.alert} role="alert">{state.message}</div>
+          )}
+          {state.status === "ready" && (
+            <>
+              <div className={styles.viewer}>
+                <div className={styles.codeGrid}>
+                  <pre className={styles.gutter} aria-hidden="true">{lineNumbers}</pre>
+                  <pre className={styles.code}>{state.content}</pre>
+                </div>
+              </div>
+              {state.truncated && <p className={styles.note}>{chatText.fileTruncated}</p>}
+            </>
+          )}
         </>
       )}
     </div>

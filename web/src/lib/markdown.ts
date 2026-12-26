@@ -23,9 +23,30 @@ export function localImageUrl(href: string, base: string): string {
   if (/^(https?:|data:|blob:|\/api\/|\/\/)/i.test(href) || !/\.(png|jpe?g|gif|webp|svg)$/i.test(href)) return href;
   return `${LOCAL_IMAGE_API}${base}&path=${encodeURIComponent(localPath(href))}`;
 }
+/** Turns bare/quoted Windows 3D model paths outside code blocks and links into clickable local file links. */
+function linkifyLocalModelPaths(source: string): string {
+  const skip = /```[\s\S]*?```|`[^`\n]+`|\[[^\]]*\]\([^)]+\)/g;
+  const modelPath = /"([A-Za-z]:[\\/][^"\r\n<>|*?]+\.(?:step|stp|iges|igs|stl|glb|obj))"|(?<![A-Za-z0-9_\\/])([A-Za-z]:[\\/][^\s"'<>|*?`)]+\.(?:step|stp|iges|igs|stl|glb|obj))/gi;
+  const replaceSegment = (segment: string) => segment.replace(modelPath, (_match, quoted?: string, bare?: string) => {
+    const raw = (quoted ?? bare ?? "").trim();
+    const normalized = raw.replace(/\\/g, "/");
+    const name = normalized.split("/").pop() || raw;
+    const encoded = normalized.split("/").map((part, idx) => (idx === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))).join("/");
+    return `[${name}](file:///${encoded})`;
+  });
+  let out = "";
+  let last = 0;
+  for (const match of source.matchAll(skip)) {
+    const index = match.index ?? 0;
+    out += replaceSegment(source.slice(last, index)) + match[0];
+    last = index + match[0].length;
+  }
+  return out + replaceSegment(source.slice(last));
+}
 /** `imageBase` (folder and chat query) turns local image links into ones the browser can load. */
 export function markdownHtml(source: string, imageBase?: string): string {
-  const html = marked.parse(hideMemory(source), { async: false, gfm: true, breaks: true, walkTokens: (token) => {
+  const prepared = imageBase !== undefined ? linkifyLocalModelPaths(hideMemory(source)) : hideMemory(source);
+  const html = marked.parse(prepared, { async: false, gfm: true, breaks: true, walkTokens: (token) => {
     if (imageBase !== undefined && (token.type === "link" || token.type === "image")) {
       token.href = localImageUrl(token.href, imageBase);
       if (token.type === "link") token.href = localFileLink(token.href);

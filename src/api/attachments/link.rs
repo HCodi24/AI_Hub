@@ -80,7 +80,9 @@ pub(crate) async fn pick_document(
     }
     #[cfg(windows)]
     {
-        let picked = tokio::task::spawn_blocking(|| crate::api::folder::pick::pick_windows(true))
+        let picked = tokio::task::spawn_blocking(|| {
+            crate::api::folder::pick::pick_windows(crate::api::folder::pick::PickMode::Document)
+        })
             .await
             .map_err(internal_error)?
             .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không mở được hộp thoại chọn file"))?;

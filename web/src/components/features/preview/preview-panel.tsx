@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { FlaskConical, Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
+import { Box, FlaskConical, Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
 import { z } from "zod";
 import { useStore } from "zustand";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { configApi } from "@/apis/config.api";
 import { devApi } from "@/apis/dev.api";
 import { demoApi } from "@/apis/demo.api";
 import { Button } from "@/components/button/button";
@@ -10,7 +11,9 @@ import { IconButton } from "@/components/icon-button/icon-button";
 import { notify } from "@/components/toast/toast";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/web-test-view/web-test-view";
-import { http, parseResponse } from "@/lib/http";
+import { ApiError, http, parseResponse } from "@/lib/http";
+import { MODEL_FILE } from "@/lib/cad/load-model";
+import { registerLocalModel } from "@/lib/cad/local-model-cache";
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
 import { isComponentPreview } from "@/lib/component-preview";
@@ -164,6 +167,8 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     setReady(false);
   }, []);
   const [picking, setPicking] = useState(false);
+  const [pickingModel, setPickingModel] = useState(false);
+  const [draggingModel, setDraggingModel] = useState(false);
   const [zoom, setZoom] = useState(1);
   // The test mode shows the chat's hidden /web-test browser in place of the iframe; frames are fetched only in this mode.
   const webTest = useWebTestActive();
@@ -262,12 +267,55 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     setOpen(next);
     if (!next) setPicking(false);
   };
+  const storeId = standalone ? null : chatId;
+  const openModelDialog = useCallback(async () => {
+    if (pickingModel) return;
+    setPickingModel(true);
+    try {
+      const picked = await configApi.pickModel();
+      if (picked) previewStoreFor(storeId).getState().openFile(picked);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) notify(t.model.backendOutdated);
+      else notify(error instanceof Error ? error.message : t.model.openModelFailed);
+    } finally {
+      setPickingModel(false);
+    }
+  }, [pickingModel, storeId]);
+  const handleModelDrop = useCallback(async (files: File[]) => {
+    const models = files.filter((file) => MODEL_FILE.test(file.name));
+    if (models.length === 0) return;
+    for (const file of models) {
+      try {
+        const registered = await registerLocalModel(file);
+        previewStoreFor(storeId).getState().openFile(registered);
+      } catch (error) {
+        notify(`${file.name}: ${error instanceof Error ? error.message : t.model.loadFailed}`);
+      }
+    }
+  }, [storeId]);
   const resize = (next: number) => { const value = Math.max(MIN_WIDTH, Math.min(maxWidth, next)); setWidth(value); write(WIDTH_KEY, String(value)); };
   const submit = (event: FormEvent) => { event.preventDefault(); setUrl(draft.trim()); setVersion(v => v + 1); };
   return <>
     <IconButton data-glass="preview-toggle" className={styles.toggle} aria-label={open ? t.close : t.toggle} aria-expanded={open} onClick={() => toggle(!open)}><PanelRight size={20} /></IconButton>
-    {open && <aside ref={panel} data-glass="preview-panel" className={styles.panel} aria-label={t.toggle} data-preview data-resizing={resizing || undefined}
-      style={{ "--preview-width": `${panelWidth}px` } as CSSProperties}>
+    {open && <aside ref={panel} data-glass="preview-panel" className={styles.panel} aria-label={t.toggle} data-preview data-resizing={resizing || undefined} data-dragging={draggingModel || undefined}
+      style={{ "--preview-width": `${panelWidth}px` } as CSSProperties}
+      onDragOver={event => {
+        if (!event.dataTransfer?.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        setDraggingModel(true);
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+          setDraggingModel(false);
+        }
+      }}
+      onDrop={event => {
+        if (!event.dataTransfer?.types.includes("Files")) return;
+        event.preventDefault();
+        setDraggingModel(false);
+        void handleModelDrop(Array.from(event.dataTransfer.files));
+      }}>
       <div className={styles.handle} role="separator" aria-orientation="vertical" aria-label={t.resize}
         aria-valuemin={MIN_WIDTH} aria-valuemax={maxWidth} aria-valuenow={panelWidth} tabIndex={0}
         onPointerDown={event => {
@@ -284,7 +332,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      {files.length > 0 && <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} />}
+      {files.length > 0 && <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={() => void openModelDialog()} />}
       <div className={styles.page} hidden={active !== null}>
         <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
           <div className={styles.address}>
@@ -299,6 +347,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           {webTest && <IconButton type="button" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
             aria-pressed={testing} onClick={() => { setPicking(false); setWatchTest(!testing); }}><FlaskConical size={18} /></IconButton>}
           <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
+          <IconButton type="button" aria-label={t.model.openModel} title={t.model.openModelTitle} disabled={pickingModel} onClick={() => void openModelDialog()}><Box size={18} /></IconButton>
         </form>
         <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
         {folder && demoFiles && demoFiles.files > 0 && <div data-glass="preview-chrome" className={styles.server}>
@@ -322,9 +371,19 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           }} className={styles.frame} style={{ "--preview-zoom": zoom } as CSSProperties} src={src} title={t.toggle}
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />
         </div>
-          : <p className={styles.note}>{url ? t.invalid : t.empty}</p>}
+          : <div className={styles.emptyState}>
+            <p className={styles.note}>{url ? t.invalid : t.empty}</p>
+            <div className={styles.emptyActions}>
+              <Button size="sm" disabled={pickingModel} onClick={() => void openModelDialog()}>
+                <Box size={15} aria-hidden="true" />
+                {t.model.openModel}
+              </Button>
+              <span className={styles.dropSubhint}>{t.model.dropHint}</span>
+            </div>
+          </div>}
       </div>
-      {active !== null && <FilePane key={active} path={active} folder={folder} storeId={standalone ? null : chatId} />}
+      {active !== null && <FilePane key={active} path={active} folder={folder} storeId={storeId} />}
+      {draggingModel && <div className={styles.dropOverlay} aria-hidden="true"><span>{t.model.dropHint}</span></div>}
     </aside>}
   </>;
 }

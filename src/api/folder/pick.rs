@@ -1,13 +1,21 @@
 use crate::api::{ApiError, ApiResult};
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PickMode {
+    Folder,
+    Document,
+    Model,
+}
 
 /// Native "choose folder" dialog on the machine running the app. `{"path": null}` when the user cancels.
 /// shortcut: Windows uses the native Open dialog in folder-picking mode; other platforms remain unsupported.
 pub(crate) async fn pick_folder() -> ApiResult<Json<Value>> {
     #[cfg(windows)]
     {
-        let path = tokio::task::spawn_blocking(|| pick_windows(false))
+        let path = tokio::task::spawn_blocking(|| pick_windows(PickMode::Folder))
             .await
             .map_err(|_| folder_dialog_error())?
             .map_err(|_| folder_dialog_error())?;
@@ -20,6 +28,53 @@ pub(crate) async fn pick_folder() -> ApiResult<Json<Value>> {
     ))
 }
 
+/// Native "choose 3D model" dialog on the machine running the app. `{"path": null}` when cancelled.
+pub(crate) async fn pick_model() -> ApiResult<Json<Value>> {
+    #[cfg(windows)]
+    {
+        let picked = tokio::task::spawn_blocking(|| pick_windows(PickMode::Model))
+            .await
+            .map_err(|_| model_dialog_error())?
+            .map_err(|_| model_dialog_error())?;
+        let Some(raw) = picked else {
+            return Ok(Json(json!({ "path": null })));
+        };
+        let (path, name) = validate_picked_model(Path::new(&raw))?;
+        Ok(Json(json!({ "path": path, "name": name })))
+    }
+    #[cfg(not(windows))]
+    Err(ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "Chỉ hỗ trợ trên Windows",
+    ))
+}
+
+fn validate_picked_model(path: &Path) -> ApiResult<(String, String)> {
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    let supported = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            super::model::MODEL_EXTENSIONS
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        });
+    if !supported {
+        return Err(bad("Chỉ hỗ trợ file mô hình 3D (.step, .stp, .iges, .igs, .stl, .glb, .obj)"));
+    }
+    let real = std::fs::canonicalize(path).map_err(|_| bad("Không mở được file mô hình 3D"))?;
+    let real = crate::core::text::strip_verbatim(real);
+    if !real.is_file() {
+        return Err(bad("Không tìm thấy file mô hình 3D"));
+    }
+    let name = real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| bad("Tên file mô hình không hợp lệ"))?
+        .to_owned();
+    Ok((real.to_string_lossy().into_owned(), name))
+}
+
 #[cfg(windows)]
 fn folder_dialog_error() -> ApiError {
     ApiError::new(
@@ -29,7 +84,15 @@ fn folder_dialog_error() -> ApiError {
 }
 
 #[cfg(windows)]
-pub(crate) fn pick_windows(pdf: bool) -> Result<Option<String>, ()> {
+fn model_dialog_error() -> ApiError {
+    ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Không mở được hộp thoại chọn mô hình 3D",
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn pick_windows(mode: PickMode) -> Result<Option<String>, ()> {
     use std::{ffi::c_void, ptr};
     use windows_sys::{
         core::GUID,
@@ -180,23 +243,36 @@ pub(crate) fn pick_windows(pdf: bool) -> Result<Option<String>, ()> {
         }
         let set_options: unsafe extern "system" fn(*mut c_void, u32) -> i32 =
             method(dialog.0, SET_OPTIONS);
-        let mode = if pdf { 0 } else { FOS_PICKFOLDERS };
-        if set_options(dialog.0, options | mode | FOS_FORCEFILESYSTEM) < 0 {
+        let flags = if mode == PickMode::Folder { FOS_PICKFOLDERS } else { 0 };
+        if set_options(dialog.0, options | flags | FOS_FORCEFILESYSTEM) < 0 {
             return Err(());
         }
-        if pdf {
+        if mode != PickMode::Folder {
             // COMDLG_FILTERSPEC: a label and a pattern, both NUL-terminated UTF-16.
             #[repr(C)]
             struct Filter(*const u16, *const u16);
             let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-            let (all_label, all_pattern) = (wide("PDF & Word (*.pdf;*.docx)"), wide("*.pdf;*.docx"));
-            let (pdf_label, pdf_pattern) = (wide("PDF (*.pdf)"), wide("*.pdf"));
-            let (word_label, word_pattern) = (wide("Word (*.docx)"), wide("*.docx"));
-            let filters = [
-                Filter(all_label.as_ptr(), all_pattern.as_ptr()),
-                Filter(pdf_label.as_ptr(), pdf_pattern.as_ptr()),
-                Filter(word_label.as_ptr(), word_pattern.as_ptr()),
-            ];
+            let specs: Vec<(Vec<u16>, Vec<u16>)> = match mode {
+                PickMode::Document => vec![
+                    (wide("PDF & Word (*.pdf;*.docx)"), wide("*.pdf;*.docx")),
+                    (wide("PDF (*.pdf)"), wide("*.pdf")),
+                    (wide("Word (*.docx)"), wide("*.docx")),
+                ],
+                PickMode::Model => vec![
+                    (
+                        wide("Mô hình 3D (*.step;*.stp;*.iges;*.igs;*.stl;*.glb;*.obj)"),
+                        wide("*.step;*.stp;*.iges;*.igs;*.stl;*.glb;*.obj"),
+                    ),
+                    (wide("STEP (*.step;*.stp)"), wide("*.step;*.stp")),
+                    (wide("IGES (*.iges;*.igs)"), wide("*.iges;*.igs")),
+                    (wide("Mesh 3D (*.stl;*.glb;*.obj)"), wide("*.stl;*.glb;*.obj")),
+                ],
+                PickMode::Folder => Vec::new(),
+            };
+            let filters: Vec<Filter> = specs
+                .iter()
+                .map(|(label, pattern)| Filter(label.as_ptr(), pattern.as_ptr()))
+                .collect();
             let set_file_types: unsafe extern "system" fn(*mut c_void, u32, *const Filter) -> i32 =
                 method(dialog.0, SET_FILE_TYPES);
             if set_file_types(dialog.0, filters.len() as u32, filters.as_ptr()) < 0 {
@@ -240,5 +316,29 @@ pub(crate) fn pick_windows(pdf: bool) -> Result<Option<String>, ()> {
         CoTaskMemFree(raw_path.cast());
         let path = String::from_utf16(&wide_path).map_err(|_| ())?;
         Ok(Some(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_picked_model;
+
+    #[test]
+    fn validates_picked_model_paths() {
+        let dir = std::env::temp_dir().join(format!("ai-hub-pick-model-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let step = dir.join("bracket.STEP");
+        let txt = dir.join("readme.txt");
+        std::fs::write(&step, "ISO-10303-21;").unwrap();
+        std::fs::write(&txt, "hello").unwrap();
+
+        let (path, name) = validate_picked_model(&step).unwrap();
+        assert_eq!(name, "bracket.STEP");
+        assert!(path.ends_with("bracket.STEP"));
+        assert!(validate_picked_model(&txt).is_err());
+        assert!(validate_picked_model(&dir).is_err());
+        assert!(validate_picked_model(&dir.join("missing.stl")).is_err());
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

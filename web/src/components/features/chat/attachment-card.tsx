@@ -1,13 +1,16 @@
 import { FileText, Folder, X } from "lucide-react";
+import { CAD_FILE_META, CadFileIcon, cadFileKind, isCadFileKind, type CadFileKind } from "@/components/icons/cad-file-icon";
 import { PdfIcon } from "@/components/icons/pdf-icon";
 import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
 import { WordIcon } from "@/components/icons/word-icon";
 import { chatText } from "@/text/chat";
 import styles from "./attachment-card.module.css";
 
-export function AttachmentCard({ name, kind, remove, removeLabel, disabled = false, dodgeOnly = false }: {
+export function AttachmentCard({ name, kind, subtitle: customSubtitle, onOpen, remove, removeLabel, disabled = false, dodgeOnly = false }: {
   name: string;
-  kind?: "pdf" | "docx" | "solidcraft";
+  kind?: "pdf" | "docx" | "solidcraft" | CadFileKind;
+  subtitle?: string;
+  onOpen?: () => void;
   remove?: () => void;
   removeLabel?: string;
   disabled?: boolean;
@@ -19,12 +22,38 @@ export function AttachmentCard({ name, kind, remove, removeLabel, disabled = fal
   const trimmed = name.trim();
   const pdf = !solidcraft && !folder && (kind === "pdf" || /\.pdf$/i.test(trimmed));
   const word = !solidcraft && !folder && !pdf && (kind === "docx" || /\.docx?$/i.test(trimmed));
-  const badgeKind = solidcraft ? "solidcraft" : pdf ? "pdf" : word ? "word" : undefined;
-  const Icon = solidcraft ? SolidcraftIcon : folder ? Folder : pdf ? PdfIcon : word ? WordIcon : FileText;
-  const subtitle = solidcraft ? "SolidCraft" : folder ? "Folder" : pdf ? "PDF" : word ? "Word" : "File";
-  return <div className={styles.card} title={solidcraft ? name : label} data-companion-dodge-only={dodgeOnly ? "true" : undefined}>
-    <span className={styles.icon} data-kind={badgeKind}><Icon size={badgeKind ? 28 : 30} strokeWidth={1.6} aria-hidden="true" /></span>
-    <div className={styles.label}><strong>{label}</strong><span>{subtitle}</span></div>
-    {remove && <button className={styles.remove} type="button" disabled={disabled} aria-label={removeLabel ?? `${chatText.removeFile}: ${label}`} onClick={remove}><X size={14} aria-hidden="true" /></button>}
+  const cad = !solidcraft && !folder && !pdf && !word ? (isCadFileKind(kind) ? kind : cadFileKind(trimmed)) : null;
+  const badgeKind = solidcraft ? "solidcraft" : pdf ? "pdf" : word ? "word" : cad ?? undefined;
+  const subtitle = customSubtitle ?? (solidcraft ? "SolidCraft" : folder ? "Folder" : pdf ? "PDF" : word ? "Word" : cad ? CAD_FILE_META[cad].label : "File");
+  const icon = solidcraft
+    ? <SolidcraftIcon size={28} aria-hidden="true" />
+    : folder
+      ? <Folder size={30} strokeWidth={1.6} aria-hidden="true" />
+      : pdf
+        ? <PdfIcon size={28} aria-hidden="true" />
+        : word
+          ? <WordIcon size={28} aria-hidden="true" />
+          : cad
+            ? <CadFileIcon kind={cad} size={28} aria-hidden="true" />
+            : <FileText size={30} strokeWidth={1.6} aria-hidden="true" />;
+  const interactive = Boolean(onOpen);
+  return <div
+    className={styles.card}
+    data-clickable={interactive ? "true" : undefined}
+    role={interactive ? "button" : undefined}
+    tabIndex={interactive ? 0 : undefined}
+    title={solidcraft ? name : customSubtitle ? `${label} · ${customSubtitle}` : label}
+    data-companion-dodge-only={dodgeOnly ? "true" : undefined}
+    onClick={interactive ? () => onOpen?.() : undefined}
+    onKeyDown={interactive ? (event) => {
+      if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        onOpen?.();
+      }
+    } : undefined}
+  >
+    <span className={styles.icon} data-kind={badgeKind}>{icon}</span>
+    <div className={styles.label}><strong>{label}</strong><span title={subtitle}>{subtitle}</span></div>
+    {remove && <button className={styles.remove} type="button" disabled={disabled} aria-label={removeLabel ?? `${chatText.removeFile}: ${label}`} onClick={(event) => { event.stopPropagation(); remove(); }}><X size={14} aria-hidden="true" /></button>}
   </div>;
 }

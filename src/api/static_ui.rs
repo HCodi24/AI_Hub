@@ -33,6 +33,7 @@ fn content_type(path: &str) -> Option<&'static str> {
         "svg" => Some("image/svg+xml"),
         "png" => Some("image/png"),
         "woff2" => Some("font/woff2"),
+        "wasm" => Some("application/wasm"),
         "json" => Some("application/json; charset=utf-8"),
         "txt" => Some("text/plain; charset=utf-8"),
         "ico" => Some("image/x-icon"),
@@ -143,5 +144,6 @@ mod web_tests {
             Some("text/javascript; charset=utf-8")
         );
         assert_eq!(content_type("font.woff2"), Some("font/woff2"));
+        assert_eq!(content_type("occt-import-js.wasm"), Some("application/wasm"));
     }
 }

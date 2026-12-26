@@ -1,12 +1,15 @@
 "use client";
 
 import { useRef, type KeyboardEvent } from "react";
-import { X } from "lucide-react";
+import { Box, X } from "lucide-react";
+import { CadFileIcon, cadFileKind } from "@/components/icons/cad-file-icon";
+import { PdfIcon } from "@/components/icons/pdf-icon";
+import { WordIcon } from "@/components/icons/word-icon";
 import { previewText as t } from "@/text/preview";
 import type { PreviewState } from "./preview-file-store";
 import styles from "./preview-tabs.module.css";
 
-export function PreviewTabs({ files, active, setActive, closeFile }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile">) {
+export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel?: () => void }) {
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
 
   const tabIds: (string | null)[] = [null, ...files.map((f) => f.path)];
@@ -66,6 +69,14 @@ export function PreviewTabs({ files, active, setActive, closeFile }: Pick<Previe
       {files.map((file, i) => {
         const index = i + 1;
         const selected = active === file.path;
+        const cad = cadFileKind(file.name);
+        const fileIcon = cad
+          ? <CadFileIcon kind={cad} size={16} className={styles.tabIcon} aria-hidden="true" />
+          : /\.pdf$/i.test(file.name)
+            ? <PdfIcon size={16} style={{ color: "#dc2626" }} className={styles.tabIcon} aria-hidden="true" />
+            : /\.docx?$/i.test(file.name)
+              ? <WordIcon size={16} style={{ color: "#2563eb" }} className={styles.tabIcon} aria-hidden="true" />
+              : null;
         return (
           <div
             key={file.path}
@@ -78,6 +89,7 @@ export function PreviewTabs({ files, active, setActive, closeFile }: Pick<Previe
             onClick={() => setActive(file.path)}
             onKeyDown={handleKeyDown(index, file.path)}
           >
+            {fileIcon}
             <span className={styles.tabName}>{file.name}</span>
             <button
               type="button"
@@ -94,6 +106,18 @@ export function PreviewTabs({ files, active, setActive, closeFile }: Pick<Previe
           </div>
         );
       })}
+      {onOpenModel && (
+        <button
+          type="button"
+          className={styles.openModelBtn}
+          aria-label={t.model.openModel}
+          title={t.model.openModelTitle}
+          onClick={onOpenModel}
+        >
+          <Box size={15} aria-hidden="true" />
+          <span>3D</span>
+        </button>
+      )}
     </div>
   );
 }

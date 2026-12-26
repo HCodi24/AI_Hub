@@ -4,12 +4,17 @@ import type { ChatMessage as Message, StreamData } from "@/schema/chat.schema";
 import { MarkdownView } from "@/components/markdown-view/markdown-view";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { chatText } from "@/text/chat";
+import { previewText } from "@/text/preview";
 import { DebateCard } from "@/components/features/debate/debate-card";
 import { DOCX_MIME, PDF_MIME, splitImportedFileText } from "@/lib/import-file";
+import { MODEL_FILE } from "@/lib/cad/load-model";
+import { previewStoreFor } from "@/components/features/preview/preview-file-store";
+import { useChatStore } from "./chat-store";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { stripDevChatPreamble } from "@/lib/dev-chat-preamble";
 import { useKnownSkills } from "@/lib/skill-tokens";
 import { AttachmentCard } from "./attachment-card";
+import { CadFileIcon, parseCadSelectionLabel } from "@/components/icons/cad-file-icon";
 import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { ChatActivity } from "./activity/chat-activity";
@@ -76,7 +81,17 @@ function CopyMessageButton({ text }: { text: string }) {
 
 export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
   const user = message.role === "user";
+  const folder = useChatStore((state) => state.settings.folder);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
+  const openLocalFile = (path: string) => {
+    const full = /^([a-z]:|[\\/])/i.test(path) || !folder ? path : `${folder.replace(/[\\/]+$/, "")}/${path.replace(/^\.[\\/]/, "")}`;
+    previewStoreFor(chatId).getState().openFile({ path: full, name: full.split(/[\\/]/).pop() || full });
+  };
+  const extractModelPath = (text: string): string | null => {
+    const match = /^Mô hình 3D:\s*(.+)$/m.exec(text);
+    const candidate = match?.[1]?.trim();
+    return candidate && /^([a-z]:[\\/]|[\\/])/i.test(candidate) && MODEL_FILE.test(candidate) ? candidate : null;
+  };
   const knownSkills = useKnownSkills();
   /** Model identity comes only from this message: one chat can mix worker turns with different models. */
   const model = message.model.trim();
@@ -105,12 +120,33 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       petState={petState}
     />
     {message.debate_id ? <DebateCard id={message.debate_id} /> : imported ? <>
-      {imported.text && <MarkdownView source={imported.text} skills={knownSkills} />}
+      {imported.text && <MarkdownView source={imported.text} skills={knownSkills} onOpenFile={openLocalFile} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} />}
       {imported.selections.length > 0 && <section className={styles.selections} aria-label="Phần tử đã chọn">
-        {imported.selections.map((item, index) => <details key={index} className={styles.selection}>
-          <summary title={item.label}>{/^SolidCraft:/i.test(item.label) ? <SolidcraftIcon size={16} style={{ color: "#0284c7" }} aria-hidden="true" /> : <MousePointerClick size={16} aria-hidden="true" />}<span>{item.label.split(" > ").pop()}</span><ChevronRight className={styles.selectionArrow} size={16} aria-hidden="true" /></summary>
-          <div className={styles.selectionContent}><p>{item.label}</p><MarkdownView source={item.text} /></div>
-        </details>)}
+        {imported.selections.map((item, index) => {
+          const cadItem = !/^SolidCraft:/i.test(item.label) ? parseCadSelectionLabel(item.label) : null;
+          const modelPath = cadItem ? extractModelPath(item.text) : null;
+          return <details key={index} className={styles.selection}>
+            <summary title={item.label}>
+              {/^SolidCraft:/i.test(item.label)
+                ? <SolidcraftIcon size={16} style={{ color: "#0284c7" }} aria-hidden="true" />
+                : cadItem
+                  ? <CadFileIcon kind={cadItem.kind} size={18} aria-hidden="true" />
+                  : <MousePointerClick size={16} aria-hidden="true" />}
+              <span>{item.label.split(" > ").pop()}</span>
+              {modelPath && <button
+                type="button"
+                className={styles.selectionOpenBtn}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openLocalFile(modelPath);
+                }}
+              >{previewText.model.openInPreview}</button>}
+              <ChevronRight className={styles.selectionArrow} size={16} aria-hidden="true" />
+            </summary>
+            <div className={styles.selectionContent}><p>{item.label}</p><MarkdownView source={item.text} onOpenFile={openLocalFile} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} /></div>
+          </details>;
+        })}
       </section>}
       {imported.files.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}

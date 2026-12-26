@@ -1,13 +1,21 @@
 .card { position: relative; display: inline-flex; align-items: center; gap: 10px; width: 180px; max-width: 100%; min-height: 72px; padding: 8px 36px 8px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--color-surface-raised); box-shadow: var(--shadow-edge); }
+.card[data-clickable="true"] { cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out); }
+.card[data-clickable="true"]:hover { border-color: var(--accent); }
+.card[data-clickable="true"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .icon { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 10px; background: var(--color-muted); color: var(--muted); }
 .icon > svg { width: 24px; height: 24px; }
 .icon[data-kind="pdf"] { background: color-mix(in srgb, #e53935 14%, transparent); color: #dc2626; }
 .icon[data-kind="word"] { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
 .icon[data-kind="solidcraft"] { background: color-mix(in srgb, #0284c7 14%, transparent); color: #0284c7; }
-.icon[data-kind="pdf"] > svg, .icon[data-kind="word"] > svg, .icon[data-kind="solidcraft"] > svg { width: 28px; height: 28px; }
+.icon[data-kind="step"] { background: color-mix(in srgb, #d97706 14%, transparent); color: #d97706; }
+.icon[data-kind="iges"] { background: color-mix(in srgb, #0d9488 14%, transparent); color: #0d9488; }
+.icon[data-kind="stl"] { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }
+.icon[data-kind="glb"] { background: color-mix(in srgb, #059669 14%, transparent); color: #059669; }
+.icon[data-kind="obj"] { background: color-mix(in srgb, #4f46e5 14%, transparent); color: #4f46e5; }
+.icon[data-kind] > svg { width: 28px; height: 28px; }
 .label { display: grid; gap: 3px; min-width: 0; }
 .label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--text); }
-.label > span { font-size: 12px; color: var(--muted); }
+.label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .card > .remove { position: absolute; display: grid; place-items: center; top: 0; right: 0; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text); }
 .remove::before { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; background: var(--text); }
 .remove > svg { position: relative; color: var(--color-surface-raised); }

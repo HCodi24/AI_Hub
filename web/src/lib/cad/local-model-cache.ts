@@ -1,0 +1,48 @@
+export const LOCAL_MODEL_PREFIX = "local-model://";
+export const MAX_LOCAL_MODEL_BYTES = 200 * 1024 * 1024;
+const MAX_CACHED_MODELS = 20;
+
+const cache = new Map<string, { name: string; bytes: ArrayBuffer }>();
+
+export function isLocalModelPath(path: string): boolean {
+  return path.startsWith(LOCAL_MODEL_PREFIX);
+}
+
+export function localModelDisplayName(path: string): string {
+  if (!isLocalModelPath(path)) return path.split(/[\\/]/).pop() || path;
+  const cached = cache.get(path);
+  if (cached) return cached.name;
+  const rest = path.slice(LOCAL_MODEL_PREFIX.length);
+  const slash = rest.indexOf("/");
+  const encoded = slash >= 0 ? rest.slice(slash + 1) : rest;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
+}
+
+export async function registerLocalModel(file: File): Promise<{ path: string; name: string }> {
+  if (file.size > MAX_LOCAL_MODEL_BYTES) {
+    throw new Error("File mô hình 3D vượt quá giới hạn 200 MB.");
+  }
+  const bytes = await file.arrayBuffer();
+  const id = crypto.randomUUID();
+  const path = `${LOCAL_MODEL_PREFIX}${id}/${encodeURIComponent(file.name)}`;
+  cache.set(path, { name: file.name, bytes });
+  while (cache.size > MAX_CACHED_MODELS) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  return { path, name: file.name };
+}
+
+export function getLocalModelBytes(path: string): Uint8Array | null {
+  const entry = cache.get(path);
+  if (!entry) return null;
+  // Refresh LRU order so recently viewed models stay cached.
+  cache.delete(path);
+  cache.set(path, entry);
+  return new Uint8Array(entry.bytes.slice(0));
+}

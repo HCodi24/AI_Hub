@@ -18,7 +18,7 @@ export const chatText = {
   connectedApps: "Ứng dụng kết nối",
   backToMenu: "Quay lại",
   openSolidcraft: "Mở SolidCraft",
-  importFile: "Nhập file", pickPdf: "Chọn PDF / Word trên máy (mọi dung lượng)", removeFile: "Xóa file đính kèm", attachedFiles: "File đính kèm",
+  importFile: "Nhập file", pickPdf: "Chọn PDF / Word trên máy (mọi dung lượng)", openModel: "Mở mô hình 3D", removeFile: "Xóa file đính kèm", attachedFiles: "File đính kèm",
   imageTooLarge: "Ảnh tối đa 10 MB mỗi file.",
   pdfAttachment: "File PDF",
   docxAttachment: "File Word",

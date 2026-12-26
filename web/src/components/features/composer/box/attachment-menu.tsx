@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ComponentType } from "react";
-import { Check, ChevronLeft, ChevronRight, FileEdit, FileText, FileUp, ImagePlus, LayoutGrid, Plus, Scale, type LucideProps } from "lucide-react";
+import { Box, Check, ChevronLeft, ChevronRight, FileEdit, FileText, FileUp, ImagePlus, LayoutGrid, Plus, Scale, type LucideProps } from "lucide-react";
 import { systemApi } from "@/apis/system.api";
 import { Button } from "@/components/button/button";
 import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
@@ -19,6 +19,7 @@ type Props = {
   onSolidcraftOpen?: () => void;
   onFiles: (files: File[]) => void;
   onPickPdf: () => void;
+  onPickModel: () => void;
   onMemory: () => void;
 };
 
@@ -30,7 +31,7 @@ type ConnectedAppItem = {
   open: () => Promise<void>;
 };
 
-export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisabled, solidcraftLinked = false, onFiles, onPickPdf, onMemory, onDebate, onSolidcraftOpen }: Props) {
+export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisabled, solidcraftLinked = false, onFiles, onPickPdf, onPickModel, onMemory, onDebate, onSolidcraftOpen }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const attachmentMenu = useRef<HTMLDetailsElement>(null);
@@ -113,6 +114,10 @@ export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisable
             closeMenu();
             onPickPdf();
           }}><FileText size={18} aria-hidden="true" />{chatText.pickPdf}</Button>
+          <Button variant="ghost" type="button" disabled={disabled} onClick={() => {
+            closeMenu();
+            onPickModel();
+          }}><Box size={18} aria-hidden="true" />{chatText.openModel}</Button>
           <Button variant="ghost" type="button" disabled={memoryDisabled} onClick={() => {
             closeMenu();
             attachmentMenu.current?.querySelector("summary")?.focus();

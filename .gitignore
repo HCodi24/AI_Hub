@@ -6,6 +6,8 @@ web/node_modules/
 web/.next/
 web/out/
 web/*.tsbuildinfo
+# Copied from node_modules by web/scripts/copy-occt.cjs before dev/build
+web/public/vendor/occt/
 
 # Desktop app (Tauri)
 desktop/target/

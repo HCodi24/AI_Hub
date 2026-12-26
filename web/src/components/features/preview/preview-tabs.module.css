@@ -57,6 +57,10 @@
   outline-offset: 1px;
 }
 
+.tabIcon {
+  flex: none;
+}
+
 .tabName {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -90,6 +94,35 @@
 }
 
 .tabClose:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.openModelBtn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.openModelBtn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.openModelBtn:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
