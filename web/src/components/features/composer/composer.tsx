@@ -443,11 +443,17 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       />}
       {cadPreviewSelections.map(({ item, parsed }) => {
         const modelPath = extractModelPath(item.text);
+        const cardKind = parsed.selectionKind === "measure"
+          ? "cad-measure"
+          : parsed.selectionKind === "face"
+            ? "cad-face"
+            : parsed.kind;
+        const subtitle = parsed.detail || CAD_FILE_META[parsed.kind].label;
         return <AttachmentCard
           key={item.id}
           name={parsed.fileName}
-          kind={parsed.kind}
-          subtitle={parsed.detail ? `${CAD_FILE_META[parsed.kind].label} · ${parsed.detail}` : CAD_FILE_META[parsed.kind].label}
+          kind={cardKind}
+          subtitle={subtitle}
           onOpen={modelPath ? () => previewStoreFor(chatId).getState().openFile({ path: modelPath, name: parsed.fileName }) : undefined}
           dodgeOnly
           removeLabel={`${previewText.removeElement}: ${item.label}`}

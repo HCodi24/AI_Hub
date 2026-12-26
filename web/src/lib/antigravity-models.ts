@@ -19,3 +19,13 @@ export function antigravityVariants(models: readonly string[]) {
   }
   return groups;
 }
+
+/** Quota bucket in `agy /usage` (`Gemini Models` vs `Claude and GPT models`) for a selected Antigravity model. */
+export function antigravityQuotaGroup(model?: string): "Gemini" | "Claude" | null {
+  if (!model) return null;
+  const id = antigravityModel(model).id.trim().toLowerCase();
+  if (!id) return null;
+  if (id.startsWith("gemini") || id.startsWith("orchestrator") || /^(neon|carbon|helium|hydrogen|argon)\b/.test(id)) return "Gemini";
+  if (id.startsWith("claude") || /^(gpt|chatgpt|openai|o\d)/.test(id)) return "Claude";
+  return null;
+}

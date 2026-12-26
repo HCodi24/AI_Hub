@@ -7,6 +7,8 @@
 .icon[data-kind="pdf"] { background: color-mix(in srgb, #e53935 14%, transparent); color: #dc2626; }
 .icon[data-kind="word"] { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
 .icon[data-kind="solidcraft"] { background: color-mix(in srgb, #0284c7 14%, transparent); color: #0284c7; }
+.icon[data-kind="cad-face"] { background: color-mix(in srgb, #0891b2 14%, transparent); color: #0891b2; }
+.icon[data-kind="cad-measure"] { background: color-mix(in srgb, #e11d48 14%, transparent); color: #e11d48; }
 .icon[data-kind="step"] { background: color-mix(in srgb, #d97706 14%, transparent); color: #d97706; }
 .icon[data-kind="iges"] { background: color-mix(in srgb, #0d9488 14%, transparent); color: #0d9488; }
 .icon[data-kind="stl"] { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }

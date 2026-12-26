@@ -6,7 +6,7 @@ import { MutisSlider } from "@/components/slider/mutis-slider";
 import { chatText } from "@/text/chat";
 import { modelEffortOptions, effortsFor, effortFor } from "@/constants/chat";
 import { SOURCE_LOGOS } from "@/constants/source-logos";
-import { antigravityModel, ANTIGRAVITY_EFFORTS } from "@/lib/antigravity-models";
+import { antigravityModel, antigravityQuotaGroup, ANTIGRAVITY_EFFORTS } from "@/lib/antigravity-models";
 import { isModelVisible, useModelVisibility } from "@/lib/model-visibility";
 import { modelDisplayLabel, providerDisplayLabel } from "@/lib/model-display-label";
 import { usePopupFit } from "@/lib/use-popup-fit";
@@ -160,6 +160,15 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
   const apiTokenProviders = isMutis
     ? mutisProviders.filter(entry => !entry.kind.endsWith("_cli"))
     : provider && !cli ? [provider] : [];
+  const limitModelFor = (providerId: string, kind: string): string | undefined => {
+    if (kind !== "antigravity_cli") return undefined;
+    if (!isMutis) return settings.model;
+    const roleModels = [lead, worker, checker]
+      .filter(role => role?.provider_id === providerId && role.model)
+      .map(role => role!.model);
+    const groups = [...new Set(roleModels.map(model => antigravityQuotaGroup(model)).filter(Boolean))];
+    return groups.length === 1 ? roleModels[0] : undefined;
+  };
   return <><ChatPermission supportsCommands={!!cli || isAgentSource(provider)} limit={permissionLimit} scope={permissionScope} menuRef={permissions} otherMenuRef={picker} />
   {afterPermission}
   <div data-glass="model-group" className={styles.modelGroup}>
@@ -191,7 +200,7 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
       </div>
     </details>
     {limitProviders.map(({ id, name, kind }) => (
-      <CliLimits key={id} providerId={id} name={name} kind={kind} />
+      <CliLimits key={id} providerId={id} name={name} kind={kind} selectedModel={limitModelFor(id, kind)} />
     ))}
     {apiTokenProviders.map(entry => (
       <ApiTokenMeter key={entry.id} name={providerDisplayLabel(entry.name)} providers={[entry]} selectedModel={!isMutis ? settings.model : undefined}

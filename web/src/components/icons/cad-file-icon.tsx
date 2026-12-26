@@ -1,6 +1,7 @@
 import type { LucideProps } from "lucide-react";
 
 export type CadFileKind = "step" | "iges" | "stl" | "glb" | "obj";
+export type CadSelectionKind = "file" | "face" | "measure";
 
 export const CAD_FILE_META: Record<CadFileKind, { label: string; color: string }> = {
   step: { label: "STEP", color: "#d97706" },
@@ -9,6 +10,11 @@ export const CAD_FILE_META: Record<CadFileKind, { label: string; color: string }
   glb: { label: "GLB", color: "#059669" },
   obj: { label: "OBJ", color: "#4f46e5" },
 };
+
+export const CAD_SELECTION_COLOR = {
+  face: "#0891b2",
+  measure: "#e11d48",
+} as const;
 
 export function cadFileKind(name: string): CadFileKind | null {
   const trimmed = name.trim();
@@ -24,12 +30,23 @@ export function isCadFileKind(value: string | undefined): value is CadFileKind {
   return value === "step" || value === "iges" || value === "stl" || value === "glb" || value === "obj";
 }
 
-export function parseCadSelectionLabel(label: string): { fileName: string; detail: string; kind: CadFileKind } | null {
+export function parseCadSelectionLabel(label: string): {
+  fileName: string;
+  detail: string;
+  kind: CadFileKind;
+  selectionKind: CadSelectionKind;
+} | null {
   const [rawName, ...rest] = label.split(" · ");
   const fileName = rawName.trim();
   const kind = cadFileKind(fileName);
   if (!kind) return null;
-  return { fileName, detail: rest.join(" · ").trim(), kind };
+  const detail = rest.join(" · ").trim();
+  const selectionKind: CadSelectionKind = !detail
+    ? "file"
+    : /^Đo\b/i.test(detail)
+      ? "measure"
+      : "face";
+  return { fileName, detail, kind, selectionKind };
 }
 
 function BadgeLetters({ kind }: { kind: CadFileKind }) {
@@ -111,7 +128,112 @@ export function CadFileIcon({
       strokeWidth={1.6}
       strokeLinejoin="round"
     />
+    {/* Isometric 3D cube mark above the format badge */}
+    <path
+      d="M13 5.4 L16.5 7.4 L13 9.4 L9.5 7.4 Z"
+      fill="color-mix(in srgb, currentColor 28%, var(--color-surface-raised))"
+    />
+    <path
+      d="M13 5.4 L16.5 7.4 V11.4 L13 13.4 L9.5 11.4 V7.4 Z M9.5 7.4 L13 9.4 L16.5 7.4 M13 9.4 V13.4"
+      stroke="currentColor"
+      strokeWidth={1.25}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
     <rect x="3" y="15" width="26" height="11" rx="2.5" fill="currentColor" />
     <BadgeLetters kind={kind} />
+  </svg>;
+}
+
+/** Isometric 3D cube with a highlighted selected face (used for picked 3D face cards). */
+export function CadFaceIcon({
+  size = 24,
+  color,
+  strokeWidth: _strokeWidth,
+  absoluteStrokeWidth: _absolute,
+  style,
+  ...props
+}: LucideProps) {
+  return <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 32 32"
+    width={size}
+    height={size}
+    fill="none"
+    style={{ color: color ?? CAD_SELECTION_COLOR.face, ...style }}
+    {...props}
+  >
+    <path
+      d="M5.6 10 L16 16 V28 L5.6 22 Z"
+      fill="var(--color-surface-raised)"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinejoin="round"
+    />
+    <path
+      d="M16 16 L26.4 10 V22 L16 28 Z"
+      fill="color-mix(in srgb, currentColor 16%, var(--color-surface-raised))"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinejoin="round"
+    />
+    <path
+      d="M16 4 L26.4 10 L16 16 L5.6 10 Z"
+      fill="currentColor"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinejoin="round"
+    />
+    <circle cx="16" cy="10" r="1.9" fill="#ffffff" />
+  </svg>;
+}
+
+/** CAD dimension callout icon with witness lines and two-way arrow (used for 3D measurement cards). */
+export function CadMeasureIcon({
+  size = 24,
+  color,
+  strokeWidth: _strokeWidth,
+  absoluteStrokeWidth: _absolute,
+  style,
+  ...props
+}: LucideProps) {
+  return <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 32 32"
+    width={size}
+    height={size}
+    fill="none"
+    style={{ color: color ?? CAD_SELECTION_COLOR.measure, ...style }}
+    {...props}
+  >
+    <rect
+      x="5.5"
+      y="18.5"
+      width="21"
+      height="6.5"
+      rx="1.8"
+      fill="color-mix(in srgb, currentColor 16%, var(--color-surface-raised))"
+      stroke="currentColor"
+      strokeWidth={1.6}
+    />
+    <path
+      d="M11 18.5 V21.8 M16 18.5 V22.8 M21 18.5 V21.8"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+    />
+    <path
+      d="M5.5 6.5 V16 M26.5 6.5 V16"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+    />
+    <path
+      d="M7.5 11.2 H24.5 M11 7.8 L7.5 11.2 L11 14.6 M21 7.8 L24.5 11.2 L21 14.6"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
   </svg>;
 }

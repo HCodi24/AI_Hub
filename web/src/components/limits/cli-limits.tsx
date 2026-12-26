@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { http, parseResponse } from "@/lib/http";
+import { antigravityQuotaGroup } from "@/lib/antigravity-models";
 import { usePopupFit } from "@/lib/use-popup-fit";
 import type { TooltipRow } from "@/components/tooltip/tooltip-layer";
 import { chatText as t } from "@/text/chat";
@@ -12,7 +13,16 @@ const LimitsSchema = z.object({
   windows: z.array(z.object({ label: z.string(), used_percent: z.number().min(0).max(100).nullable(), status: z.string(), resets_at: z.number().nullable() })),
 });
 
-export function CliLimits({ providerId, name, kind }: { providerId: string; name: string; kind: string }) {
+function windowSpan(label: string): "5h" | "Weekly" | null {
+  const mapped = t.limitWindowLabels[label as keyof typeof t.limitWindowLabels];
+  if (mapped === "5h" || mapped === "Weekly") return mapped;
+  const tail = label.split("·").pop()?.trim().toLowerCase() ?? "";
+  if (tail === "five hour" || tail === "5h") return "5h";
+  if (tail === "weekly" || tail === "7d") return "Weekly";
+  return null;
+}
+
+export function CliLimits({ providerId, name, kind, selectedModel }: { providerId: string; name: string; kind: string; selectedModel?: string }) {
   const popup = useRef<HTMLDetailsElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -48,20 +58,26 @@ export function CliLimits({ providerId, name, kind }: { providerId: string; name
     ({ label, used_percent }) => !(label === "extra_usage" && Math.round(used_percent ?? 0) < 1),
   );
   const current = windows.filter(w => w.resets_at == null || w.resets_at > now);
-  const percent = current.reduce<number | null>((max, w) => w.used_percent == null ? max : Math.max(max ?? 0, w.used_percent), null);
-  const rejected = current.some(w => w.status === "rejected");
-  const warning = percent == null ? current.some(w => w.status === "allowed_warning") : percent >= 70;
+  const quotaGroup = kind === "antigravity_cli" ? antigravityQuotaGroup(selectedModel) : null;
+  const groupPrefix = quotaGroup ? `${quotaGroup.toLowerCase()} ·` : null;
+  const hasGroup = groupPrefix != null && windows.some(w => w.label.toLowerCase().startsWith(groupPrefix));
+  const ringWindows = hasGroup && groupPrefix
+    ? current.filter(w => w.label.toLowerCase().startsWith(groupPrefix))
+    : current;
+  const percent = ringWindows.reduce<number | null>((max, w) => w.used_percent == null ? max : Math.max(max ?? 0, w.used_percent), null);
+  const rejected = ringWindows.some(w => w.status === "rejected");
+  const warning = percent == null ? ringWindows.some(w => w.status === "allowed_warning") : percent >= 70;
   const state = rejected || (percent != null && percent >= 90) ? "limit"
     : warning ? "warning" : percent === 0 ? "unused" : percent != null ? "normal" : "unknown";
   const statusLabel = rejected ? t.limitReached : percent != null ? t.limitUsed(Math.round(percent)) : warning ? t.limitWarning : t.limitUnknown;
   const providerName = kind === "codex_cli" ? "Codex"
     : kind === "claude_cli" ? "Claude"
     : kind === "antigravity_cli" ? "Antigravity" : name;
-  const limitTitle = `Hạn mức ${providerName}`;
+  const limitTitle = quotaGroup ? `Hạn mức ${providerName} · ${quotaGroup}` : `Hạn mức ${providerName}`;
   const summaryLabel = `${limitTitle}: ${statusLabel}`;
-  // Codex and Claude hover text covers one window (right-click switches); the ring still shows the fullest one.
-  const hasSpans = kind === "codex_cli" || kind === "claude_cli";
-  const shown = current.find(w => t.limitWindowLabels[w.label as keyof typeof t.limitWindowLabels] === span);
+  // Codex, Claude, and single-group Antigravity hover text covers one window (right-click switches); the ring still shows the fullest one in that group.
+  const hasSpans = kind === "codex_cli" || kind === "claude_cli" || (kind === "antigravity_cli" && hasGroup);
+  const shown = ringWindows.find(w => windowSpan(w.label) === span);
   const progressPercent = shown?.used_percent ?? null;
   const hoverText = !hasSpans || rejected ? statusLabel
     : `${span}: ${progressPercent != null ? t.limitUsed(Math.round(progressPercent)) : shown?.status === "allowed_warning" ? t.limitWarning : t.limitUnknown}`;

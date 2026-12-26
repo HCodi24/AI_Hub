@@ -14,7 +14,7 @@ import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { stripDevChatPreamble } from "@/lib/dev-chat-preamble";
 import { useKnownSkills } from "@/lib/skill-tokens";
 import { AttachmentCard } from "./attachment-card";
-import { CadFileIcon, parseCadSelectionLabel } from "@/components/icons/cad-file-icon";
+import { CadFaceIcon, CadFileIcon, CadMeasureIcon, parseCadSelectionLabel } from "@/components/icons/cad-file-icon";
 import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { ChatActivity } from "./activity/chat-activity";
@@ -130,7 +130,11 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
               {/^SolidCraft:/i.test(item.label)
                 ? <SolidcraftIcon size={16} style={{ color: "#0284c7" }} aria-hidden="true" />
                 : cadItem
-                  ? <CadFileIcon kind={cadItem.kind} size={18} aria-hidden="true" />
+                  ? cadItem.selectionKind === "measure"
+                    ? <CadMeasureIcon size={18} aria-hidden="true" />
+                    : cadItem.selectionKind === "face"
+                      ? <CadFaceIcon size={18} aria-hidden="true" />
+                      : <CadFileIcon kind={cadItem.kind} size={18} aria-hidden="true" />
                   : <MousePointerClick size={16} aria-hidden="true" />}
               <span>{item.label.split(" > ").pop()}</span>
               {modelPath && <button
