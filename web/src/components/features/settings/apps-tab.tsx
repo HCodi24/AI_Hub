@@ -37,7 +37,7 @@ export function AppsTab() {
         return <li key={name}>
           <span className={styles.rowText}><strong>{info.title}</strong><small>{info.about}</small>
             {!server && <small role="status">{t.apps.missing} <a href={info.download} target="_blank" rel="noreferrer">{t.apps.download}</a></small>}</span>
-          {name === "solidcraft" && entry?.enabled && server && <Button size="sm" onClick={() => void systemApi.openSolidcraft().catch(error => notify(errorText(error, t.error)))}>{t.apps.open}</Button>}
+          {entry?.enabled && server && <Button size="sm" onClick={() => void (name === "soma" ? systemApi.openSoma() : systemApi.openSolidcraft()).catch(error => notify(errorText(error, t.error)))}>{t.apps.open}</Button>}
           <Switch checked={Boolean(entry?.enabled)} disabled={busy || (!server && !entry?.enabled)} aria-label={`${t.apps.connect} ${info.title}`}
             onChange={event => void connect(name, event.target.checked)} />
         </li>;

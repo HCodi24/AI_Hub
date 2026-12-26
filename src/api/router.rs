@@ -25,6 +25,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/dev/status", get(crate::api::dev::dev_status))
         .route("/api/system/memory", get(crate::api::system::memory))
         .route("/api/cad/solidcraft/open", post(crate::api::cad::open_solidcraft))
+        .route("/api/cad/soma/open", post(crate::api::cad::open_soma))
         .route("/api/window/snap-layouts", post(crate::api::cad::show_snap_layouts))
         .route("/api/apps", get(crate::api::cad::list_apps))
         .route("/api/cad/selection", get(crate::api::cad::selection))

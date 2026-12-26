@@ -15,6 +15,8 @@ export const chatText = {
   fileBackendOutdated: "Backend chưa được cập nhật. Hãy dùng ‘Build & khởi động lại’ để cập nhật.",
   fileTruncated: "Chỉ hiển thị phần đầu của tệp (512 KB)",
   petStatus: { thinking: "Đang suy nghĩ", working: "Đang xử lý", replying: "Đang trả lời", waiting: "Chờ bạn", failed: "Có lỗi" },
+  connectedApps: "Ứng dụng kết nối",
+  backToMenu: "Quay lại",
   openSolidcraft: "Mở SolidCraft",
   importFile: "Nhập file", pickPdf: "Chọn PDF / Word trên máy (mọi dung lượng)", removeFile: "Xóa file đính kèm", attachedFiles: "File đính kèm",
   imageTooLarge: "Ảnh tối đa 10 MB mỗi file.",

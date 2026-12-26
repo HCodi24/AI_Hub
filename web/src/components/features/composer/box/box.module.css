@@ -2,10 +2,14 @@
 .attachments > summary { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; list-style: none; }
 .attachments > summary::-webkit-details-marker { display: none; }
 .attachments > summary[aria-disabled="true"] { cursor: default; opacity: 1; }
-.attachmentMenu { position: absolute; bottom: calc(100% + var(--space-3)); left: 0; padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius); background: var(--color-surface-raised); box-shadow: var(--shadow-2); z-index: var(--z-toolbar); }
+.attachmentMenu { position: absolute; bottom: calc(100% + var(--space-3)); left: 0; min-width: 220px; padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius); background: var(--color-surface-raised); box-shadow: var(--shadow-2); z-index: var(--z-toolbar); }
 .attachmentMenu > button { display: flex; justify-content: flex-start; width: 100%; min-height: 44px; white-space: nowrap; }
 .attachmentMenu > button[aria-pressed="true"] { color: var(--accent); background: var(--green-bg); }
+.submenuBack { font-weight: 600; color: var(--muted); }
+.menuDivider { height: 1px; margin: 4px 6px; background: var(--border); }
 .attachments[data-debate="true"] > summary { color: var(--accent); }
-.debateCheck { margin-left: auto; flex: none; }
+.debateCheck, .menuTrailing { margin-left: auto; flex: none; }
+.menuBadge { margin-left: auto; padding: 1px 6px; border-radius: 999px; background: var(--green-bg); color: var(--accent); font-size: var(--font-12); font-weight: 600; }
+.menuBadge + .menuTrailing { margin-left: 4px; }
 .sendActions { display: flex; gap: var(--space-1); }
 .sendButton.sendButton { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; }

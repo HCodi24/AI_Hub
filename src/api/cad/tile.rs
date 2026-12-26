@@ -248,7 +248,10 @@ mod tests {
         // SAFETY: both strings are NUL-terminated or null.
         let stand_in = unsafe { FindWindowW(std::ptr::null(), wide(&title).as_ptr()) } as usize;
         if !crate::config::solidcraft_window_open() {
-            super::super::launch(std::path::Path::new(r"C:\Program Files\SolidCraft\solidcraft.exe")).unwrap();
+            super::super::launch(
+                std::path::Path::new(r"C:\Program Files\SolidCraft\solidcraft.exe"),
+                &["--control", &crate::config::SOLIDCRAFT_PORT.to_string()],
+            ).unwrap();
         }
         super::beside(stand_in, || crate::config::solidcraft_window_open().then(super::super::running_pid).flatten());
         std::thread::sleep(std::time::Duration::from_secs(3));
