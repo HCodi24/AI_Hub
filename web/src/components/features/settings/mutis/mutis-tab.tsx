@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import { mutisApi } from "@/apis/mutis.api";
 import { Button } from "@/components/button/button";
 import { Skeleton } from "@/components/skeleton/skeleton";
@@ -98,7 +99,7 @@ function RolePermission({ value, disabled, className, change }: { value: Permiss
     {Object.entries(t.mutis.permissions).map(([permission, label]) => <option key={permission} value={permission}>{label}</option>)}
   </Dropdown></label>;
 }
-export function MutisTab() {
+export function MutisTab({ taskBoardEnabled, onTaskBoardEnabledChange }: { taskBoardEnabled: boolean; onTaskBoardEnabledChange: (enabled: boolean) => void }) {
   const client = useQueryClient();
   const { query: config } = useSettingsConfig();
   const query = useQuery({ queryKey: ["mutis"], queryFn: ({ signal }) => mutisApi.get(signal) });
@@ -158,8 +159,16 @@ export function MutisTab() {
       })}</div>
       <p className={styles.roleNote}>{t.mutis.presetHint}</p>
     </fieldset>
-    <h3>{t.mutis.sharedSettings}</h3>
-    <fieldset className={styles.group}><legend>{t.mutis.switches}</legend>
+    <div className={styles.addonCard}>
+      <label className={styles.switchCardRow}>
+        <span>{t.mutis.taskBoard}</span>
+        <Switch checked={taskBoardEnabled} onChange={event => onTaskBoardEnabledChange(event.target.checked)} />
+      </label>
+    </div>
+    <details className={styles.foldCard}>
+      <summary><span>{t.mutis.advancedSettings}</span><ChevronDown size={16} aria-hidden="true" /></summary>
+      <div className={styles.foldBody}>
+        <fieldset className={styles.group}><legend>{t.mutis.switches}</legend>
       {SWITCHES.map(item => <div key={item.key} className={styles.switch}>
         <label className={styles.check}><Switch checked={draft[item.key]} onChange={event => edit({ [item.key]: event.target.checked }, true)} /><span>{t.mutis[item.key]}</span></label>
         {item.numbers?.map(number => <label key={number.key}>{t.mutis[number.key]}<input type="number" min={number.min} max={number.max}
@@ -197,5 +206,7 @@ export function MutisTab() {
     <div className={styles.actions}><Button type="submit" variant="primary" disabled={busy}>{t.save}</Button></div>
     <MutisDiagnosis />
     <MutisStats />
+      </div>
+    </details>
   </form>;
 }

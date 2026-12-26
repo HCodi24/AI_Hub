@@ -4,10 +4,17 @@ import { settingsApi } from "@/apis/settings.api";
 import { systemApi } from "@/apis/system.api";
 import { Button } from "@/components/button/button";
 import { Switch } from "@/components/button/switch";
+import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
+import { SomaIcon } from "@/components/icons/soma-icon";
 import { notify } from "@/components/toast/toast";
 import { settingsText as t } from "@/text/settings";
 import { errorText, useSettingsConfig } from "./use-settings";
 import styles from "./settings.module.css";
+
+const APP_ICONS = {
+  solidcraft: SolidcraftIcon,
+  soma: SomaIcon,
+} as const;
 
 /** Desktop apps MutiS can work with: connecting one is adding its MCP server, without typing paths. */
 export function AppsTab() {
@@ -28,18 +35,25 @@ export function AppsTab() {
     catch (error) { notify(errorText(error, t.error)); }
     finally { setBusy(false); }
   }
-  return <section className={styles.group} aria-label={t.tabs.apps}>
+  return <section className={styles.stack} aria-label={t.tabs.apps}>
     <p className={styles.note}>{t.apps.intro}</p>
-    <ul className={styles.rows}>
+    <ul className={styles.addonCard}>
       {apps.data.map(({ name, server }) => {
         const info = t.apps.list[name];
         const entry = servers.find(item => item.name === name);
-        return <li key={name}>
-          <span className={styles.rowText}><strong>{info.title}</strong><small>{info.about}</small>
-            {!server && <small role="status">{t.apps.missing} <a href={info.download} target="_blank" rel="noreferrer">{t.apps.download}</a></small>}</span>
-          {entry?.enabled && server && <Button size="sm" onClick={() => void (name === "soma" ? systemApi.openSoma() : systemApi.openSolidcraft()).catch(error => notify(errorText(error, t.error)))}>{t.apps.open}</Button>}
-          <Switch checked={Boolean(entry?.enabled)} disabled={busy || (!server && !entry?.enabled)} aria-label={`${t.apps.connect} ${info.title}`}
-            onChange={event => void connect(name, event.target.checked)} />
+        const AppIcon = APP_ICONS[name];
+        return <li key={name} className={styles.addonRow} data-muted={!entry?.enabled || undefined}>
+          <span className={styles.addonIcon} aria-hidden="true"><AppIcon size={20} /></span>
+          <span className={styles.addonText}>
+            <span className={styles.addonName}><strong>{info.title}</strong></span>
+            <small className={styles.appDesc}>{info.about}</small>
+            {!server && <small className={styles.appDesc} role="status">{t.apps.missing} <a href={info.download} target="_blank" rel="noreferrer">{t.apps.download}</a></small>}
+          </span>
+          <span className={styles.addonControls}>
+            {entry?.enabled && server && <Button size="sm" onClick={() => void (name === "soma" ? systemApi.openSoma() : systemApi.openSolidcraft()).catch(error => notify(errorText(error, t.error)))}>{t.apps.open}</Button>}
+            <Switch checked={Boolean(entry?.enabled)} disabled={busy || (!server && !entry?.enabled)} aria-label={`${t.apps.connect} ${info.title}`}
+              onChange={event => void connect(name, event.target.checked)} />
+          </span>
         </li>;
       })}
     </ul>

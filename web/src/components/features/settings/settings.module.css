@@ -246,3 +246,18 @@ label.addonSearch { position: relative; display: block; align-self: flex-end; wi
 
 .priceRow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 5.5rem); gap: var(--space-2); align-items: center; }
 .priceRow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-14); }
+.sectionHeading { margin: var(--space-2) 0 0; font-size: var(--font-13); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.form label.switchCardRow, .switchCardRow { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; padding: 10px var(--space-3); color: var(--text); font-size: var(--font-14); cursor: pointer; }
+.switchCardRow + .switchCardRow, .switchCardRow + .sliderCardRow, .sliderCardRow + .switchCardRow { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.switchCardRow > span { flex: 1; min-width: 0; line-height: 1.4; }
+.sliderCardRow { display: flex; flex-direction: column; gap: var(--space-2); padding: 10px var(--space-3); }
+.sliderCardRow > label { font-size: var(--font-14); color: var(--text); }
+.foldCard { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow-edge); overflow: hidden; }
+.foldCard > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 44px; padding: 10px var(--space-3); font-size: var(--font-14); font-weight: 600; color: var(--text); cursor: pointer; list-style: none; }
+.foldCard > summary::-webkit-details-marker { display: none; }
+.foldCard > summary:hover { background: var(--color-muted); }
+.foldCard > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.foldCard > summary svg { flex: none; color: var(--muted); transition: transform 140ms ease; }
+.foldCard[open] > summary svg { transform: rotate(180deg); }
+.foldBody { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.appDesc { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.4; }

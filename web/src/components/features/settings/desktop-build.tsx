@@ -30,15 +30,17 @@ export function DesktopBuild() {
       }, { action, ...(action === "build" ? { password } : {}) });
     } catch (error) { setMessage(error instanceof Error ? error.message : settingsText.error); } finally { setBusy(false); }
   }
-  return <fieldset className={styles.group}><legend>{t.buildTools}</legend>
-    <label>{t.signingPassword} <input type="password" autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} /></label>
-    <div className={styles.actions}>
-      <Button type="button" disabled={busy} onClick={() => void run("build")}>{t.desktopBuild}</Button>
-      <Button type="button" disabled={busy} onClick={() => void run("check")}>{t.desktopCheck}</Button>
-      <Button type="button" disabled={busy} onClick={() => void run("publish")}>{t.desktopPublish}</Button>
-    </div>
-    <p className={styles.note}>{t.desktopPublishHint}</p>
-    {message && <p role="status">{message}</p>}
-    {log && <pre>{log}</pre>}
-  </fieldset>;
+  return <div className={styles.form}>
+    <fieldset className={styles.group}><legend>{t.buildTools}</legend>
+      <label>{t.signingPassword} <input type="password" autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} /></label>
+      <div className={styles.actions}>
+        <Button type="button" disabled={busy} onClick={() => void run("build")}>{t.desktopBuild}</Button>
+        <Button type="button" disabled={busy} onClick={() => void run("check")}>{t.desktopCheck}</Button>
+        <Button type="button" disabled={busy} onClick={() => void run("publish")}>{t.desktopPublish}</Button>
+      </div>
+      <p className={styles.note}>{t.desktopPublishHint}</p>
+      {message && <p role="status">{message}</p>}
+      {log && <pre className={styles.log}>{log}</pre>}
+    </fieldset>
+  </div>;
 }

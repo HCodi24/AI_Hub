@@ -142,9 +142,9 @@ export function ExtensionsTab({ folder }: { folder: string }) {
         </article>;
       })}
     </div>
-    <section className={ext.logSection} aria-label={t.extensions.log}>
+    {(running || log.trim()) && <section className={ext.logSection} aria-label={t.extensions.log}>
       <h3>{t.extensions.log}</h3>
       <pre className={`${styles.log} ${ext.logBox}`} aria-live="polite">{log.trim() || t.extensions.empty}</pre>
-    </section>
+    </section>}
   </div>;
 }

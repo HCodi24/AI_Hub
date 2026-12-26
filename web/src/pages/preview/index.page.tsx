@@ -10,7 +10,7 @@ import { PreviewPanel } from "@/components/features/preview/preview-panel";
 import type { TaskRow } from "@/schema/chat.schema";
 import { useDashboardPreference } from "@/components/features/chat/dashboard/use-dashboard-preference";
 import { useTaskBoardPreference } from "@/components/features/chat/task_board/use-task-board-preference";
-import { SettingsDialog, isTabId } from "@/components/features/settings/settings-dialog";
+import { SettingsDialog, resolveTabId } from "@/components/features/settings/settings-dialog";
 
 import { installPreviewMock, installReadOnlyPreview } from "@/lib/preview-mock";
 
@@ -27,8 +27,8 @@ const SAMPLE_TASKS: TaskRow[] = TASK_STATES.map((state, i) => ({
 const THEMES = ["light", "dark"];
 const STYLES = ["default", "glass"];
 const isProvidersPreview = (query: URLSearchParams) => {
-  const tab = query.get("tab");
-  return query.get("c") === "settings" && (!isTabId(tab) || tab === "providers");
+  const tab = resolveTabId(query.get("tab"));
+  return query.get("c") === "settings" && (!tab || tab === "providers");
 };
 
 // Install the fetch guard before any preview queries start.
@@ -62,7 +62,7 @@ export default function PreviewPage() {
   if (!query) return null;
   const screen = query.get("c");
   const tab = query.get("tab");
-  if (screen === "settings") return <SettingsDialog initialTab={isTabId(tab) ? tab : undefined} folder={query.get("folder") ?? ""} close={noop}
+  if (screen === "settings") return <SettingsDialog initialTab={resolveTabId(tab)} folder={query.get("folder") ?? ""} close={noop}
     dashboardEnabled={dashboardEnabled} onDashboardEnabledChange={setDashboardEnabled}
     taskBoardEnabled={taskBoardEnabled} onTaskBoardEnabledChange={setTaskBoardEnabled} />;
   if (screen === "dashboard") return <DashboardDialog close={noop} />;
