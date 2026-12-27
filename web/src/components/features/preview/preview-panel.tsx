@@ -21,6 +21,7 @@ import { FilePane } from "./file-pane";
 import { previewStoreFor, safePreviewUrl } from "./preview-file-store";
 import { PreviewTabs } from "./preview-tabs";
 import styles from "./preview-panel.module.css";
+import titlebar from "../chat/titlebar-toggle.module.css";
 
 const WIDTH_KEY = "ai-hub-preview-width";
 const MIN_WIDTH = 320;
@@ -353,7 +354,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     setVersion(v => v + 1);
   };
   return <>
-    <IconButton data-glass="preview-toggle" className={styles.toggle} aria-label={open ? t.close : t.toggle} aria-expanded={open} onClick={() => toggle(!open)}><PanelRight size={20} /></IconButton>
+    <IconButton data-glass="preview-toggle" className={titlebar.toggle} aria-label={open ? t.close : t.toggle} aria-expanded={open} onClick={() => toggle(!open)}><PanelRight size={18} /></IconButton>
     {open && <aside ref={panel} data-glass="preview-panel" className={styles.panel} aria-label={t.toggle} data-preview data-resizing={resizing || undefined} data-dragging={draggingModel || undefined}
       style={{ "--preview-width": `${panelWidth}px` } as CSSProperties}
       onDragOver={event => {

@@ -264,6 +264,11 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
     setHidden(changeVisibility(hidden, items, show));
   };
 
+  const selectPart = (part: Part) => {
+    if (!visible(part)) toggleParts([part], true);
+    setSelected(chosen === part ? null : part.id);
+  };
+
   const setView = (preset: ViewPreset) => viewerRef.current?.setView(preset);
 
   const clusters = useMemo(() => {
@@ -433,10 +438,19 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
               {filtered.map(({ group, matches }) => {
                 const items = group.parts;
                 const show = !items.every(visible);
-                const action = (show ? "Hiện cả nhóm " : "Ẩn cả nhóm ") + group.file;
+                const only = items.length === 1 ? items[0] : undefined;
+                const action = (show ? "Hiện " : "Ẩn ") + (only ? "" : "cả nhóm ") + group.file;
                 return (
                   <div className={styles.fileGroup} key={group.file}>
-                    <details open key={query.trim() ? "filtered" : "all"}>
+                    {only ? (
+                      <button type="button" className={styles.singleFile} data-index={only.index}
+                        title={[group.file, only.branch, only.name].filter(Boolean).join(" › ")}
+                        aria-pressed={chosen === only} onClick={() => selectPart(only)}>
+                        <CadFileIcon kind="step" size={20} aria-hidden="true" />
+                        <span>{group.file}</span>
+                        {only.color && <i className={styles.partColor} style={{ background: only.color }} aria-hidden="true" />}
+                      </button>
+                    ) : <details open key={query.trim() ? "filtered" : "all"}>
                       <summary title={group.file}>
                         <CadFileIcon kind="step" size={20} aria-hidden="true" />
                         <span>{group.file}</span>
@@ -444,11 +458,8 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
                       </summary>
                       {!items.length && <div className={styles.warning}>{group.error ?? "Không đọc được file"}</div>}
                       <AssemblyTree parts={items} matches={matches} chosen={chosen} visible={visible} toggle={toggleParts}
-                        select={part => {
-                          if (!visible(part)) toggleParts([part], true);
-                          setSelected(chosen === part ? null : part.id);
-                        }} />
-                    </details>
+                        select={selectPart} />
+                    </details>}
                     {!!items.length && <button type="button" className={styles.groupToggle} title={action}
                       aria-label={action} onClick={() => toggleParts(items, show)}>
                       {show ? <EyeOff size={15}/> : <Eye size={15}/>}

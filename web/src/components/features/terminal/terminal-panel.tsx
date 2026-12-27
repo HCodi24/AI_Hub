@@ -7,6 +7,7 @@ import { IconButton } from "@/components/icon-button/icon-button";
 import { useChatStore } from "@/components/features/chat/chat-store";
 import { terminalText as t } from "@/text/terminal";
 import { readTerminalOpen, useTerminalStore } from "./terminal-store";
+import titlebar from "../chat/titlebar-toggle.module.css";
 import styles from "./terminal-panel.module.css";
 
 // The web dev server (port 7880) cannot proxy a WebSocket, so it talks to the app's own port directly.
@@ -144,9 +145,8 @@ export function TerminalPanel() {
     return () => window.removeEventListener("keydown", listen);
   }, [open, setOpen]);
 
-  return <>
-    <IconButton data-glass="terminal-toggle" className={styles.toggle} aria-label={open ? t.close : t.toggle} aria-expanded={open} onClick={() => setOpen(!open)}><TerminalIcon size={20} /></IconButton>
-    {open && <section data-glass="terminal-panel" className={styles.panel} data-big={big || undefined} aria-label={t.title}>
+  if (!open) return null;
+  return <section data-glass="terminal-panel" className={styles.panel} data-big={big || undefined} aria-label={t.title}>
       <header className={styles.bar}>
         <span className={styles.title}>{t.title}</span>
         <IconButton size="sm" aria-label={t.restart} onClick={() => { setEnded(false); setSession(s => s + 1); }}><Plus size={18} /></IconButton>
@@ -155,6 +155,12 @@ export function TerminalPanel() {
         <IconButton size="sm" aria-label={t.close} onClick={() => setOpen(false)}><X size={18} /></IconButton>
       </header>
       <TerminalView key={`${folder}|${session}`} folder={folder} onEnded={() => setEnded(true)} />
-    </section>}
-  </>;
+    </section>;
+}
+
+export function TerminalToggle() {
+  const open = useTerminalStore(s => s.open);
+  const setOpen = useTerminalStore(s => s.setOpen);
+  return <IconButton data-glass="terminal-toggle" className={titlebar.toggle} aria-label={open ? t.close : t.toggle}
+    aria-expanded={open} onClick={() => setOpen(!open)}><TerminalIcon size={18} /></IconButton>;
 }

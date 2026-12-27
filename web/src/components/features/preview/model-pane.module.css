@@ -88,7 +88,7 @@
 }
 
 .tree .actions button:disabled { opacity: .45; cursor: default; }
-.tree .actions button[aria-pressed="true"], .partRow[data-selected] {
+.tree .actions button[aria-pressed="true"], .partRow[data-selected], .tree .cards .singleFile[aria-pressed="true"] {
   background: color-mix(in srgb, #3887ed 18%, transparent);
   box-shadow: inset 3px 0 #3887ed;
   color: var(--text);
@@ -100,7 +100,7 @@
   padding: 4px 8px 8px;
 }
 
-.cards details {
+.cards details, .tree .cards .singleFile {
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
   background: var(--surface);
@@ -108,6 +108,19 @@
 }
 
 .fileGroup { position: relative; }
+.tree .cards .singleFile {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 40px 0 10px;
+  gap: 8px;
+  justify-content: flex-start;
+  font-weight: 500;
+  text-align: left;
+}
+.singleFile svg { flex: none; }
+.singleFile span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .fileGroup + .fileGroup { margin-top: 6px; }
 .tree .groupToggle { position: absolute; top: 3px; right: 4px; }
 .tree .cards summary { font-weight: 500; list-style: none; padding-right: 38px; }

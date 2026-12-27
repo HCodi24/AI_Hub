@@ -1,0 +1,21 @@
+button.toggle { display: none; }
+button.toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--text); }
+.toggle[data-glass="preview-toggle"][aria-expanded="true"] line { transform: translateX(-6px); }
+@media (prefers-reduced-motion: no-preference) {
+  .toggle[data-glass="preview-toggle"] line { transition: transform 160ms ease-out; }
+}
+@media (min-width: 768px) {
+  button.toggle {
+    --controls-inset: 12px;
+    display: inline-flex;
+    position: fixed;
+    top: calc((var(--titlebar-height) - 36px) / 2);
+    right: var(--controls-inset);
+    height: 36px;
+    z-index: 6;
+  }
+  :global(body:has([data-glass="window-controls"])) button.toggle {
+    --controls-inset: var(--preview-controls-right, 80px);
+  }
+  button.toggle[data-glass="terminal-toggle"] { right: calc(var(--controls-inset) + 36px + 4px); }
+}
