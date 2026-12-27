@@ -23,15 +23,16 @@ export function localModelDisplayName(path: string): string {
 }
 
 export async function registerLocalModel(file: File): Promise<{ path: string; name: string }> {
-  if (file.size > MAX_LOCAL_MODEL_BYTES) {
-    throw new Error("File mô hình 3D vượt quá giới hạn 200 MB.");
+  const limit = /\.ste?p$/i.test(file.name) ? 500 * 1024 * 1024 : MAX_LOCAL_MODEL_BYTES;
+  if (file.size > limit) {
+    throw new Error(`File mô hình 3D vượt quá giới hạn ${limit / 1024 / 1024} MiB.`);
   }
   const bytes = await file.arrayBuffer();
   const id = crypto.randomUUID();
   const path = `${LOCAL_MODEL_PREFIX}${id}/${encodeURIComponent(file.name)}`;
   cache.set(path, { name: file.name, bytes });
   let total = Array.from(cache.values()).reduce((sum, entry) => sum + entry.bytes.byteLength, 0);
-  while (cache.size > MAX_CACHED_MODELS || total > MAX_LOCAL_MODEL_BYTES * 2) {
+  while (cache.size > MAX_CACHED_MODELS || total > Math.max(limit, MAX_LOCAL_MODEL_BYTES * 2)) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     total -= cache.get(oldest)!.bytes.byteLength;

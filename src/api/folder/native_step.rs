@@ -68,6 +68,26 @@ fn decode(input: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "native-step")]
+    #[tokio::test]
+    #[ignore = "set MUTIS_BENCH_STEP to a local STEP assembly"]
+    async fn benchmark_disk_preview() {
+        use axum::{body::to_bytes, extract::Query};
+        let path = std::env::var("MUTIS_BENCH_STEP").unwrap();
+        let query = serde_json::from_value(serde_json::json!({"path":path,"native":true})).unwrap();
+        let start = std::time::Instant::now();
+        let response = crate::api::folder::read_model(Query(query)).await.unwrap();
+        let n: usize = response.headers()["x-step-source-length"].to_str().unwrap().parse().unwrap();
+        let bytes = to_bytes(response.into_body(), 768 * 1024 * 1024).await.unwrap();
+        eprintln!("Native disk preview {:?}, source {n}, packet {}", start.elapsed(), bytes.len()-n);
+        assert!(bytes.len() > n);
+        assert_eq!(bytes[..n], std::fs::read(path).unwrap());
+        if let Ok(out) = std::env::var("MUTIS_BENCH_PACKET") {
+            use std::io::Write;
+            std::fs::File::create_new(out).unwrap().write_all(&bytes[n..]).unwrap();
+        }
+    }
+
+    #[cfg(feature = "native-step")]
     #[test]
     fn imports_cube_with_occt() {
         let source = include_bytes!(

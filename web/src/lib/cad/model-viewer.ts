@@ -1,9 +1,52 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
 import type { LoadedModel, ModelMesh, StepSurface } from "./load-model";
 
 export type ViewPreset = "iso" | "top" | "front" | "right";
 export type SectionAxis = "x" | "y" | "z";
+export type ViewDirection = [number, number, number];
+export type DisplayMode = "Original" | "CAD" | "Studio";
+
+// Each signed axis combination defines one plane of a bevelled cube.
+function selectorFaces(rotation: THREE.Quaternion) {
+  const inverse = rotation.clone().invert();
+  const vertices: THREE.Vector3[] = [];
+  const directions: ViewDirection[] = [];
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+    if (x || y || z) directions.push([x, y, z]);
+    if (x && y && z) {
+      const corner = new THREE.Vector3(x, y, z);
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        if (i !== j) vertices.push(corner.clone().multiplyScalar(.57)
+          .setComponent(i, corner.getComponent(i)).setComponent(j, .82 * corner.getComponent(j)));
+      }
+    }
+  }
+  return directions.map(direction => {
+    const normal = new THREE.Vector3(...direction);
+    const depth = Math.max(...vertices.map(v => v.dot(normal)));
+    const facing = normal.clone().applyQuaternion(inverse).z;
+    const wing = normal.lengthSq() === 1 && facing <= .12 && facing > -.94;
+    const visible = wing || facing > .12;
+    const points = vertices.filter(v => Math.abs(v.dot(normal) - depth) < 1e-6)
+      .map(v => {
+        const p = v.clone();
+        if (wing) p.multiplyScalar(.75).addScaledVector(normal, .52);
+        p.applyQuaternion(inverse);
+        return p.multiplyScalar(1 / (1 - p.z * .12));
+      });
+    const center = points.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(points.length);
+    const angle = (v: THREE.Vector3) => Math.atan2(v.y - center.y, v.x - center.x);
+    points.sort((a, b) => angle(a) - angle(b));
+    return { direction, visible, wing, points: points.map(v => [v.x, -v.y].join(",")).join(" ") };
+  });
+}
+
+function viewRotation([x, y, z]: ViewDirection) {
+  const up = x === 0 && z === 0 ? new THREE.Vector3(0, 0, -y) : new THREE.Vector3(0, 1, 0);
+  return new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().lookAt(new THREE.Vector3(x, y, z), new THREE.Vector3(), up));
+}
 
 export type PickedFace = {
   mesh: number;
@@ -23,7 +66,7 @@ const BASE = new THREE.Color("#9aa7b4");
 const PICK = new THREE.Color("#f0962b");
 const VIEW_DIRS: Record<ViewPreset, [number, number, number]> = {
   iso: [1, 0.8, 1.2],
-  top: [0, 1, 0.001],
+  top: [0, 1, 0],
   front: [0, 0, 1],
   right: [1, 0, 0],
 };
@@ -35,12 +78,17 @@ function disposeObject(node: THREE.Object3D) {
   }
 }
 
-/** A three.js scene with orbit controls, face picking, measurement line and fit-to-view for one loaded model. */
+/** A three.js scene with trackball controls, face picking, measurement line and fit-to-view for one loaded model. */
 export class ModelViewer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
+  private mode: DisplayMode = "Original";
+  private sky = new THREE.HemisphereLight(0xffffff, 0xffffff, 2.35);
+  private sun = new THREE.DirectionalLight(0xffffff, 0.9);
+  private key = new THREE.DirectionalLight(0xfff5e7, 2.1);
+  private floor = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShadowMaterial({ opacity: .24, depthWrite: false }));
   private camera = new THREE.PerspectiveCamera(40, 1, 0.1, 1e7);
-  private controls: OrbitControls;
+  private controls: TrackballControls;
   private group = new THREE.Group();
   private highlights = new THREE.Group();
   private measureOverlay = new THREE.Group();
@@ -55,6 +103,7 @@ export class ModelViewer {
   private meshes: ModelMesh[] = [];
   private resize: ResizeObserver;
   private frame = 0;
+  private turn?: (time: number) => void;
   private loading = false;
   private edgeCursor = 0;
   private moving = false;
@@ -66,23 +115,80 @@ export class ModelViewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(this.pixelRatio);
     host.appendChild(this.renderer.domElement);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.addEventListener("change", this.invalidate);
+    this.controls = new TrackballControls(this.camera, this.renderer.domElement);
+    this.controls.staticMoving = true;
+    this.controls.rotateSpeed = 2;
+    this.controls.keys = ["", "", ""]; // Typing A/S/D in chat must not change mouse actions.
+    const doc = this.renderer.domElement.ownerDocument;
     this.controls.addEventListener("start", () => {
+      this.turn = undefined;
       this.userMoved = true;
       this.moving = true;
+      // Trackball records pointer deltas and applies them only on update().
+      doc.addEventListener("pointermove", this.invalidate);
       this.invalidate();
     });
-    this.controls.addEventListener("end", () => { this.moving = false; this.invalidate(); });
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(1, 2, 3);
-    this.camera.add(sun);
+    this.controls.addEventListener("end", () => {
+      this.moving = false;
+      doc.removeEventListener("pointermove", this.invalidate);
+      this.invalidate();
+    });
+    this.sun.position.set(1, 2, 3);
+    this.camera.add(this.sun);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.receiveShadow = true;
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(1024, 1024);
+    this.key.shadow.autoUpdate = false;
+    this.key.visible = this.floor.visible = false;
+    this.scene.add(this.sky, this.key, this.key.target, this.floor);
     this.scene.add(this.camera, this.group, this.highlights, this.measureOverlay);
     this.resize = new ResizeObserver(() => this.fitCanvas());
     this.resize.observe(host);
     this.fitCanvas();
+  }
+
+  setDisplayMode(mode: DisplayMode) {
+    this.mode = mode;
+    const studio = mode === "Studio";
+    this.renderer.shadowMap.enabled = studio;
+    this.sky.intensity = mode === "Original" ? 2.35 : 1.65;
+    this.sky.groundColor.setHex(mode === "Original" ? 0xffffff : 0x8794ab);
+    this.sun.intensity = mode === "CAD" ? 1.7 : .9;
+    for (const object of this.objects) this.stylePart(object);
+    for (const edge of this.edges) if (edge) this.styleEdge(edge);
+    this.updateShadow();
+    this.invalidate();
+  }
+
+  private stylePart(object: THREE.Mesh) {
+    const material = object.material as THREE.MeshStandardMaterial;
+    object.castShadow = this.mode === "Studio" && !material.transparent;
+    material.roughness = this.mode === "Studio" ? .34 : .85;
+    material.metalness = this.mode === "Studio" ? .16 : 0;
+  }
+
+  private styleEdge(edge: THREE.LineSegments) {
+    const material = edge.material as THREE.LineBasicMaterial;
+    material.opacity = this.mode === "CAD" ? .94 : this.mode === "Studio" ? .32 : .55;
+    material.color.setHex(this.mode === "CAD" ? 0x080b10 : 0x1f2933);
+  }
+
+  private updateShadow() {
+    const bounds = this.explodedBounds ?? this.box;
+    this.key.visible = this.floor.visible = this.mode === "Studio" && !bounds.isEmpty() && !this.loading;
+    if (!this.key.visible) return;
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = Math.max(.001, bounds.getSize(new THREE.Vector3()).length());
+    this.floor.position.copy(center).y = bounds.min.y - size * .002;
+    this.floor.scale.setScalar(size * 4);
+    this.key.target.position.copy(center);
+    this.key.position.set(-1, 3, 1).multiplyScalar(size).add(center);
+    const shadow = this.key.shadow;
+    Object.assign(shadow.camera, { left: -size, right: size, top: size, bottom: -size, near: size * .1, far: size * 6 });
+    shadow.camera.updateProjectionMatrix();
+    shadow.bias = -.0002;
+    shadow.needsUpdate = true;
   }
 
   setKeepSharp(enabled: boolean) {
@@ -92,16 +198,17 @@ export class ModelViewer {
 
   setLoading(loading: boolean) {
     this.loading = loading;
+    this.updateShadow();
     this.edgeCursor = 0;
     this.invalidate();
   }
 
   private invalidate = () => {
     if (this.frame || this.disposed) return;
-    this.frame = requestAnimationFrame(() => {
+    this.frame = requestAnimationFrame(time => {
       this.frame = 0;
       if (!this.host.clientWidth || !this.host.clientHeight) return;
-      // OrbitControls emits change again while damping is still active.
+      this.turn?.(time);
       this.controls.update();
       const draft = this.loading || this.moving;
       const reduceResolution = this.loading || (this.moving && !this.keepSharp);
@@ -130,22 +237,32 @@ export class ModelViewer {
       else geometry.computeVertexNormals();
       const color = mesh.color ? new THREE.Color(...mesh.color) : BASE;
       // OCCT allocates a separate vertex range per face, even along shared edges.
-      const vertexColors = mesh.faces.some(face => face.color != null);
+      const faceAlpha = mesh.faces.some(face => face.opacity != null);
+      const stride = faceAlpha ? 4 : 3;
+      const vertexColors = faceAlpha || mesh.faces.some(face => face.color != null);
       if (vertexColors) {
-        const colors = new Float32Array(mesh.positions.length);
-        for (let k = 0; k < colors.length; k += 3) color.toArray(colors, k);
+        const colors = new Float32Array(mesh.positions.length / 3 * stride);
+        for (let k = 0; k < colors.length; k += stride) {
+          color.toArray(colors, k);
+          if (faceAlpha) colors[k + 3] = mesh.opacity ?? 1;
+        }
         for (const face of mesh.faces) {
-          if (!face.color) continue;
+          if (!face.color && face.opacity == null) continue;
           for (let k = face.first * 3; k < (face.last + 1) * 3; k++) {
-            colors.set(face.color, 3 * this.vertex(mesh, k));
+            const offset = stride * this.vertex(mesh, k);
+            if (face.color) colors.set(face.color, offset);
+            if (face.opacity != null) colors[offset + 3] = face.opacity;
           }
         }
-        geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+        geometry.setAttribute("color", new THREE.BufferAttribute(colors, stride));
       }
+      const transparent = (mesh.opacity ?? 1) < 1 || mesh.faces.some(f => (f.opacity ?? 1) < 1);
       const object = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+        transparent, opacity: faceAlpha ? 1 : mesh.opacity ?? 1, depthWrite: !transparent,
         color: vertexColors ? 0xffffff : color, vertexColors, metalness: 0.1, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       }));
       object.userData.index = i;
+      this.stylePart(object);
       this.objects.push(object);
       this.group.add(object);
       this.box.expandByObject(object);
@@ -158,6 +275,7 @@ export class ModelViewer {
         started = performance.now();
       }
     }
+    this.updateShadow();
     if (!this.userMoved) this.positionCamera("iso");
     this.invalidate();
   }
@@ -199,6 +317,7 @@ export class ModelViewer {
       this.section = new THREE.Plane(normal, -normal[axis] * coordinate);
     }
     this.renderer.clippingPlanes = this.section ? [this.section] : [];
+    this.key.shadow.needsUpdate = true;
     this.invalidate();
   }
 
@@ -229,6 +348,7 @@ export class ModelViewer {
     });
     this.group.updateMatrixWorld(true);
     this.explodedBounds = percent ? bounds : null;
+    this.updateShadow();
     this.invalidate();
   }
 
@@ -251,13 +371,91 @@ export class ModelViewer {
     this.positionCamera(null, new THREE.Box3().setFromObject(object));
   }
 
+  private fitDistance(bounds: THREE.Box3, aspect = this.camera.aspect) {
+    const radius = Math.max(bounds.getSize(new THREE.Vector3()).length() / 2, 1e-3);
+    const halfAngle = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, aspect));
+    return radius / Math.sin(halfAngle);
+  }
+
+  previewOrientation(direction: ViewDirection, canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || this.disposed) return;
+    const bounds = this.explodedBounds ?? this.box;
+    const camera = new THREE.PerspectiveCamera(this.camera.fov, 1);
+    const distance = this.fitDistance(bounds, 1);
+    camera.quaternion.copy(viewRotation(direction));
+    camera.position.set(0, 0, distance).applyQuaternion(camera.quaternion).add(bounds.getCenter(new THREE.Vector3()));
+    camera.near = distance / 1000;
+    camera.far = distance * 100;
+    camera.updateProjectionMatrix();
+    // Copy one small viewport before repainting the main view in the same frame.
+    const r = this.renderer, source = r.domElement;
+    const viewport = r.getViewport(new THREE.Vector4());
+    const size = Math.min(canvas.width, source.width, source.height);
+    const side = size / r.getPixelRatio();
+    try {
+      r.setViewport(0, 0, side, side);
+      r.render(this.scene, camera);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(source, 0, source.height - size, size, size, 0, 0, canvas.width, canvas.height);
+    } finally {
+      r.setViewport(viewport);
+      r.render(this.scene, this.camera);
+    }
+  }
+
+  beginOrientation() {
+    const bounds = this.explodedBounds ?? this.box;
+    if (bounds.isEmpty() || this.moving) return;
+    this.turn = undefined;
+    const { camera, controls } = this;
+    const position = camera.position.clone(), target = controls.target.clone(), up = camera.up.clone();
+    const start = camera.quaternion.clone();
+    const distance = this.fitDistance(bounds) * 2.7;
+    bounds.getCenter(controls.target);
+    camera.position.set(0, 0, distance).applyQuaternion(start).add(controls.target);
+    const far = camera.far, near = camera.near;
+    camera.far = distance * 100;
+    camera.near = distance / 1000;
+    camera.updateProjectionMatrix();
+    this.invalidate();
+    return { faces: selectorFaces(start), finish: (direction?: ViewDirection) => {
+      if (this.disposed) return;
+      if (!direction) {
+        camera.position.copy(position);
+        controls.target.copy(target);
+        camera.up.copy(up);
+        camera.far = far;
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      } else {
+        this.userMoved = true;
+        const end = viewRotation(direction);
+        const fit = this.fitDistance(bounds);
+        const started = performance.now();
+        const instant = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        this.turn = time => {
+          const t = instant ? 1 : THREE.MathUtils.smoothstep(time - started, 0, 300);
+          const q = camera.quaternion.slerpQuaternions(start, end, t);
+          camera.up.set(0, 1, 0).applyQuaternion(q);
+          camera.position.set(0, 0, THREE.MathUtils.lerp(distance, fit, t)).applyQuaternion(q).add(controls.target);
+          if (t < 1) this.invalidate();
+          else this.turn = undefined;
+        };
+      }
+      controls.update();
+      this.invalidate();
+    } };
+  }
+
   private positionCamera(preset: ViewPreset | null, bounds = this.box) {
     if (bounds.isEmpty()) return;
+    this.turn = undefined;
     const center = bounds.getCenter(new THREE.Vector3());
-    const radius = Math.max(bounds.getSize(new THREE.Vector3()).length() / 2, 1e-3);
-    const halfAngle = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.camera.aspect));
-    const distance = radius / Math.sin(halfAngle);
+    const distance = this.fitDistance(bounds);
     const direction = preset ? new THREE.Vector3(...VIEW_DIRS[preset]) : this.camera.position.clone().sub(this.controls.target);
+    if (preset === "top") this.camera.up.set(0, 0, -1);
+    else if (preset) this.camera.up.set(0, 1, 0);
     this.camera.position.copy(center).addScaledVector(direction.normalize(), distance);
     this.camera.near = distance / 1000;
     this.camera.far = distance * 100;
@@ -275,6 +473,7 @@ export class ModelViewer {
       edge = new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry, 30),
         new THREE.LineBasicMaterial({ color: 0x1f2933, transparent: true, opacity: 0.55 }));
       this.edges[index] = edge;
+      this.styleEdge(edge);
       edge.position.copy(object.position);
       this.group.add(edge);
     }
@@ -291,6 +490,7 @@ export class ModelViewer {
   setPartVisible(index: number, visible: boolean) {
     if (this.objects[index].visible === visible) return;
     this.objects[index].visible = visible;
+    this.key.shadow.needsUpdate = true;
     this.updateEdge(index);
     this.invalidate();
   }
@@ -361,8 +561,9 @@ export class ModelViewer {
     this.disposed = true;
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
-    this.controls.removeEventListener("change", this.invalidate);
+    this.renderer.domElement.ownerDocument.removeEventListener("pointermove", this.invalidate);
     this.controls.dispose();
+    this.key.shadow.dispose();
     this.scene.traverse(disposeObject);
     this.group.clear();
     this.objects.length = this.meshes.length = this.edges.length = 0;
@@ -395,6 +596,7 @@ export class ModelViewer {
     const width = this.host.clientWidth, height = this.host.clientHeight;
     if (!width || !height) return;
     this.renderer.setSize(width, height);
+    this.controls.handleResize();
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.invalidate();

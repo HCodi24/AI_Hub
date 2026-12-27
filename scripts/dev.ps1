@@ -8,6 +8,8 @@ $manifest = Join-Path $repo 'Cargo.toml'
 $targetDir = Join-Path $repo 'target'
 $builtExe = Join-Path $targetDir 'debug\ai-hub.exe'
 $exe = Join-Path $targetDir 'dev-run\ai-hub.exe'
+$occtBin = Join-Path $repo '.sdk\occt-8.0.2\win64\vc14\bin'
+$nativeStep = Test-Path -LiteralPath (Join-Path $occtBin 'TKDESTEP.dll')
 
 # -Restart: stop an AI Hub dev instance that is already running from this repo, then start fresh.
 $restart = $args -contains '-Restart'
@@ -70,7 +72,12 @@ function Invoke-RustBuild {
   try {
     Push-Location -LiteralPath $repo -ErrorAction Stop
     $pushed = $true
-    & $cargoPath build --manifest-path $manifest --target-dir $targetDir | Out-Host
+    $features = @()
+    if ($nativeStep) {
+      Write-Step 'STEP: Native OCCT 8.0.2'
+      $features = @('--features', 'native-step')
+    }
+    & $cargoPath build --manifest-path $manifest --target-dir $targetDir @features | Out-Host
     $code = $LASTEXITCODE
   } catch {
     Write-Fail "Lỗi khi chạy cargo build: $($_.Exception.Message)"
@@ -107,6 +114,11 @@ function Start-DevInstance {
   try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) -ErrorAction Stop | Out-Null
     Copy-Item -LiteralPath $builtExe -Destination $exe -Force -ErrorAction Stop
+    if ($nativeStep) {
+      Get-ChildItem -LiteralPath $occtBin -File -Filter '*.dll' | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Split-Path -Parent $exe) -Force -ErrorAction Stop
+      }
+    }
   } catch {
     Write-Fail "Không thể cập nhật $exe : $($_.Exception.Message)"
     return 1

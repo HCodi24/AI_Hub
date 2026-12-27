@@ -13,15 +13,33 @@ pub(crate) const MODEL_EXTENSIONS: [&str; 7] = ["step", "stp", "iges", "igs", "s
 #[derive(serde::Deserialize)]
 pub(crate) struct ModelQuery {
     path: String,
+    #[serde(default)]
+    native: bool,
 }
 
 /// Raw bytes of a local 3D model (STEP/IGES/STL/GLB/OBJ) for the preview panel's viewer.
 /// shortcut: any readable local model is served (same as read_file), restrict to the chat folder if the server is ever exposed.
 pub(crate) async fn read_model(Query(query): Query<ModelQuery>) -> ApiResult<Response> {
     let path = std::path::PathBuf::from(query.path.trim());
+    let preview = query.native && is_step(&path);
     let bytes = tokio::task::spawn_blocking(move || read_model_file(&path))
         .await
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không đọc được mô hình"))??;
+    // Return the exact source used by OCCT for export and style recovery.
+    // Streaming the two buffers avoids another assembly-sized allocation.
+    if preview && bytes.len() > 32 * 1024 * 1024 && cfg!(feature = "native-step") {
+        let source = axum::body::Bytes::from(bytes);
+        let packet = super::native_step::parse(source.clone()).await.unwrap_or_default();
+        let length = source.len();
+        let chunks = [source, packet.into()].map(Ok::<_, std::convert::Infallible>);
+        return Ok(Response::builder()
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CACHE_CONTROL, "no-store")
+            .header("x-step-source-length", length)
+            .body(axum::body::Body::from_stream(futures_util::stream::iter(chunks)))
+            .unwrap());
+    }
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
@@ -31,6 +49,11 @@ pub(crate) async fn read_model(Query(query): Query<ModelQuery>) -> ApiResult<Res
         bytes,
     )
         .into_response())
+}
+
+fn is_step(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e|
+        e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"))
 }
 
 pub(super) fn read_model_file(path: &Path) -> ApiResult<Vec<u8>> {
@@ -47,9 +70,10 @@ pub(super) fn read_model_file(path: &Path) -> ApiResult<Vec<u8>> {
         return Err(missing());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut bytes).map_err(|_| missing())?;
-    if bytes.len() as u64 > MAX_MODEL_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "Mô hình lớn hơn 200 MB"));
+    let limit = if is_step(path) { 500 * 1024 * 1024 } else { MAX_MODEL_BYTES };
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|_| missing())?;
+    if bytes.len() as u64 > limit {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, format!("Mô hình lớn hơn {} MiB", limit / 1024 / 1024)));
     }
     Ok(bytes)
 }

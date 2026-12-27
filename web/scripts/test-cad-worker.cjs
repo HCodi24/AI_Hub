@@ -152,6 +152,35 @@ global.Worker = class {
 async function run() {
   testParts();
   const files = process.argv.slice(2);
+  if (files[0] === "--large") {
+    const reader = new ModelReader();
+    try {
+      const input = new Uint8Array(fs.readFileSync(files[1]));
+      const bytes = input.slice();
+      if (files[3]) bytes.nativePacket = new Uint8Array(fs.readFileSync(files[3])).buffer;
+      const started = performance.now();
+      const { meshes, source } = await reader.load(bytes, files[1]);
+      console.log("Worker ms", performance.now() - started);
+      if (files[3]) assert.ok(meshes.every(mesh => mesh.native), "Unexpected WASM fallback");
+      assert.deepEqual(source, input);
+      assert.equal(meshes.length, Number(files[2]));
+      assert.equal(new Set(meshes.map(m => m.occurrence)).size, meshes.length);
+      const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (const mesh of meshes) {
+        assert.ok(mesh.positions.length && mesh.indices.length, mesh.name);
+        mesh.positions.forEach((v, i) => {
+          min[i % 3] = Math.min(min[i % 3], v);
+          max[i % 3] = Math.max(max[i % 3], v);
+        });
+      }
+      const size = max.map((v, i) => v - min[i]);
+      assert.ok(size.every(v => Number.isFinite(v) && v > 0));
+      console.log("PASS large STEP", meshes.length, "parts", size, "mm",
+        meshes.reduce((n, m) => n + m.indices.length / 3, 0), "triangles",
+        meshes.filter(m => m.color).length, "colored", meshes.filter(m => m.opacity < 1).length, "transparent");
+    } finally { reader.dispose(); }
+    return;
+  }
   assert.ok(files.length >= 2, "Pass at least two STEP files of the same schema");
   const inputs = files.map(file => new Uint8Array(fs.readFileSync(file)));
   const occt = await require("occt-import-js")();
@@ -175,6 +204,11 @@ async function run() {
     }
     assert.equal(workers, 1);
     // Node has no local API for the relative URL. A native failure must fall back.
+    for (const nativePacket of [new ArrayBuffer(0), new ArrayBuffer(12)]) {
+      const fallback = await reader.load(Object.assign(inputs[0].slice(), { nativePacket }), "fallback.step");
+      assert.ok(fallback.meshes.every(m => !m.native));
+      verifyStep(models[0].meshes, fallback.meshes);
+    }
     verifyStep(models[0].meshes, (await reader.read(inputs[0].slice(), files[0], true)).meshes);
     const merged = await reader.read(mergeStep(models.map(model => model.source)), "assembly.step");
     assert.equal(merged.meshes.length, models.flatMap(model => model.meshes).length);

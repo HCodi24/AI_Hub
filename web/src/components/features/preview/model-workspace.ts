@@ -4,10 +4,12 @@ import { previewStoreFor } from "./preview-file-store";
 type Mode = "split" | "model" | "history" | "collapsed";
 export const ModelWorkspace = createContext<{
   mode: Mode;
+  inspectorSlot: HTMLDivElement | null;
   setMode: Dispatch<SetStateAction<Mode>>;
 } | null>(null);
 
 export function useModelWorkspace(chatId: string | null) {
+  const [inspectorSlot, setInspectorSlot] = useState<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<Mode>("split");
   const expanded = mode !== "split";
   useEffect(() => {
@@ -32,5 +34,5 @@ export function useModelWorkspace(chatId: string | null) {
       window.removeEventListener("keydown", escape);
     };
   }, [expanded, chatId]);
-  return { mode, setMode };
+  return { mode, setMode, inspectorSlot, setInspectorSlot };
 }

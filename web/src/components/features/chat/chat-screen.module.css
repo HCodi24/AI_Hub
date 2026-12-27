@@ -84,6 +84,7 @@
   .main:has(~ [data-preview][data-resizing], ~ [data-preview] > [role="separator"]:is(:hover, :focus-visible)) { border-right-color: var(--preview-divider-highlight); }
 
   /* Keep the same viewer, message scroller and composer mounted. */
+  .shell[data-model-mode] { --model-chat-width: clamp(420px, 34%, 480px); }
   .shell[data-model-mode] > :is([data-glass="sidebar"], [data-glass="terminal-toggle"], [data-glass="preview-toggle"]),
   .shell[data-model-mode] > [data-preview] > :is([role="separator"], [role="tablist"]),
   .shell[data-model-mode] .main > :not(.chatFrame, .error),
@@ -99,7 +100,7 @@
     inset: var(--workspace-top) 16px 12px auto;
     z-index: 3;
     margin: 0;
-    width: clamp(420px, 34%, 480px);
+    width: var(--model-chat-width);
     height: auto;
     border: 0;
     background: transparent;
@@ -111,6 +112,10 @@
   .shell[data-model-mode] .error { pointer-events: auto; }
   .shell[data-model-mode] .dock::before { display: none; }
   .shell[data-model-mode] .dock { max-height: 45%; }
+  .inspectorSlot { flex: none; pointer-events: auto; }
+  .inspectorSlot:empty { display: none; }
+  .shell[data-model-mode="history"] .inspectorSlot { margin-top: 8px; }
+  .shell[data-model-mode="collapsed"] .inspectorSlot { margin-bottom: 8px; }
   .shell[data-model-mode] [data-glass="composer"] { padding-inline: 0; }
   .shell[data-model-mode] .dockComposer[data-overflow] { inline-size: 100%; }
   .shell[data-model-mode="collapsed"] .dockComposer { display: none; }

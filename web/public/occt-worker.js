@@ -29,14 +29,17 @@ self.onmessage = async ({ data }) => {
       }
     }
     let result;
-    if (data.native && !iges && bytes.byteLength <= 32 * 1024 * 1024) {
+    if (!iges && data.packet?.byteLength && !assembly?.references?.length) {
+      try { result = self.decodeNativeStep(data.packet); } catch { /* Invalid packet: use WASM. */ }
+    } else if (!data.packet && data.native && !iges && bytes.byteLength <= 500 * 1024 * 1024) {
       try {
         const response = await fetch("/api/step-engine", {
-          method: "POST", body: bytes, redirect: "error", signal: AbortSignal.timeout(30000),
+          method: "POST", body: bytes, redirect: "error", signal: AbortSignal.timeout(bytes.byteLength > 32 * 1024 * 1024 ? 300000 : 30000),
         });
         if (response.ok) result = self.decodeNativeStep(await response.arrayBuffer());
       } catch { /* Native unavailable, busy or incompatible. Use the local WASM reader. */ }
     }
+    if (result?.meshes.some(m => !m.attributes.position.array.length || !m.index.array.length)) result = undefined;
     const native = !!result;
     if (!result) {
       const occt = await (engine ??= self.occtimportjs({ locateFile: name => base + name }));
@@ -47,9 +50,14 @@ self.onmessage = async ({ data }) => {
         params.linearDeflectionType = "absolute_value";
         params.linearDeflection = 0.05;
       }
-      result = iges ? occt.ReadIgesFile(bytes, params) : occt.ReadStepFile(bytes, params);
+      const read = input => occt.ReadStepFile(input, params);
+      result = iges ? occt.ReadIgesFile(bytes, params) : self.readStepBatches(assembly?.text, read) ?? read(bytes);
     }
     if (!result.success) throw new Error("Invalid model");
+    if (result.meshes.length && !result.meshes.some(m => m.attributes.position.array.length && m.index?.array.length)) {
+      self.postMessage({ error: "Đọc được danh sách chi tiết nhưng không tạo được lưới 3D. Hãy thử mở từng cụm nhỏ hơn." });
+      return;
+    }
     const paths = new Map();
     function visit(node, path, ancestors) {
       const names = node.name ? [...ancestors, node.name] : ancestors;
@@ -71,6 +79,7 @@ self.onmessage = async ({ data }) => {
     if (!iges) self.attachStepSurfaces(bytes, meshes);
     if (assembly?.text) {
       try { self.stepBranches(assembly.text, meshes); } catch { /* Keep the OCCT tree for ambiguous products. */ }
+      try { self.stepAppearance(assembly.text, meshes); } catch { /* Retain OCCT colors for unsupported styles. */ }
     }
     self.postMessage({ meshes, source: bytes, references: assembly?.references, roots: result.root?.children?.map(node => node.name) }, transfers);
   } catch {

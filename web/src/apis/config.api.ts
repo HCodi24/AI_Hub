@@ -14,9 +14,14 @@ export const configApi = {
     const data = await http.get(`/folder-file?path=${encodeURIComponent(path)}`);
     return parseResponse(z.object({ content: z.string(), truncated: z.boolean() }), data);
   },
-  async readModel(path: string, signal?: AbortSignal) {
-    const response = await http.request(`/folder-model?path=${encodeURIComponent(path)}`, { signal });
-    return new Uint8Array(await response.arrayBuffer());
+  async readModel(path: string, signal?: AbortSignal, preview = false) {
+    const native = preview && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    const response = await http.request(`/folder-model?path=${encodeURIComponent(path)}&native=${native}`, { signal });
+    const buffer = await response.arrayBuffer();
+    const size = Number(response.headers.get("x-step-source-length"));
+    if (!size) return new Uint8Array(buffer);
+    if (!Number.isSafeInteger(size) || size < 0 || size > buffer.byteLength) throw new Error("Invalid STEP response");
+    return Object.assign(new Uint8Array(buffer.slice(0, size)), { nativePacket: buffer.slice(size) });
   },
   /** Opens the native folder dialog on this machine; resolves to null when the user cancels. */
   async pickFolder() {

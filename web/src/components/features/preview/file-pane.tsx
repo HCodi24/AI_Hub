@@ -140,7 +140,7 @@ export function FilePane({ path, folder, storeId, assembly, hidden = false }: { 
       )}
 
       {isModel ? (
-        (!hidden || visited) && <ModelPane path={path} assembly={assembly} />
+        (!hidden || visited) && <ModelPane path={path} assembly={assembly} hidden={hidden} />
       ) : (
         <>
           {state.status === "loading" && (

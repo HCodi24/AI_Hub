@@ -1,6 +1,87 @@
 // STEP Part 21 product relationships. OCCT sometimes flattens several product
 // levels into one mesh list, so recover the missing levels before display.
 const stepStrings = /'(?:[^']|'')*'/g;
+
+// OCCT's STEP writer places a solid's geometry immediately after its definition.
+// Keep the product tree and transforms in every pass, partition only those blocks.
+self.readStepBatches = function (text, read, limit = 27 * 1024 * 1024) {
+  if (!text || text.length <= 2 * limit || !text.slice(0, 2048).includes("Open CASCADE STEP processor")) return;
+  // Reused products can have more occurrences than solid definitions.
+  const usages = new Set();
+  for (const m of text.matchAll(/= NEXT_ASSEMBLY_USAGE_OCCURRENCE\([^;]*?#\d+,\s*#(\d+)/g)) {
+    if (usages.has(m[1])) return;
+    usages.add(m[1]);
+  }
+  const reps = [], solids = [];
+  const pattern = /^#(\d+) = (?:ADVANCED_BREP_)?SHAPE_REPRESENTATION\('',\(\s*(#\d+),([^;]+?)\)\s*,\s*(#\d+)\s*\);/gm;
+  for (const m of text.matchAll(pattern)) {
+    const ids = m[3].match(/#\d+/g);
+    if (!ids || !text.startsWith(ids[0] + " = MANIFOLD_SOLID_BREP", text.indexOf("\n", m.index + m[0].length) + 1)) continue;
+    const end = text.indexOf("\n" + m[4] + " = ", m.index);
+    if (end < 0 || m.index < (reps.at(-1)?.end ?? 0)) return;
+    const parts = [];
+    let cursor = m.index;
+    for (const id of ids) {
+      cursor = text.indexOf("\n" + id + " = MANIFOLD_SOLID_BREP", cursor);
+      if (cursor < 0 || cursor >= end) return;
+      parts.push({ id, start: cursor, end });
+    }
+    parts.forEach((p, i) => { p.end = parts[i + 1]?.start ?? end; });
+    solids.push(...parts);
+    reps.push({ start: m.index, end, parts, id: m[1], axis: m[2], context: m[4], advanced: m[0].includes("ADVANCED_BREP_") });
+  }
+  if (!solids.length || solids.length !== text.match(/= MANIFOLD_SOLID_BREP\(/g)?.length) return;
+  let batch = 0, size = 0;
+  for (const p of solids) {
+    if (size && size + p.end - p.start > limit) { batch++; size = 0; }
+    p.batch = batch;
+    size += p.end - p.start;
+  }
+  if (!batch) return;
+  const root = { name: "", meshes: [], children: [] }, meshes = [];
+  for (let i = 0; i <= batch; i++) {
+    const chunks = [], omitted = new Set();
+    let cursor = 0;
+    for (const rep of reps) {
+      chunks.push(text.slice(cursor, rep.start));
+      const keep = rep.parts.filter(p => p.batch === i);
+      const kind = keep.length && rep.advanced ? "ADVANCED_BREP_SHAPE_REPRESENTATION" : "SHAPE_REPRESENTATION";
+      chunks.push("#" + rep.id + " = " + kind + "('',(" + [rep.axis, ...keep.map(p => p.id)].join(",") + ")," + rep.context + ");");
+      for (const p of rep.parts) {
+        if (p.batch === i) chunks.push(text.slice(p.start, p.end));
+        else omitted.add(p.id);
+      }
+      cursor = rep.end;
+    }
+    const removed = new Set();
+    const tail = text.slice(cursor).replace(/(#\d+) = STYLED_ITEM\([^;]*?,\s*(#\d+)\s*\);/g, (row, id, target) => {
+      if (!omitted.has(target)) return row;
+      removed.add(id);
+      return "";
+    }).replace(/(#\d+ = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION\('',\()([^;]+?)(\)\s*,\s*#\d+\s*\);)/g,
+      (_, head, list, end) => {
+        const ids = list.match(/#\d+/g).filter(id => !removed.has(id));
+        return ids.length ? head + ids.join(",") + end : "";
+      });
+    chunks.push(tail);
+    const result = read(new TextEncoder().encode(chunks.join("")));
+    if (!result.success || result.meshes.length !== solids.filter(p => p.batch === i).length ||
+        result.meshes.some(m => !m.attributes.position.array.length || !m.index.array.length)) return;
+    function merge(to, from) {
+      to.name = from.name;
+      for (const index of from.meshes) to.meshes.push(meshes.push(result.meshes[index]) - 1);
+      const used = new Set();
+      for (const child of from.children) {
+        let next = to.children.find(n => n.name === child.name && !used.has(n));
+        if (!next) to.children.push(next = { name: child.name, meshes: [], children: [] });
+        used.add(next);
+        merge(next, child);
+      }
+    }
+    merge(root, result.root);
+  }
+  if (meshes.length === solids.length) return { root, meshes, success: true };
+};
 function stepName(text) {
   return text.slice(1, -1).replace(/''/g, "'").replace(/\\X2\\([\da-f]+)\\X0\\/gi,
     (_, hex) => hex.replace(/[\da-f]{4}/gi, n => String.fromCharCode(parseInt(n, 16)))).trim();
@@ -12,6 +93,7 @@ function stepIndex(text, full) {
   for (const [, key, value] of text.matchAll(pattern)) {
     const id = Number(key);
     const kind = /^\w*/.exec(value)[0].toUpperCase();
+    if (full === "styles" && !/^(PRODUCT|PRODUCT_DEFINITION.*|SHAPE_DEFINITION_REPRESENTATION|.*SHAPE_REPRESENTATION|NEXT_ASSEMBLY_USAGE_OCCURRENCE|MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|SHELL_BASED_SURFACE_MODEL|STYLED_ITEM|PRESENTATION_STYLE_.*|SURFACE_STYLE_.*|SURFACE_SIDE_STYLE|FILL_AREA_STYLE.*|COLOUR_RGB)$/.test(kind)) continue;
     if (!full && !/^(PRODUCT|PRODUCT_DEFINITION|PRODUCT_DEFINITION_FORMATION.*|PRODUCT_DEFINITION_SHAPE|NEXT_ASSEMBLY_USAGE_OCCURRENCE|SHAPE_DEFINITION_REPRESENTATION)$/.test(kind)) continue;
     const refs = Array.from(value.replace(stepStrings, "").matchAll(/#(\d+)/g), m => +m[1]);
     records.set(id, { value, kind, refs });
@@ -35,6 +117,71 @@ function stepIndex(text, full) {
   const roots = [...shapes.keys()].filter(id => !nested.has(id));
   return { records, roots, children, shapes, documents, links };
 }
+
+// Both OCCT readers expose linear RGB but omit STEP surface transparency.
+self.stepAppearance = function (text, meshes) {
+  if (!/STYLED_ITEM\s*\(/i.test(text) ||
+      (!/SURFACE_STYLE_TRANSPARENT/i.test(text) && meshes.every(m => m.color && m.faces.every(f => f.color)))) return;
+  const { records, shapes, roots, children } = stepIndex(text, "styles");
+  const byProduct = new Map();
+  const styles = new Map(), products = new Map();
+  const linear = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  for (const { kind, refs } of records.values()) {
+    if (kind !== "STYLED_ITEM" || refs.length < 2) continue;
+    const todo = refs.slice(0, -1), seen = new Set(), style = {};
+    while (todo.length && seen.size < 128) {
+      const id = todo.pop(), r = records.get(id);
+      if (!r || seen.has(id)) continue;
+      seen.add(id);
+      if (r.kind === "COLOUR_RGB") {
+        const rgb = r.value.replace(stepStrings, "").split(",").slice(1).map(s => Number(s.replace(")", "")));
+        if (rgb.length === 3 && rgb.every(v => v >= 0 && v <= 1)) style.color = rgb.map(linear);
+      } else if (r.kind === "SURFACE_STYLE_TRANSPARENT") {
+        const t = Number(r.value.slice(r.value.indexOf("(") + 1, r.value.lastIndexOf(")")));
+        if (t >= 0 && t <= 1) style.opacity = 1 - t;
+      } else if (/^(PRESENTATION_STYLE_|SURFACE_SIDE_STYLE|SURFACE_STYLE_(USAGE|FILL_AREA|RENDERING)|FILL_AREA_STYLE)/.test(r.kind)) {
+        for (const ref of r.refs) todo.push(ref);
+      }
+    }
+    if (style.color || style.opacity != null) styles.set(refs.at(-1), style);
+  }
+  for (const [product, rep] of shapes) {
+    const formation = records.get(product)?.refs[0];
+    const names = records.get(records.get(formation)?.refs[0])?.value.match(stepStrings)?.map(stepName);
+    const name = names?.[1] || names?.[0];
+    const solids = records.get(rep)?.refs.filter(id => /^(MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|SHELL_BASED_SURFACE_MODEL)$/.test(records.get(id)?.kind)) ?? [];
+    const solid = solids.length === 1 ? solids[0] : undefined;
+    byProduct.set(product, { name, solids });
+    const style = styles.get(solid) ?? styles.get(records.get(solid)?.refs[0]) ?? styles.get(rep);
+    if (name) products.set(name, products.has(name) ? null : style);
+  }
+  // OCCT omits sub-solid names for multi-solid products. Use occurrence order
+  // only when every named neighbour and the total count agree with the tree.
+  const order = [];
+  let visits = 0;
+  function collect(product, depth) {
+    if (depth > 128 || order.length > meshes.length || ++visits > shapes.size + meshes.length * 2) return;
+    const entry = byProduct.get(product);
+    if (!entry) return;
+    for (const id of entry.solids) order.push({ name: entry.name, id });
+    for (const child of children.get(product) ?? []) collect(child.product, depth + 1);
+  }
+  for (const root of roots) collect(root, 0);
+  const aligned = order.length === meshes.length && order.every((item, i) =>
+    meshes[i].name === item.name || meshes[i].name === "Part " + (i + 1));
+  for (const [i, mesh] of meshes.entries()) {
+    const style = (aligned ? styles.get(order[i].id) : null) ?? products.get(mesh.name) ??
+      mesh.ancestors?.slice().reverse().map(a => products.get(a.name)).find(Boolean);
+    mesh.color ??= style?.color ?? null;
+    if (style?.opacity != null) mesh.opacity = style.opacity;
+    for (const face of mesh.faces) {
+      const tint = styles.get(face.surface?.id);
+      if (!tint) continue;
+      if (tint.color) face.color ??= tint.color;
+      if (tint.opacity != null) face.opacity = tint.opacity;
+    }
+  }
+};
 
 self.stepBranches = function (text, meshes) {
   if (!/NEXT_ASSEMBLY_USAGE_OCCURRENCE/i.test(text)) return;

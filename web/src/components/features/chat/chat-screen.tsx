@@ -140,6 +140,7 @@ export function ChatScreen() {
           </div>
           <Companion className={styles.companionStrip} />
           <div ref={dockRef} data-glass="dock" className={styles.dock}>
+            {workspace.mode !== "split" && <div ref={workspace.setInspectorSlot} className={styles.inspectorSlot} />}
             {workspace.mode === "collapsed" && (
               <IconButton type="button" className={styles.restoreChat} aria-label="Mở khung chat"
                 onClick={() => {

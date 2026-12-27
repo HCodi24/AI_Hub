@@ -2,10 +2,13 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const paneCss = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/model-pane.module.css"), "utf8");
+assert.doesNotMatch(paneCss, /\.orientation\s+svg\s*\{/, "Viewer sizing must not stretch the close icon");
 const ts = require("typescript");
 const THREE = require("three");
 global.self = global;
 require("../public/step-surfaces.js");
+require("../public/step-assembly.js");
 require("../public/native-step.js");
 
 // Two triangles on separate faces test the local-to-mesh vertex offset.
@@ -30,26 +33,28 @@ assert.deepEqual(decoded.meshes[0].brep_faces[1], { first: 1, last: 1, color: [0
 assert.throws(() => self.decodeNativeStep(packet.slice(0, cursor - 1)));
 
 // Exercise Three.js geometry, projection and picking without a desktop GPU.
-global.window = { devicePixelRatio: 2 };
+global.window = Object.assign(new EventTarget(), { devicePixelRatio: 2, pageXOffset: 0, pageYOffset: 0 });
 global.ResizeObserver = class { observe() {} disconnect() {} };
 const frames = [];
 global.requestAnimationFrame = callback => frames.push(callback);
 function flush(limit = 20) {
-  for (let i = 0; frames.length && i < limit; i++) frames.shift()();
+  for (let i = 0; frames.length && i < limit; i++) frames.shift()(performance.now() + i * 20);
   assert.equal(frames.length, 0);
 }
 global.cancelAnimationFrame = () => {};
 class Renderer {
-  domElement = { remove() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 640 }) };
+  shadowMap = { enabled: false };
+  domElement = Object.assign(new EventTarget(), {
+    ownerDocument: Object.assign(new EventTarget(), { documentElement: { clientLeft: 0, clientTop: 0 } }),
+    style: {}, setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 640 }),
+  });
   setPixelRatio(value) { this.ratio = value; }
   getPixelRatio() { return this.ratio; }
-  render() {}
+  getViewport(v) { return v.set(0, 0, 640, 640); }
+  setViewport() {}
+  render(scene, camera) { this.lastCamera = camera; }
   setSize() {}
-  dispose() {}
-}
-class Controls extends THREE.EventDispatcher {
-  target = new THREE.Vector3();
-  update() {}
   dispose() {}
 }
 function load(name) {
@@ -57,7 +62,7 @@ function load(name) {
   const exports = {};
   const js = ts.transpile(src, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
   new Function("exports", "require", js)(exports, id => id === "three"
-    ? { ...THREE, WebGLRenderer: Renderer } : { OrbitControls: Controls });
+    ? { ...THREE, WebGLRenderer: Renderer } : require(id));
   return exports;
 }
 const { ModelViewer } = load("model-viewer");
@@ -111,6 +116,32 @@ async function run() {
   view.fitCanvas();
   assert.equal(view.camera.aspect, 1.5);
   const signal = new AbortController().signal;
+  const source = cube.toString().replace("SURFACE_SIDE_STYLE('',(#379))", "SURFACE_SIDE_STYLE('',(#379,#383))")
+    .replace(/ENDSEC;\s*END-ISO-10303-21;/, "#383=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#382,(#384));\n" +
+      "#384=SURFACE_STYLE_TRANSPARENT(0.65);\nENDSEC;\nEND-ISO-10303-21;");
+  const [glass] = read(Buffer.from(source));
+  stepAppearance(source, [glass]);
+  near(glass.opacity, .35);
+  glass.color = null;
+  stepAppearance(source, [glass]);
+  glass.color.forEach((c, i) => near(c, block.color[i]));
+  near(glass.opacity, .35);
+  const demo = new ModelViewer(host);
+  demo.setEdges(true);
+  await demo.append({ meshes: [glass, block, { ...block, faces: block.faces.map((f,i) => i ? f : {...f, opacity: .5}) }] }, signal);
+  near(demo.objects[0].material.opacity, .35);
+  assert.equal(demo.objects[0].material.depthWrite, false);
+  const rgba = demo.objects[2].geometry.getAttribute("color");
+  near(rgba.getW(block.indices[0]), .5);
+  demo.setDisplayMode("Studio");
+  assert.ok(demo.floor.visible && demo.objects[1].castShadow && !demo.objects[0].castShadow);
+  demo.setDisplayMode("CAD");
+  assert.ok(!demo.floor.visible && demo.edges[0].material.opacity > .9);
+  demo.setDisplayMode("Original");
+  assert.deepEqual(demo.objects[1].material.color.toArray(), block.color);
+  demo.dispose();
+  flush();
+  console.log("PASS STEP RGB fallback, surface opacity, face alpha and display modes");
   const painted = { ...block, faces: block.faces.map((face, i) => i ? face : { ...face, color: [1, 0, 0] }) };
   await view.append({ meshes: [painted] }, signal);
   const position = view.camera.position.clone();
@@ -142,6 +173,70 @@ async function run() {
   assert.equal(view.renderer.ratio, 2);
   view.setEdges(false);
   assert.ok(view.camera.position.equals(position));
+  const canvas = view.renderer.domElement;
+  function pointer(type, button, pageX, pageY) {
+    const target = type === "pointerdown" ? canvas : canvas.ownerDocument;
+    target.dispatchEvent(Object.assign(new Event(type), { pointerType: "mouse", pointerId: 1, button, pageX, pageY }));
+    flush();
+  }
+  view.setView("front");
+  flush();
+  const origin = view.controls.target.clone();
+  const offset = () => view.camera.position.clone().sub(view.controls.target);
+  const radius = offset().length();
+  // Two full vertical turns, including both poles, without releasing the mouse.
+  pointer("pointerdown", 0, 320, 320);
+  for (let i = 1; i <= 16; i++) {
+    pointer("pointermove", 0, 320, 320 + i * Math.PI * 40);
+    near(offset().z / radius, Math.cos(i * Math.PI / 4));
+    near(offset().length(), radius);
+  }
+  pointer("pointerup", 0, 320, 320 + 640 * Math.PI);
+  pointer("pointerdown", 2, 320, 320);
+  pointer("pointermove", 2, 380, 320);
+  pointer("pointerup", 2, 380, 320);
+  assert.ok(view.controls.target.distanceTo(origin) > 0);
+  near(offset().length(), radius);
+  canvas.dispatchEvent(Object.assign(new Event("wheel"), { deltaY: -100, deltaMode: 0 }));
+  flush();
+  assert.ok(offset().length() < radius);
+  const beforeSelector = view.camera.position.clone(), pivot = view.controls.target.clone();
+  const selector = view.beginOrientation();
+  flush();
+  assert.equal(new Set(selector.faces.map(face => face.direction.join())).size, 26);
+  assert.equal(selector.faces.filter(face => face.visible).length, 13);
+  assert.equal(selector.faces.filter(face => face.wing).length, 4);
+  Object.assign(view.renderer.domElement, { width: 640, height: 640 });
+  const preview = { width: 512, height: 512, getContext: () => ({
+    clearRect() {}, drawImage() { preview.camera = view.renderer.lastCamera; },
+  }) };
+  selector.finish();
+  flush();
+  near(view.camera.position.distanceTo(beforeSelector), 0);
+  near(view.controls.target.distanceTo(pivot), 0);
+  for (const { direction, points } of selector.faces) {
+    assert.equal(points.split(" ").length, [0, 8, 4, 6][direction.filter(Boolean).length]);
+    const saved = view.camera.position.clone();
+    view.previewOrientation(direction, preview);
+    assert.equal(view.renderer.lastCamera, view.camera);
+    near(view.camera.position.distanceTo(saved), 0);
+    view.beginOrientation().finish(direction);
+    flush();
+    near(offset().normalize().distanceTo(offset().set(...direction).normalize()), 0);
+    near(Math.abs(preview.camera.quaternion.dot(view.camera.quaternion)), 1);
+    near(offset().length(), radius);
+    near(view.camera.up.dot(offset().normalize()), 0);
+  }
+  console.log("PASS 26 view directions, camera fit and cancel after pan/zoom");
+  view.setView("top");
+  near(offset().normalize().y, 1);
+  near(view.camera.up.z, -1);
+  view.setView("right");
+  near(offset().normalize().x, 1);
+  near(view.camera.up.y, 1);
+  view.setView("front");
+  flush();
+  console.log("PASS Trackball 720 degrees, pan, wheel zoom and presets");
   const start = block.indices[block.faces[0].first * 3] * 3;
   assert.deepEqual(Array.from(view.objects[0].geometry.getAttribute("color").array.slice(start, start + 3)), [1, 0, 0]);
   assert.throws(() => verifyStep([painted], [block]));

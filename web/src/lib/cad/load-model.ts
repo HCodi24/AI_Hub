@@ -6,7 +6,7 @@ export type StepSurface = {
   diameter?: number;
   plane?: { origin: number[]; normal: number[] };
 };
-export type ModelFace = { first: number; last: number; surface?: StepSurface; color?: [number, number, number] | null };
+export type ModelFace = { first: number; last: number; surface?: StepSurface; color?: [number, number, number] | null; opacity?: number };
 
 export function stepPlaneGap(a?: StepSurface, b?: StepSurface) {
   if (!a?.plane || !b?.plane) return null;
@@ -26,6 +26,7 @@ export type ModelMesh = {
   normals: Float32Array | null;
   indices: Uint32Array | null;
   color: [number, number, number] | null;
+  opacity?: number;
   /** B-rep faces as triangle ranges; empty for plain mesh formats. */
   faces: ModelFace[];
 };
@@ -38,7 +39,7 @@ export class StepReferenceError extends Error {}
 let engineProbe: Promise<boolean> | undefined;
 function nativeStep(path: string, bytes: Uint8Array) {
   if (typeof location === "undefined" || !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
-    || path.startsWith("local-model://") || !/\.ste?p$/i.test(path) || bytes.length > 32 * 1024 * 1024) return false;
+    || !/\.ste?p$/i.test(path) || bytes.length > 500 * 1024 * 1024) return false;
   return engineProbe ??= fetch("/api/step-engine", { cache: "no-store", signal: AbortSignal.timeout(2000) })
     .then(async response => response.ok && await response.text() === "occt-v1").catch(() => false);
 }
@@ -111,7 +112,7 @@ export class ModelReader {
     if (!model && this.disk && /\.ste?p$/i.test(path)) {
       try {
         const digest = await this.disk.key(bytes);
-        const key = native && digest ? "native-v2:" + digest : digest;
+        const key = digest && (native ? "native-v3:" : "wasm-v4:") + digest;
         if (key) {
           const geometry = await this.disk.get(key);
           if (geometry?.meshes?.length) model = { ...geometry, source: bytes as Uint8Array<ArrayBuffer> };
@@ -153,7 +154,7 @@ export class ModelReader {
     this.reject = undefined;
   };
 
-  async read(bytes: Uint8Array, path: string, native?: boolean | "verify"): Promise<ParsedModel> {
+  async read(bytes: Uint8Array & { nativePacket?: ArrayBuffer }, path: string, native?: boolean | "verify"): Promise<ParsedModel> {
     const ext = MODEL_FILE.exec(path)?.[1].toLowerCase() ?? "";
     if (!["step", "stp", "iges", "igs"].includes(ext)) return loadMesh(bytes, ext);
     if (native === undefined && engineProbe) native = await nativeStep(path, bytes);
@@ -187,7 +188,9 @@ export class ModelReader {
           else if (!data.meshes) reject(new Error("Invalid CAD file"));
           else resolve({ meshes: data.meshes, source: data.source, roots: data.roots, references: data.references, brep: true, unit: "mm" });
         };
-        worker.postMessage({ bytes, native: native === true, verify: native === "verify", iges: ext === "iges" || ext === "igs" }, [bytes.buffer]);
+        const packet = bytes.nativePacket;
+        worker.postMessage({ bytes, packet, native: native === true, verify: native === "verify", iges: ext === "iges" || ext === "igs" },
+          packet ? [bytes.buffer, packet] : [bytes.buffer]);
       });
     } finally {
       this.reject = undefined;
@@ -226,6 +229,7 @@ async function loadMesh(bytes: Uint8Array, ext: string): Promise<LoadedModel> {
       normals: normal ? new Float32Array(normal.array) : null,
       indices: index ? new Uint32Array(index.array) : null,
       color: color && ext !== "stl" ? [color.r, color.g, color.b] : null,
+      opacity: material?.transparent ? material.opacity : 1,
       faces: [],
     });
   });

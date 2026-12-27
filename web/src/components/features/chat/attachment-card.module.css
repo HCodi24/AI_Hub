@@ -22,3 +22,16 @@
 .remove::before { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; background: var(--text); }
 .remove > svg { position: relative; color: var(--color-surface-raised); }
 .remove:disabled { cursor: default; }
+
+:global([data-model-mode] [data-glass="composer"]) .card {
+  width: 164px;
+  min-height: 42px;
+  padding: 4px 32px 4px 6px;
+  gap: 6px;
+  border-radius: 10px;
+}
+:global([data-model-mode] [data-glass="composer"]) .icon { width: 28px; height: 28px; border-radius: 7px; }
+:global([data-model-mode] [data-glass="composer"]) .icon > svg { width: 18px; height: 18px; }
+:global([data-model-mode] [data-glass="composer"]) .label { gap: 0; line-height: 16px; }
+:global([data-model-mode] [data-glass="composer"]) .label strong { font-size: 12px; }
+:global([data-model-mode] [data-glass="composer"]) .card > .remove { width: 32px; height: 100%; min-height: 32px; }

@@ -186,7 +186,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/folder-model", get(crate::api::folder::read_model))
         .route("/api/step-engine", get(crate::api::folder::native_step::available)
             .post(crate::api::folder::native_step::parse)
-            .layer(DefaultBodyLimit::max(32 * 1024 * 1024)))
+            .layer(DefaultBodyLimit::max(500 * 1024 * 1024)))
         .route("/api/component-preview", post(crate::api::component_preview::build))
         .route("/api/component-preview/entry", axum::routing::put(crate::api::component_preview::save_entry))
         .route("/api/component-preview/file", post(crate::api::component_preview::build_saved))

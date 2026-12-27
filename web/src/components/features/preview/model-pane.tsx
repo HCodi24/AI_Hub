@@ -1,8 +1,10 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Fullscreen, Minimize } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Compass, Fullscreen, Minimize } from "lucide-react";
 import { ModelWorkspace } from "./model-workspace";
+import { ContextMenu } from "@/components/sidebar/context-menu";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
@@ -19,9 +21,13 @@ import { Spinner } from "@/components/spinner/spinner";
 import { notify } from "@/components/toast/toast";
 import { ApiError } from "@/lib/http";
 import { getLocalModelBytes, isLocalModelPath, localModelDisplayName } from "@/lib/cad/local-model-cache";
-import type { ModelViewer, PickedFace, SectionAxis, ViewPreset } from "@/lib/cad/model-viewer";
+import type { DisplayMode, ModelViewer, PickedFace, SectionAxis, ViewDirection, ViewPreset } from "@/lib/cad/model-viewer";
 import { previewText as t } from "@/text/preview";
 import styles from "./model-pane.module.css";
+
+const useAppearance = create<{ mode: DisplayMode; background: string }>()(
+  persist(() => ({ mode: "Original" as DisplayMode, background: "auto" }), { name: "mutis:cad-appearance" }),
+);
 
 const useMotionQuality = create<{ keepSharp: boolean; toggle: () => void }>()(
   persist(set => ({
@@ -58,7 +64,7 @@ async function loadAssembly(folder: string, signal: AbortSignal, reader: ModelRe
   const prefix = folder.replace(/[\\/]$/, "") + (folder.includes("\\") ? "\\" : "/");
   let failed = 0, count = 0;
   const report = () => progress({ status: "loading", done: groups.length, total: files.length, failed });
-  const read = (file: string) => configApi.readModel(prefix + file, signal);
+  const read = (file: string) => configApi.readModel(prefix + file, signal, true);
   const skip = (file: string) => referenced.has(file.toLowerCase());
   signal.throwIfAborted();
   report();
@@ -87,7 +93,24 @@ async function loadAssembly(folder: string, signal: AbortSignal, reader: ModelRe
   return { groups: roots, count };
 }
 
-export function ModelPane({ path, assembly = false }: { path: string; assembly?: boolean }) {
+function SelectionCard({ children }: { children: ReactNode }) {
+  const workspace = useContext(ModelWorkspace);
+  const card = <div className={styles.inspector}>{children}</div>;
+  if (!workspace || workspace.mode === "split") return card;
+  return workspace.inspectorSlot && createPortal(card, workspace.inspectorSlot);
+}
+
+function focusSelector(node: HTMLDivElement | null) {
+  node?.focus({ preventScroll: true });
+}
+
+const quickDirections: ViewDirection[] = [[0, 0, 1], [0, 0, -1], [-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]];
+
+function directionName([x, y, z]: ViewDirection) {
+  return [z && (z > 0 ? "Trước" : "Sau"), x && (x > 0 ? "Phải" : "Trái"), y && (y > 0 ? "Trên" : "Dưới")].filter(Boolean).join(" · ");
+}
+
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false }: { path: string; assembly?: boolean; hidden?: boolean }) {
   const workspace = useContext(ModelWorkspace);
   const expanded = workspace && workspace.mode !== "split";
   const screenLabel = expanded ? "Thoát toàn màn hình (Esc)" : "Toàn màn hình";
@@ -107,11 +130,23 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
   const [reveal, setReveal] = useState<Part | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelViewer | null>(null);
-  const pointerDown = useRef<{ x: number; y: number; button: number } | null>(null);
+  const [orientation, setOrientation] = useState<ReturnType<ModelViewer["beginOrientation"]>>();
+  const previewCanvas = useRef<HTMLCanvasElement>(null);
+  const [previewDirection, setPreviewDirection] = useState<ViewDirection>([1, 1, 1]);
+  useEffect(() => {
+    if (!orientation || tabHidden) return;
+    const frame = requestAnimationFrame(() => {
+      if (previewCanvas.current) viewerRef.current?.previewOrientation(previewDirection, previewCanvas.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [orientation, previewDirection, tabHidden]);
+  const pointerDown = useRef<{ x: number; y: number; button: number; id: number } | null>(null);
+  const [sendMenu, setSendMenu] = useState<{ x: number; y: number; selection: PickedFace[] } | null>(null);
 
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [edges, setEdges] = useState(true);
   const { keepSharp, toggle: toggleSharp } = useMotionQuality();
+  const { mode, background } = useAppearance();
   const [measureMode, setMeasureMode] = useState(false);
   const [tool, setTool] = useState<"section" | "explode" | null>(null);
   const [axis, setAxis] = useState<SectionAxis>("x");
@@ -150,6 +185,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
     signal.addEventListener("abort", release, { once: true });
 
     setState({ status: "loading" });
+    setOrientation(undefined);
     setTool(null);
     setSpread(0);
     setPicked([]);
@@ -166,6 +202,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
         localViewer.setLoading(true);
         localViewer.setKeepSharp(useMotionQuality.getState().keepSharp);
         localViewer.setEdges(edgesRef.current);
+        localViewer.setDisplayMode(useAppearance.getState().mode);
         let parts: number;
         let unit: LoadedModel["unit"] = "mm";
         let brep = true;
@@ -183,7 +220,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
           setGroups(result.groups);
           setTreeOpen((host.clientWidth || initialWidth) >= 620);
         } else {
-          const bytes = isLocalModelPath(path) ? getLocalModelBytes(path) : await configApi.readModel(path, signal);
+          const bytes = isLocalModelPath(path) ? getLocalModelBytes(path) : await configApi.readModel(path, signal, true);
           signal.throwIfAborted();
           if (!bytes) {
             release();
@@ -237,6 +274,10 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
   }, [keepSharp]);
 
   useEffect(() => {
+    viewerRef.current?.setDisplayMode(mode);
+  }, [mode]);
+
+  useEffect(() => {
     viewerRef.current?.setEdges(edges);
   }, [edges]);
 
@@ -281,6 +322,43 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
   };
 
   const setView = (preset: ViewPreset) => viewerRef.current?.setView(preset);
+  const openOrientation = () => {
+    setSendMenu(null);
+    setPreviewDirection([1, 1, 1]);
+    setOrientation(viewerRef.current?.beginOrientation());
+  };
+  const closeOrientation = (direction?: ViewDirection) => {
+    orientation?.finish(direction);
+    setOrientation(undefined);
+    hostRef.current?.focus({ preventScroll: true });
+  };
+
+  useEffect(() => {
+    if (tabHidden || exportOpen || state.status !== "ready") {
+      orientation?.finish();
+      if (orientation) setOrientation(undefined);
+      return;
+    }
+    const host = hostRef.current;
+    if (!host) return;
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const space = event.code === "Space";
+      if (orientation) {
+        if (!host.parentElement?.contains(target) && target !== document.body) return;
+        if (event.key !== "Escape" && (!space || target.closest("button, select"))) return;
+      } else if (!space || pointerDown.current || (target !== host && !(target === document.body && host.matches(":hover")))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (orientation) closeOrientation();
+      else openOrientation();
+    };
+    window.addEventListener("keydown", keydown, true);
+    return () => window.removeEventListener("keydown", keydown, true);
+  }, [orientation, tabHidden, exportOpen, state.status]);
 
   const clusters = useMemo(() => {
     const buckets = new Map<string, number[]>();
@@ -317,17 +395,34 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    pointerDown.current = { x: event.clientX, y: event.clientY, button: event.button };
+    event.currentTarget.focus({ preventScroll: true });
+    pointerDown.current = event.isPrimary
+      ? { x: event.clientX, y: event.clientY, button: event.button, id: event.pointerId }
+      : null;
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerDown.current;
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 5) pointerDown.current = null;
   };
 
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     const start = pointerDown.current;
     pointerDown.current = null;
-    if (!start || start.button !== 0 || event.button !== 0) return;
+    if (!start || start.id !== event.pointerId || start.button !== event.button || ![0, 2].includes(event.button)) return;
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 5) return;
     const viewer = viewerRef.current;
     if (!viewer || state.status !== "ready") return;
     const hit = viewer.pick(event.clientX, event.clientY);
+    if (event.button === 2) {
+      if (!hit || exploded) return;
+      const selection = picked.length === 2 && picked.some(face => face.mesh === hit.mesh && face.face === hit.face)
+        ? picked : [hit];
+      setSelected(parts[hit.mesh]?.id ?? null);
+      setPicked(selection);
+      setSendMenu({ x: event.clientX, y: event.clientY, selection });
+      return;
+    }
     if (!hit) {
       if (!event.shiftKey) {
         setPicked([]);
@@ -408,7 +503,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
 
   return (
     <div className={styles.wrap}>
-      <div className={styles.stage}>
+      <div className={styles.stage} data-background={background}>
         {state.status === "ready" && groups.length > 0 && (
           <aside className={styles.tree} aria-label="Cấu trúc cụm STEP">
             <button type="button" aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
@@ -476,10 +571,60 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
         )}
         <div
           ref={hostRef}
+          tabIndex={0}
+          aria-label="Mô hình 3D · Space để chọn hướng nhìn"
+          aria-keyshortcuts="Space"
           className={`${styles.canvasHost} ${measureMode ? styles.canvasHostMeasure : ""}`}
           onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerCancel={() => { pointerDown.current = null; }}
           onPointerUp={onPointerUp}
+          onContextMenu={event => event.preventDefault()}
+          onWheel={() => setSendMenu(null)}
         />
+        {orientation && (
+          <div className={styles.orientation} role="dialog" aria-label="Chọn hướng nhìn"
+            tabIndex={-1} ref={focusSelector}>
+            <svg viewBox="-2 -2 4 4" aria-hidden="true" onClick={event => {
+              if (event.target === event.currentTarget) closeOrientation();
+            }}>
+              {orientation.faces.filter(face => face.visible).sort((a, b) => Number(b.wing) - Number(a.wing)).map(({ points, direction, wing }) => (
+                <polygon key={direction.join()} points={points} data-wing={wing} data-axes={direction.filter(Boolean).length} onClick={() => closeOrientation(direction)}
+                  onPointerEnter={() => setPreviewDirection(direction)}>
+                  <title>{directionName(direction)}</title>
+                </polygon>
+              ))}
+            </svg>
+            <div className={styles.viewPreview}>
+              <strong>{directionName(previewDirection)}</strong>
+              <canvas ref={previewCanvas} width={512} height={512} aria-label="Xem trước hướng nhìn" />
+              <span>Bấm vào mặt để đổi hướng nhìn</span>
+            </div>
+            <div className={styles.viewPalette}>
+              <div>
+                <strong>Hướng nhìn</strong>
+                <button type="button" className={styles.chipBtn} title="Đóng (Esc)" aria-label="Đóng (Esc)" onClick={() => closeOrientation()}><X size={16} /></button>
+              </div>
+              <div>
+                {quickDirections.map(direction => (
+                  <button type="button" key={direction.join()} className={styles.chipBtn} onPointerEnter={() => setPreviewDirection(direction)}
+                    onFocus={() => setPreviewDirection(direction)} onClick={() => closeOrientation(direction)}>{directionName(direction)}</button>
+                ))}
+                <button type="button" className={styles.chipBtn} onPointerEnter={() => setPreviewDirection([1, 1, 1])}
+                  onFocus={() => setPreviewDirection([1, 1, 1])} onClick={() => closeOrientation([1, 1, 1])}>Đẳng trục</button>
+              </div>
+              <select aria-label="Tất cả hướng nhìn" defaultValue="" onChange={event => closeOrientation(orientation.faces[Number(event.target.value)].direction)}>
+                <option disabled value="">Tất cả 26 hướng</option>
+                {orientation.faces.map(({ direction }, index) => <option key={index} value={index}>{directionName(direction)}</option>)}
+              </select>
+            </div>
+          </div>
+        )}
+        {!tabHidden && sendMenu?.selection === picked && (
+          <ContextMenu x={sendMenu.x} y={sendMenu.y} label={t.model.sendToChat}
+            onClose={() => setSendMenu(null)}
+            items={[{ id: "send-to-chat", label: t.model.sendToChat, icon: <Send size={15} />, onSelect: sendToChat }]} />
+        )}
 
         <div className={styles.floatingBar}>
           <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.fit}>
@@ -491,9 +636,25 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
             <button type="button" className={styles.chipBtn} onClick={() => setView("top")}>{t.model.top}</button>
             <button type="button" className={styles.chipBtn} onClick={() => setView("front")}>{t.model.front}</button>
             <button type="button" className={styles.chipBtn} onClick={() => setView("right")}>{t.model.right}</button>
+            <button type="button" className={styles.chipBtn} title="Hướng nhìn (Space)" aria-label="Hướng nhìn (Space)"
+              disabled={state.status !== "ready"} onClick={openOrientation}><Compass size={15} /></button>
           </div>
 
           <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.measure}>
+            <select className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
+              onChange={event => useAppearance.setState({ mode: event.target.value as DisplayMode })}>
+              <option>Original</option>
+              <option>CAD</option>
+              <option>Studio</option>
+            </select>
+            <select className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
+              onChange={event => useAppearance.setState({ background: event.target.value })}>
+              <option value="auto">Nền tự động</option>
+              <option value="light">Nền sáng</option>
+              <option value="dark">Nền tối</option>
+              <option value="gradient">Nền chuyển sắc</option>
+            </select>
+            <span className={styles.divider} aria-hidden="true" />
             <button
               type="button"
               className={styles.chipBtn}
@@ -616,14 +777,15 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
         )}
       </div>
 
-      {picked.length > 0 && (
-        <div className={styles.inspector}>
+      {!tabHidden && picked.length > 0 && (
+        <SelectionCard>
           <div className={styles.inspectorMeta}>
             {single && (
               <>
-                <span className={styles.inspectorTitle}>
+                <span className={styles.inspectorTitle} title={single.part}>
                   {single.surface?.diameter && <>Ø{fmt(single.surface.diameter)}{unitSuffix} · B-Rep · </>}
-                  {single.part} · {t.model.faceLabel(single.brep, single.face)}
+                  {expanded ? <>{t.model.faceLabel(single.brep, single.face)} · {single.part}</>
+                    : <>{single.part} · {t.model.faceLabel(single.brep, single.face)}</>}
                 </span>
                 <span className={styles.inspectorDetail}>
                   {t.model.area((single.surface?.area != null ? "" : "≈ ") + fmt(single.area), unit)}
@@ -651,9 +813,12 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
             )}
           </div>
           <div className={styles.inspectorActions}>
-            <Button size="sm" onClick={sendToChat}>
+            {expanded ? <IconButton type="button" size="sm" onClick={sendToChat}
+              aria-label={t.model.sendToChat} title={t.model.sendToChat}>
+              <Send size={15} />
+            </IconButton> : <Button size="sm" onClick={sendToChat}>
               <Send size={13} aria-hidden="true" /> {t.model.sendToChat}
-            </Button>
+            </Button>}
             <IconButton
               type="button"
               size="sm"
@@ -664,7 +829,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
               <X size={14} />
             </IconButton>
           </div>
-        </div>
+        </SelectionCard>
       )}
     </div>
   );
