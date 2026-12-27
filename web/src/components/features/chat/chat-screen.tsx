@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import Head from "next/head";
+import { MessageSquare } from "lucide-react";
+import { IconButton } from "@/components/icon-button/icon-button";
 import { useShallow } from "zustand/react/shallow";
 import { MessageList } from "./message-list";
 import { TaskBoard } from "./task_board/task-board";
@@ -130,7 +132,7 @@ export function ChatScreen() {
           <button onClick={() => { void config.refetch(); void chats.refetch(); }}>{chatText.retry}</button></div>}
         {state.error && <div role="alert" className={styles.error}>{state.error}</div>}
         <div ref={frameRef} className={styles.chatFrame} data-pet-size={petSize}>
-          <div className={styles.workspace} inert={workspace.mode === "model"} data-dashboard={dashboardEnabled ? "on" : undefined}>
+          <div className={styles.workspace} inert={workspace.mode === "model" || workspace.mode === "collapsed"} data-dashboard={dashboardEnabled ? "on" : undefined}>
             {dashboardEnabled && <aside data-glass="dashboard" className={styles.dashboard} aria-label={chatText.dashboard.open} tabIndex={0} aria-haspopup="dialog" onClick={onDashboardClick} onKeyDown={onDashboardKeyDown}><TokenDashboard compact /></aside>}
             <section className={styles.messages} aria-label={chatText.history} aria-busy={state.streaming}>
               <MessageList send={send} retryTurn={retryTurn} taskBoardEnabled={taskBoardEnabled} />
@@ -138,6 +140,15 @@ export function ChatScreen() {
           </div>
           <Companion className={styles.companionStrip} />
           <div ref={dockRef} data-glass="dock" className={styles.dock}>
+            {workspace.mode === "collapsed" && (
+              <IconButton type="button" className={styles.restoreChat} aria-label="Mở khung chat"
+                onClick={() => {
+                  workspace.setMode("model");
+                  requestAnimationFrame(() => composerSlotRef.current?.querySelector("textarea")?.focus());
+                }}>
+                <MessageSquare size={20} />
+              </IconButton>
+            )}
             <div className={styles.dockBoard}><TaskBoard enabled={taskBoardEnabled} /></div>
             <div ref={composerSlotRef} className={styles.dockComposer}>
               <Composer key={state.selection} dropTarget={dropTarget} config={config.data} chats={chats.data} streaming={state.streaming} send={send} stop={stop} />

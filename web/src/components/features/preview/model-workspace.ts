@@ -1,7 +1,7 @@
 import { createContext, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { previewStoreFor } from "./preview-file-store";
 
-type Mode = "split" | "model" | "history";
+type Mode = "split" | "model" | "history" | "collapsed";
 export const ModelWorkspace = createContext<{
   mode: Mode;
   setMode: Dispatch<SetStateAction<Mode>>;

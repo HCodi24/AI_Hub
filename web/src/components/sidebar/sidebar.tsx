@@ -329,7 +329,6 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     <aside ref={panel} data-glass="sidebar" className={cn(styles.sidebar, drawer && styles.open, collapsed && styles.collapsed)}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties} data-resizing={resizing || undefined}
       role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} aria-label={treeOpen ? chatText.projectTree : chatText.history}>
-      <div data-glass="menu-labels" className={styles.menuLabels}><RamMeter /></div>
       <div data-glass="rail" className={styles.rail}>
         <div className={styles.collapse}><IconButton className={styles.collapseButton} aria-label={collapsed ? chatText.expandSidebar : chatText.collapseSidebar} aria-expanded={!collapsed} aria-controls="sidebar-content" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={23} /> : <PanelLeftClose size={23} />}</IconButton></div>
         <nav className={styles.railNav} aria-label={chatText.navigation}>
@@ -467,6 +466,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           setWidth(event.key === "Home" ? minWidth : event.key === "End" ? maxWidth : Math.max(minWidth, Math.min(maxWidth, sidebarWidth + (event.key === "ArrowRight" ? 16 : -16))));
         }} />
     </aside>
+    <div data-glass="menu-labels" className={styles.menuLabels}><RamMeter /></div>
     {chatMenu && menuChat && !treeOpen && !hasConfirmDialog && <ContextMenu key={menuChat.id}
       x={chatMenu.x} y={chatMenu.y} label={chatText.chatMenu} onClose={() => setChatMenu(null)}
       items={[{

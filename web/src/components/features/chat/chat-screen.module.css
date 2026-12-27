@@ -96,10 +96,10 @@
   }
   .shell[data-model-mode] > .main {
     position: absolute;
-    inset: var(--workspace-top) 0 8px;
+    inset: var(--workspace-top) 16px 12px auto;
     z-index: 3;
-    margin: 0 auto;
-    width: min(720px, 100%);
+    margin: 0;
+    width: clamp(420px, 34%, 480px);
     height: auto;
     border: 0;
     background: transparent;
@@ -111,6 +111,20 @@
   .shell[data-model-mode] .error { pointer-events: auto; }
   .shell[data-model-mode] .dock::before { display: none; }
   .shell[data-model-mode] .dock { max-height: 45%; }
+  .shell[data-model-mode] [data-glass="composer"] { padding-inline: 0; }
+  .shell[data-model-mode] .dockComposer[data-overflow] { inline-size: 100%; }
+  .shell[data-model-mode="collapsed"] .dockComposer { display: none; }
+  .dock .restoreChat {
+    align-self: flex-end;
+    pointer-events: auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-2);
+  }
+  .dock .restoreChat:hover { background: var(--accent-soft); }
   .shell[data-model-mode] [data-glass="composer-box"],
   .shell[data-model-mode] .workspace {
     background: color-mix(in srgb, var(--surface) 92%, transparent);
@@ -124,12 +138,12 @@
   }
   .shell[data-model-mode] .workspace {
     position: absolute;
-    inset: auto var(--space-6) var(--chat-dock-height, 0px);
+    inset: auto 0 var(--chat-dock-height, 0px);
     height: min(48%, 520px);
     border: 1px solid var(--border);
     border-radius: 18px;
     pointer-events: auto;
   }
   .shell[data-model-mode] .messages { --chat-dock-height: 0px; }
-  .shell[data-model-mode="model"] .workspace { visibility: hidden; }
+  .shell:is([data-model-mode="model"], [data-model-mode="collapsed"]) .workspace { visibility: hidden; }
 }
