@@ -1,7 +1,25 @@
 /** Turns the bytes of a STEP/IGES/STL/GLB/OBJ file into plain triangle meshes the 3D viewer draws. */
 
-export type ModelFace = { first: number; last: number };
+export type StepSurface = {
+  id: number;
+  area?: number;
+  diameter?: number;
+  plane?: { origin: number[]; normal: number[] };
+};
+export type ModelFace = { first: number; last: number; surface?: StepSurface; color?: [number, number, number] | null };
+
+export function stepPlaneGap(a?: StepSurface, b?: StepSurface) {
+  if (!a?.plane || !b?.plane) return null;
+  const { normal, origin } = a.plane;
+  const other = b.plane;
+  const alignment = normal.reduce((sum, n, i) => sum + n * other.normal[i], 0);
+  if (Math.abs(alignment) < 1 - 1e-12) return null;
+  return Math.abs(normal.reduce((sum, n, i) => sum + n * (origin[i] - other.origin[i]), 0));
+}
 export type ModelMesh = {
+  occurrence?: string;
+  names?: string[];
+  ancestors?: { id: string; name: string }[];
   name: string;
   positions: Float32Array;
   normals: Float32Array | null;
@@ -13,57 +31,93 @@ export type ModelMesh = {
 export type LoadedModel = { meshes: ModelMesh[]; brep: boolean; unit: "mm" | null };
 
 export const MODEL_FILE = /\.(step|stp|iges|igs|stl|glb|obj)$/i;
-const OCCT_BASE = "/app/vendor/occt/";
 
-type OcctMesh = {
-  name?: string;
-  color?: [number, number, number];
-  brep_faces?: { first: number; last: number }[];
-  attributes: { position: { array: number[] }; normal?: { array: number[] } };
-  index?: { array: number[] };
-};
-type OcctResult = { success: boolean; meshes: OcctMesh[] };
-type Occt = {
-  ReadStepFile: (data: Uint8Array, params: object | null) => OcctResult;
-  ReadIgesFile: (data: Uint8Array, params: object | null) => OcctResult;
-};
-type OcctFactory = (options: { locateFile: (name: string) => string }) => Promise<Occt>;
+type ParsedModel = LoadedModel & { source?: Uint8Array<ArrayBuffer>; roots?: string[]; references?: string[] };
+export class StepReferenceError extends Error {}
+export type ModelCache = Map<string, ParsedModel>;
 
-let occtPromise: Promise<Occt> | null = null;
-
-/** occt-import-js is an Emscripten build: its script and WASM are copied to public/vendor/occt and loaded on first use. */
-function loadOcct(): Promise<Occt> {
-  occtPromise ??= new Promise<OcctFactory>((resolve, reject) => {
-    const existing = (window as unknown as { occtimportjs?: OcctFactory }).occtimportjs;
-    if (existing) return resolve(existing);
-    const script = document.createElement("script");
-    script.src = `${OCCT_BASE}occt-import-js.js`;
-    script.async = true;
-    script.onload = () => {
-      const factory = (window as unknown as { occtimportjs?: OcctFactory }).occtimportjs;
-      if (factory) resolve(factory); else reject(new Error("occt-import-js did not load"));
-    };
-    script.onerror = () => reject(new Error("occt-import-js did not load"));
-    document.head.appendChild(script);
-  }).then(factory => factory({ locateFile: name => `${OCCT_BASE}${name}` }))
-    .catch(error => { occtPromise = null; throw error; });
-  return occtPromise;
+// Keep only small, unchanged inputs between reloads of the same pane.
+// Cached meshes share their buffers with Three.js. Never transfer a cached buffer.
+const CACHE_BUDGET = 32 * 1024 * 1024;
+function matches(source: Uint8Array | undefined, bytes: Uint8Array) {
+  if (!source || source.length !== bytes.length) return false;
+  for (let i = 0; i < source.length; i++) if (source[i] !== bytes[i]) return false;
+  return true;
 }
 
-async function loadBrep(bytes: Uint8Array, iges: boolean): Promise<LoadedModel> {
-  const occt = await loadOcct();
-  const params = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.5 };
-  const result = iges ? occt.ReadIgesFile(bytes, params) : occt.ReadStepFile(bytes, params);
-  if (!result.success) throw new Error("occt failed to read the file");
-  const meshes = result.meshes.map((mesh, i): ModelMesh => ({
-    name: mesh.name || `Part ${i + 1}`,
-    positions: new Float32Array(mesh.attributes.position.array),
-    normals: mesh.attributes.normal ? new Float32Array(mesh.attributes.normal.array) : null,
-    indices: mesh.index ? new Uint32Array(mesh.index.array) : null,
-    color: mesh.color ?? null,
-    faces: mesh.brep_faces ?? [],
-  }));
-  return { meshes, brep: true, unit: "mm" };
+// One worker per load, reused sequentially for every file of an assembly.
+// The worker returns ownership of the source buffer for lossless STEP export.
+export class ModelReader {
+  readonly cache: ModelCache = new Map();
+  private remaining = CACHE_BUDGET;
+  constructor(private previous?: ModelCache, private readSibling?: (name: string) => Promise<Uint8Array>) {}
+
+  async load(bytes: Uint8Array, path: string): Promise<ParsedModel> {
+    const cached = this.previous?.get(path);
+    this.previous?.delete(path);
+    const model = cached && matches(cached.source, bytes) ? cached : await this.read(bytes, path);
+    if (model.source && model.meshes.length && !model.references?.length) {
+      const size = model.meshes.reduce((sum, mesh) => sum + mesh.positions.byteLength
+        + (mesh.normals?.byteLength ?? 0) + (mesh.indices?.byteLength ?? 0)
+        + mesh.faces.length * 256, model.source.byteLength);
+      if (size <= this.remaining) {
+        this.cache.set(path, model);
+        this.remaining -= size;
+      }
+    }
+    return model;
+  }
+
+  private worker?: Worker;
+  private reject?: (error: Error) => void;
+
+  dispose = () => {
+    this.previous = undefined;
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.reject?.(new DOMException("Cancelled", "AbortError"));
+    this.reject = undefined;
+  };
+
+  async read(bytes: Uint8Array, path: string): Promise<ParsedModel> {
+    const ext = MODEL_FILE.exec(path)?.[1].toLowerCase() ?? "";
+    if (!["step", "stp", "iges", "igs"].includes(ext)) return loadMesh(bytes, ext);
+    if (this.reject) throw new Error("Reader busy");
+    const worker = this.worker ??= new Worker("/app/occt-worker.js");
+    try {
+      return await new Promise<ParsedModel>((resolve, reject) => {
+        this.reject = reject;
+        worker.onerror = worker.onmessageerror = () => {
+          worker.terminate();
+          this.worker = undefined;
+          reject(new Error("OCCT worker failed"));
+        };
+        worker.onmessage = async ({ data }) => {
+          if (data.reference) {
+            const name = data.reference;
+            if (!this.readSibling || !/^[^\\/:*?"<>|\p{Cc}]+\.ste?p$/iu.test(name)) {
+              worker.postMessage({ error: "Hãy mở file gốc trên đĩa, với các STEP liên kết cùng thư mục: " + name });
+              return;
+            }
+            try {
+              const linked = await this.readSibling(name);
+              if (this.worker === worker) worker.postMessage({ bytes: linked }, [linked.buffer]);
+            } catch {
+              if (this.worker === worker) worker.postMessage({ error: "Không đọc được STEP liên kết: " + name });
+            }
+            return;
+          }
+          if (data.error) reject(new StepReferenceError(data.error));
+          else if (!data.meshes) reject(new Error("Invalid CAD file"));
+          else resolve({ meshes: data.meshes, source: data.source, roots: data.roots, references: data.references, brep: true, unit: "mm" });
+        };
+        worker.postMessage({ bytes, iges: ext === "iges" || ext === "igs" }, [bytes.buffer]);
+      });
+    } finally {
+      this.reject = undefined;
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    }
+  }
 }
 
 async function loadMesh(bytes: Uint8Array, ext: string): Promise<LoadedModel> {
@@ -100,11 +154,4 @@ async function loadMesh(bytes: Uint8Array, ext: string): Promise<LoadedModel> {
     });
   });
   return { meshes, brep: false, unit: null };
-}
-
-export async function loadModel(bytes: Uint8Array, path: string): Promise<LoadedModel> {
-  const ext = MODEL_FILE.exec(path)?.[1].toLowerCase() ?? "";
-  if (ext === "step" || ext === "stp") return loadBrep(bytes, false);
-  if (ext === "iges" || ext === "igs") return loadBrep(bytes, true);
-  return loadMesh(bytes, ext);
 }

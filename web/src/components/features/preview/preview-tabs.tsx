@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, type KeyboardEvent } from "react";
-import { Box, X } from "lucide-react";
+import { useId, useRef, type KeyboardEvent } from "react";
+import { Box, FolderOpen, Globe, Plus, X } from "lucide-react";
 import { CadFileIcon, cadFileKind } from "@/components/icons/cad-file-icon";
 import { PdfIcon } from "@/components/icons/pdf-icon";
 import { WordIcon } from "@/components/icons/word-icon";
@@ -9,7 +9,9 @@ import { previewText as t } from "@/text/preview";
 import type { PreviewState } from "./preview-file-store";
 import styles from "./preview-tabs.module.css";
 
-export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel?: () => void }) {
+export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: (assembly: boolean) => void }) {
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
 
   const tabIds: (string | null)[] = [null, ...files.map((f) => f.path)];
@@ -64,13 +66,14 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }
         onClick={() => setActive(null)}
         onKeyDown={handleKeyDown(0, null)}
       >
+        <Globe size={15} className={styles.tabIcon} aria-hidden="true" />
         <span className={styles.tabName}>{t.pageTab}</span>
       </button>
       {files.map((file, i) => {
         const index = i + 1;
         const selected = active === file.path;
         const cad = cadFileKind(file.name);
-        const fileIcon = cad
+        const fileIcon = file.assembly ? <FolderOpen size={16} className={styles.tabIcon} /> : cad
           ? <CadFileIcon kind={cad} size={16} className={styles.tabIcon} aria-hidden="true" />
           : /\.pdf$/i.test(file.name)
             ? <PdfIcon size={16} style={{ color: "#dc2626" }} className={styles.tabIcon} aria-hidden="true" />
@@ -106,18 +109,30 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }
           </div>
         );
       })}
-      {onOpenModel && (
         <button
           type="button"
           className={styles.openModelBtn}
-          aria-label={t.model.openModel}
-          title={t.model.openModelTitle}
-          onClick={onOpenModel}
+          aria-label="Mở mô hình hoặc cụm STEP"
+          title="Mở mô hình hoặc cụm STEP"
+          popoverTarget={menuId}
+          onClick={event => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (menu.current) {
+              menu.current.style.top = rect.bottom + 6 + "px";
+              menu.current.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - 232)) + "px";
+            }
+          }}
         >
-          <Box size={15} aria-hidden="true" />
-          <span>3D</span>
+          <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
-      )}
+        <div id={menuId} ref={menu} popover="auto" className={styles.openMenu}>
+          <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(false); }}>
+            <Box size={16} />{t.model.openModel}
+          </button>
+          <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(true); }}>
+            <FolderOpen size={16} />Mở cụm STEP từ thư mục
+          </button>
+        </div>
     </div>
   );
 }

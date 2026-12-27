@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { LoadedModel, ModelMesh } from "./load-model";
+import type { LoadedModel, ModelMesh, StepSurface } from "./load-model";
 
 export type ViewPreset = "iso" | "top" | "front" | "right";
+export type SectionAxis = "x" | "y" | "z";
 
 export type PickedFace = {
   mesh: number;
@@ -12,6 +13,7 @@ export type PickedFace = {
   brep: boolean;
   point: THREE.Vector3;
   area: number;
+  surface?: StepSurface;
   /** Set when every triangle of the face points the same way. */
   normal: THREE.Vector3 | null;
   size: THREE.Vector3;
@@ -42,7 +44,13 @@ export class ModelViewer {
   private group = new THREE.Group();
   private highlights = new THREE.Group();
   private measureOverlay = new THREE.Group();
-  private edges: THREE.LineSegments[] = [];
+  private edges: (THREE.LineSegments | undefined)[] = [];
+  private edgesVisible = false;
+  private userMoved = false;
+  private section: THREE.Plane | null = null;
+  private explodedBounds: THREE.Box3 | null = null;
+  private selectedPart: number | null = null;
+  private disposed = false;
   private objects: THREE.Mesh[] = [];
   private meshes: ModelMesh[] = [];
   private resize: ResizeObserver;
@@ -55,6 +63,8 @@ export class ModelViewer {
     host.appendChild(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    this.controls.addEventListener("change", this.invalidate);
+    this.controls.addEventListener("start", () => { this.userMoved = true; });
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(1, 2, 3);
@@ -63,49 +73,193 @@ export class ModelViewer {
     this.resize = new ResizeObserver(() => this.fitCanvas());
     this.resize.observe(host);
     this.fitCanvas();
-    const loop = () => { this.controls.update(); this.renderer.render(this.scene, this.camera); this.frame = requestAnimationFrame(loop); };
-    loop();
   }
 
-  show(model: LoadedModel) {
-    this.meshes = model.meshes;
-    model.meshes.forEach((mesh, i) => {
+  private invalidate = () => {
+    if (this.frame || this.disposed) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      // OrbitControls emits change again while damping is still active.
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+    });
+  };
+
+  async append(model: LoadedModel, signal: AbortSignal, file?: string) {
+    let started = performance.now();
+    for (const mesh of model.meshes) {
+      const i = this.meshes.length;
+      this.meshes.push(file ? { ...mesh, name: file + " / " + mesh.name } : mesh);
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
       if (mesh.indices) geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
       if (mesh.normals) geometry.setAttribute("normal", new THREE.BufferAttribute(mesh.normals, 3));
       else geometry.computeVertexNormals();
       const color = mesh.color ? new THREE.Color(...mesh.color) : BASE;
+      // OCCT allocates a separate vertex range per face, even along shared edges.
+      const vertexColors = mesh.faces.some(face => face.color != null);
+      if (vertexColors) {
+        const colors = new Float32Array(mesh.positions.length);
+        for (let k = 0; k < colors.length; k += 3) color.toArray(colors, k);
+        for (const face of mesh.faces) {
+          if (!face.color) continue;
+          for (let k = face.first * 3; k < (face.last + 1) * 3; k++) {
+            colors.set(face.color, 3 * this.vertex(mesh, k));
+          }
+        }
+        geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      }
       const object = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-        color, metalness: 0.1, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+        color: vertexColors ? 0xffffff : color, vertexColors, metalness: 0.1, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       }));
       object.userData.index = i;
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), new THREE.LineBasicMaterial({ color: 0x1f2933, transparent: true, opacity: 0.55 }));
       this.objects.push(object);
-      this.edges.push(edges);
-      this.group.add(object, edges);
-    });
-    this.box.setFromObject(this.group);
-    this.setView("iso");
+      this.group.add(object);
+      this.box.expandByObject(object);
+      if (this.edgesVisible) this.updateEdge(i);
+      if (performance.now() - started > 12) {
+        if (!this.userMoved) this.positionCamera("iso");
+        this.invalidate();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        signal.throwIfAborted();
+        started = performance.now();
+      }
+    }
+    if (!this.userMoved) this.positionCamera("iso");
+    this.invalidate();
   }
 
-  fit() { this.setView("iso"); }
+  // Called only during initial folder loading, before picking is enabled.
+  removeParts(removed: Set<number>) {
+    const keep = (_: unknown, i: number) => !removed.has(i);
+    for (const i of removed) {
+      for (const node of [this.objects[i], this.edges[i]]) {
+        if (!node) continue;
+        node.removeFromParent();
+        disposeObject(node);
+      }
+    }
+    this.edges = this.objects.map((_, i) => this.edges[i]).filter(keep);
+    this.meshes = this.meshes.filter(keep);
+    this.objects = this.objects.filter(keep);
+    this.box.makeEmpty();
+    this.objects.forEach((object, i) => {
+      object.userData.index = i;
+      this.box.expandByObject(object);
+    });
+    if (!this.userMoved && !this.box.isEmpty()) this.positionCamera("iso");
+    this.invalidate();
+  }
 
   setView(preset: ViewPreset) {
     if (this.box.isEmpty()) return;
+    this.userMoved = true;
+    this.positionCamera(preset, this.explodedBounds ?? this.box);
+  }
+
+  setSection(axis: SectionAxis | null, percent: number, reverse: boolean) {
+    this.section = null;
+    if (axis) {
+      const normal = new THREE.Vector3();
+      normal[axis] = reverse ? -1 : 1;
+      const coordinate = THREE.MathUtils.lerp(this.box.min[axis], this.box.max[axis], percent / 100);
+      this.section = new THREE.Plane(normal, -normal[axis] * coordinate);
+    }
+    this.renderer.clippingPlanes = this.section ? [this.section] : [];
+    this.invalidate();
+  }
+
+  // Always derive offsets from original local bounds, never the previous slider position.
+  setExplosion(percent: number, groups: number[][]) {
+    if (!percent && !this.explodedBounds) return;
     const center = this.box.getCenter(new THREE.Vector3());
-    const radius = Math.max(this.box.getSize(new THREE.Vector3()).length() / 2, 1e-3);
-    const distance = radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    const [dx, dy, dz] = VIEW_DIRS[preset];
-    this.camera.position.copy(center).add(new THREE.Vector3(dx, dy, dz).normalize().multiplyScalar(distance));
+    const distance = this.box.getSize(new THREE.Vector3()).length() * percent / 200;
+    const bounds = new THREE.Box3();
+    groups.forEach((indices, i) => {
+      const groupBox = new THREE.Box3();
+      for (const index of indices) {
+        const geometry = this.objects[index].geometry;
+        if (!geometry.boundingBox) geometry.computeBoundingBox();
+        groupBox.union(geometry.boundingBox!);
+      }
+      const offset = groupBox.getCenter(new THREE.Vector3()).sub(center);
+      // Concentric parts also need distinct directions.
+      const angle = i * 2.399963;
+      const radial = new THREE.Vector3(Math.cos(angle), (i % 3) - 1, Math.sin(angle)).normalize();
+      offset.normalize().addScaledVector(radial, offset.lengthSq() ? 0.22 : 1).normalize().multiplyScalar(distance);
+      if (!percent) offset.set(0, 0, 0);
+      for (const index of indices) {
+        this.objects[index].position.copy(offset);
+        this.edges[index]?.position.copy(offset);
+      }
+      bounds.union(groupBox.translate(offset));
+    });
+    this.group.updateMatrixWorld(true);
+    this.explodedBounds = percent ? bounds : null;
+    this.invalidate();
+  }
+
+  selectPart(index: number | null) {
+    if (this.selectedPart === index) return;
+    if (this.selectedPart !== null) {
+      (this.objects[this.selectedPart].material as THREE.MeshStandardMaterial).emissive.setHex(0);
+    }
+    this.selectedPart = index;
+    if (index !== null) {
+      (this.objects[index].material as THREE.MeshStandardMaterial).emissive.setHex(0x174b8e);
+    }
+    this.invalidate();
+  }
+
+  zoomToPart(index: number) {
+    const object = this.objects[index];
+    if (!object?.visible) return;
+    this.userMoved = true;
+    this.positionCamera(null, new THREE.Box3().setFromObject(object));
+  }
+
+  private positionCamera(preset: ViewPreset | null, bounds = this.box) {
+    if (bounds.isEmpty()) return;
+    const center = bounds.getCenter(new THREE.Vector3());
+    const radius = Math.max(bounds.getSize(new THREE.Vector3()).length() / 2, 1e-3);
+    const halfAngle = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.camera.aspect));
+    const distance = radius / Math.sin(halfAngle);
+    const direction = preset ? new THREE.Vector3(...VIEW_DIRS[preset]) : this.camera.position.clone().sub(this.controls.target);
+    this.camera.position.copy(center).addScaledVector(direction.normalize(), distance);
     this.camera.near = distance / 1000;
     this.camera.far = distance * 100;
     this.camera.updateProjectionMatrix();
     this.controls.target.copy(center);
     this.controls.update();
+    this.invalidate();
   }
 
-  setEdges(visible: boolean) { this.edges.forEach(edge => { edge.visible = visible; }); }
+  private updateEdge(index: number) {
+    const object = this.objects[index];
+    const visible = this.edgesVisible && object.visible;
+    let edge = this.edges[index];
+    if (!edge && visible) {
+      edge = new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry, 30),
+        new THREE.LineBasicMaterial({ color: 0x1f2933, transparent: true, opacity: 0.55 }));
+      this.edges[index] = edge;
+      edge.position.copy(object.position);
+      this.group.add(edge);
+    }
+    if (edge) edge.visible = visible;
+  }
+
+  setEdges(visible: boolean) {
+    this.edgesVisible = visible;
+    this.objects.forEach((_, i) => this.updateEdge(i));
+    this.invalidate();
+  }
+
+  setPartVisible(index: number, visible: boolean) {
+    if (this.objects[index].visible === visible) return;
+    this.objects[index].visible = visible;
+    this.updateEdge(index);
+    this.invalidate();
+  }
 
   /** The face under a pointer position in the canvas, or null over empty space. */
   pick(clientX: number, clientY: number): PickedFace | null {
@@ -113,19 +267,24 @@ export class ModelViewer {
     const pointer = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(pointer, this.camera);
-    const hit = ray.intersectObjects(this.objects, false)[0];
+    const hit = ray.intersectObjects(this.objects.filter(object => object.visible), false)
+      .find(candidate => !this.section || this.section.distanceToPoint(candidate.point) >= 0);
     if (!hit || hit.faceIndex == null) return null;
     const index = hit.object.userData.index as number;
     const mesh = this.meshes[index];
     const brepIndex = mesh.faces.findIndex(face => hit.faceIndex! >= face.first && hit.faceIndex! <= face.last);
     const range = brepIndex >= 0 ? mesh.faces[brepIndex] : { first: hit.faceIndex, last: hit.faceIndex };
-    return { ...this.measure(mesh, range.first, range.last), mesh: index, part: mesh.name, face: brepIndex >= 0 ? brepIndex : hit.faceIndex, brep: brepIndex >= 0, point: hit.point.clone() };
+    const measured = this.measure(mesh, range.first, range.last);
+    const surface = mesh.faces[brepIndex]?.surface;
+    return { ...measured, surface, area: surface?.area ?? measured.area, mesh: index, part: mesh.name,
+      face: brepIndex >= 0 ? brepIndex : hit.faceIndex, brep: brepIndex >= 0, point: hit.point.clone() };
   }
 
   /** Draws the given faces on top of the model in the highlight color. */
   highlight(faces: PickedFace[]) {
     this.highlights.children.forEach(disposeObject);
     this.highlights.clear();
+    this.invalidate();
     for (const face of faces) {
       const mesh = this.meshes[face.mesh];
       const range = face.brep ? mesh.faces[face.face] : { first: face.face, last: face.face };
@@ -147,6 +306,7 @@ export class ModelViewer {
   setMeasureLine(a: THREE.Vector3 | null, b: THREE.Vector3 | null) {
     this.measureOverlay.children.forEach(disposeObject);
     this.measureOverlay.clear();
+    this.invalidate();
     if (!a || !b) return;
     const lineGeo = new THREE.BufferGeometry().setFromPoints([a, b]);
     const lineMat = new THREE.LineBasicMaterial({ color: PICK, depthTest: false });
@@ -163,10 +323,15 @@ export class ModelViewer {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
+    this.controls.removeEventListener("change", this.invalidate);
     this.controls.dispose();
     this.scene.traverse(disposeObject);
+    this.group.clear();
+    this.objects.length = this.meshes.length = this.edges.length = 0;
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -197,5 +362,6 @@ export class ModelViewer {
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.invalidate();
   }
 }

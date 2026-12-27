@@ -2,13 +2,12 @@
   display: flex;
   flex: none;
   flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  padding-top: calc(var(--preview-toggle-inset) - 1px);
-  padding-right: calc(var(--preview-toggle-inset) - 1px + 36px + var(--space-2));
-  min-height: calc(var(--preview-toggle-inset) - 1px + 36px + var(--space-2));
-  border-bottom: 1px solid var(--border);
+  align-items: flex-end;
+  gap: 2px;
+  padding: calc(var(--preview-toggle-inset) - 1px) calc(var(--preview-toggle-inset) - 1px + 36px + var(--space-2)) 0 var(--space-2);
+  min-height: calc(var(--preview-toggle-inset) - 1px + 36px);
+  background: color-mix(in srgb, var(--accent-soft) 60%, var(--bg));
+  box-shadow: inset 0 -1px 0 var(--border);
   box-sizing: border-box;
   overflow-x: auto;
   overflow-y: hidden;
@@ -20,48 +19,83 @@
 }
 
 .tabs > .tab {
+  position: relative;
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 1 1 0;
   align-items: center;
-  gap: var(--space-1);
-  max-width: min(220px, 100%);
-  min-width: 0;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 96px;
+  max-width: 180px;
   height: 36px;
   min-height: 36px;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--font-13);
   font-weight: 500;
-  line-height: 22px;
+  line-height: 1.25;
   box-sizing: border-box;
   cursor: pointer;
   user-select: none;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.tabs > .tab:has(+ .tab):not([aria-selected="true"]):not(:hover)::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.tabs > .tab:has(+ .tab[aria-selected="true"])::after,
+.tabs > .tab:has(+ .tab:hover)::after {
+  opacity: 0;
 }
 
 .tabs > .tab:hover {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
 }
 
+.tabs > .tab:active {
+  opacity: 1;
+}
+
 .tabs > .tab[aria-selected="true"] {
-  background: var(--accent-soft);
+  z-index: 1;
+  border-color: var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 
 .tab:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .tabIcon {
   flex: none;
+  color: var(--muted);
+}
+
+.tab[aria-selected="true"] .tabIcon {
+  color: var(--text);
 }
 
 .tabName {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -72,24 +106,20 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 22px;
-  height: 22px;
-  min-height: 22px;
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
 }
 
 .tab .tabClose:hover {
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.tab[aria-selected="true"] .tabClose:hover {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   color: var(--text);
 }
 
@@ -98,31 +128,64 @@
   outline-offset: 1px;
 }
 
-.openModelBtn {
-  display: inline-flex;
-  flex: 0 0 auto;
+.openMenu {
+  margin: 0;
+  width: 224px;
+  padding: 4px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  box-shadow: var(--shadow-edge);
+}
+
+.openMenu button {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px dashed var(--border);
-  border-radius: 999px;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: none;
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--font-12);
-  font-weight: 600;
+  color: inherit;
+  font-size: 13px;
   cursor: pointer;
 }
 
-.openModelBtn:hover {
-  border-color: var(--accent);
-  color: var(--text);
-  background: var(--accent-soft);
+.openMenu button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+.tabs > .openModelBtn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin: 0 0 4px 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.openModelBtn:focus-visible {
+.tabs > .openModelBtn:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+.tabs > .openModelBtn:active {
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  opacity: 1;
+}
+
+.tabs > .openModelBtn:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

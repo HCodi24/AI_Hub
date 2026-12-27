@@ -30,9 +30,11 @@ export async function registerLocalModel(file: File): Promise<{ path: string; na
   const id = crypto.randomUUID();
   const path = `${LOCAL_MODEL_PREFIX}${id}/${encodeURIComponent(file.name)}`;
   cache.set(path, { name: file.name, bytes });
-  while (cache.size > MAX_CACHED_MODELS) {
+  let total = Array.from(cache.values()).reduce((sum, entry) => sum + entry.bytes.byteLength, 0);
+  while (cache.size > MAX_CACHED_MODELS || total > MAX_LOCAL_MODEL_BYTES * 2) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
+    total -= cache.get(oldest)!.bytes.byteLength;
     cache.delete(oldest);
   }
   return { path, name: file.name };

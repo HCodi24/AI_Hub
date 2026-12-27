@@ -1,0 +1,40 @@
+.dialog[open] {
+  width: min(480px, calc(100vw - 32px));
+  display: grid;
+  gap: 16px;
+  font-size: 14px;
+}
+
+.fields, .fields label, .groups {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fields {
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fields :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  color: inherit;
+  background: var(--bg);
+  font: inherit;
+}
+
+.fields summary { cursor: pointer; padding-block: 6px; }
+.fields p, .row span { color: var(--muted); font-size: 13px; }
+.dialog [role="alert"] { color: var(--danger); }
+.groups { max-height: 30dvh; overflow: auto; padding: 4px; }
+.groups label { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+.groups span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }

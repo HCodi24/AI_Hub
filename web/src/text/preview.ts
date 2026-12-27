@@ -37,7 +37,6 @@ export const previewText = {
   ].filter(Boolean).join("\n"),
   empty: "Nhập địa chỉ trang đang sửa. Muốn đổi theo code không cần build thì dùng dev server (MutiS: npm run dev trong web, cổng 7880).", invalid: "Chỉ mở được địa chỉ http hoặc https.",
   model: {
-    loading: "Đang đọc mô hình 3D…",
     empty: "File không có hình khối 3D nào để hiển thị.",
     loadFailed: "Không đọc được file mô hình 3D.",
     backendOutdated: "Cần bấm «Build & khởi động lại» ở tab Dev để bật route đọc file 3D.",

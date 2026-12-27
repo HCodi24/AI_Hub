@@ -63,12 +63,12 @@ const buildLineNumbers = (content: string) => {
   return lines.join("\n");
 };
 
-export function FilePane({ path, folder, storeId }: { path: string; folder?: string | null; storeId: string | null }) {
+export function FilePane({ path, folder, storeId, assembly }: { path: string; folder?: string | null; storeId: string | null; assembly?: boolean }) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [building, setBuilding] = useState(false);
   const [authoring, setAuthoring] = useState(false);
   const canRender = Boolean(folder) && /\.(tsx|jsx)$/i.test(path);
-  const isModel = MODEL_FILE.test(path);
+  const isModel = assembly || MODEL_FILE.test(path);
   const writeData = async () => {
     setAuthoring(true);
     notify(t.dataUiStarted);
@@ -112,28 +112,30 @@ export function FilePane({ path, folder, storeId }: { path: string; folder?: str
 
   return (
     <div className={styles.pane}>
-      <div className={styles.bar}>
-      <div className={styles.breadcrumb} title={displayPath}>
-        {segments ? (
-          segments.map((segment, index) => {
-            const isLast = index === segments.length - 1;
-            return (
-              <Fragment key={`${index}-${segment}`}>
-                {index > 0 && <span className={styles.sep}>{" \\ "}</span>}
-                <span className={isLast ? styles.leaf : styles.segment}>{segment}</span>
-              </Fragment>
-            );
-          })
-        ) : (
-          <span className={styles.leaf}>{displayPath}</span>
-        )}
-      </div>
-      {canRender && <Button size="sm" title={t.viewUiTitle} disabled={building || authoring} onClick={() => void viewUi()}>{building ? t.viewUiBuilding : t.viewUi}</Button>}
-      {canRender && <Button size="sm" title={t.dataUiTitle} disabled={building || authoring} onClick={() => void writeData()}>{authoring ? t.dataUiBuilding : t.dataUi}</Button>}
-      </div>
+      {!isModel && (
+        <div className={styles.bar}>
+          <div className={styles.breadcrumb} title={displayPath}>
+            {segments ? (
+              segments.map((segment, index) => {
+                const isLast = index === segments.length - 1;
+                return (
+                  <Fragment key={`${index}-${segment}`}>
+                    {index > 0 && <span className={styles.sep}>{" \\ "}</span>}
+                    <span className={isLast ? styles.leaf : styles.segment}>{segment}</span>
+                  </Fragment>
+                );
+              })
+            ) : (
+              <span className={styles.leaf}>{displayPath}</span>
+            )}
+          </div>
+          {canRender && <Button size="sm" title={t.viewUiTitle} disabled={building || authoring} onClick={() => void viewUi()}>{building ? t.viewUiBuilding : t.viewUi}</Button>}
+          {canRender && <Button size="sm" title={t.dataUiTitle} disabled={building || authoring} onClick={() => void writeData()}>{authoring ? t.dataUiBuilding : t.dataUi}</Button>}
+        </div>
+      )}
 
       {isModel ? (
-        <ModelPane path={path} />
+        <ModelPane path={path} assembly={assembly} />
       ) : (
         <>
           {state.status === "loading" && (

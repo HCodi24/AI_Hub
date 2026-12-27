@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand";
 
-export type PreviewFile = { path: string; name: string };
+export type PreviewFile = { path: string; name: string; assembly?: boolean };
 
 type PreviewView = {
   files: PreviewFile[];
@@ -84,8 +84,13 @@ export function saveDraftPreview(id: string) {
 export function safePreviewUrl(value: string): string | null {
   const text = value.trim();
   if (!text) return null;
+  if (/^["']|^[a-zA-Z]:[\\/]|^\\\\/.test(text)) return null;
+  const hasScheme = /^https?:\/\//i.test(text);
+  const isHostPort = /^[\w.-]+:\d+/.test(text);
+  const isRootPath = text.startsWith("/") && !text.startsWith("//");
+  if (!hasScheme && !isHostPort && !isRootPath) return null;
   try {
-    const url = new URL(/^[\w.-]+:\d+/.test(text) ? `http://${text}` : text, window.location.origin);
+    const url = new URL(isHostPort ? `http://${text}` : text, window.location.origin);
     return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
   } catch { return null; }
 }

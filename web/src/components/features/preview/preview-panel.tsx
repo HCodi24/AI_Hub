@@ -45,6 +45,37 @@ const RegionSchema = z.object({
 const read = (key: string) => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* storage unavailable: keep it in memory only */ } };
 
+function parseLocalFileInput(raw: string, folder?: string): { path: string; name: string } | null {
+  let cleaned = raw.trim();
+  if (!cleaned) return null;
+  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (/^file:\/\//i.test(cleaned)) {
+    try {
+      const parsed = new URL(cleaned);
+      let pathname = decodeURIComponent(parsed.pathname);
+      if (/^\/[a-zA-Z]:/.test(pathname)) pathname = pathname.slice(1);
+      cleaned = pathname.replace(/\//g, "\\");
+    } catch {
+      return null;
+    }
+  }
+  const isAbsWindows = /^[a-zA-Z]:[\\/]/.test(cleaned) || /^\\\\[^\\]/.test(cleaned);
+  const isAbsPosix = cleaned.startsWith("/") && !cleaned.startsWith("//");
+  if (isAbsWindows || isAbsPosix) {
+    const name = cleaned.split(/[\\/]/).filter(Boolean).pop() || cleaned;
+    return { path: cleaned, name };
+  }
+  if (folder && MODEL_FILE.test(cleaned) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(cleaned)) {
+    const sep = folder.includes("\\") ? "\\" : "/";
+    const full = `${folder.replace(/[\\/]+$/, "")}${sep}${cleaned.replace(/^\.[\\/]/, "")}`;
+    const name = cleaned.split(/[\\/]/).filter(Boolean).pop() || cleaned;
+    return { path: full, name };
+  }
+  return null;
+}
+
 function demoSize(bytes: number) {
   const kb = bytes / 1024;
   if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
@@ -99,15 +130,15 @@ function ServerStatus({ address, folder, dev, onUp }: { address: URL | null; fol
   const canStop = owned || running === true;
   const label = server.isError ? t.serverUnknown : running === undefined ? t.serverChecking
     : managed && owned && !running ? t.starting : running ? t.serverRunning : t.serverStopped;
-  return <div data-glass="preview-chrome" className={styles.server}>
+  return <div className={styles.serverGroup}>
     <span className={styles.dot} data-on={running || undefined} aria-hidden="true" />
     <span role="status">{address ? `${hostname}:${port}` : t.server(7880)}
       {running ? <span className="sr-only"> · {label}</span> : ` · ${label}`}
     </span>
-    <IconButton size="sm" aria-label={canStop ? t.stop : t.start} title={managed ? (canStop ? t.stop : t.start) : t.serverControlUnavailable}
+    <IconButton size="sm" className={styles.serverAction} aria-label={canStop ? t.stop : t.start} title={managed ? (canStop ? t.stop : t.start) : t.serverControlUnavailable}
       disabled={!managed || !server.data || run.isPending}
       onClick={() => run.mutate(canStop ? "stop" : "start")}>
-      {canStop ? <span className={styles.stopIcon} data-running={running || undefined} /> : <Play size={16} fill="currentColor" />}
+      {canStop ? <span className={styles.stopIcon} data-running={running || undefined} /> : <Play size={14} fill="currentColor" />}
     </IconButton>
   </div>;
 }
@@ -199,7 +230,14 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     measure();
     return () => observer.disconnect();
   }, [open]);
-  useEffect(() => { setDraft(url); }, [url]);
+  useEffect(() => {
+    if (url && parseLocalFileInput(url, folder)) {
+      setUrl("");
+      setDraft("");
+      return;
+    }
+    setDraft(url);
+  }, [url, folder, setUrl]);
   const safe = safePreviewUrl(url);
   const address = safe ? new URL(safe) : null;
   const targetPort = address && ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname)
@@ -268,10 +306,17 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     if (!next) setPicking(false);
   };
   const storeId = standalone ? null : chatId;
-  const openModelDialog = useCallback(async () => {
+  const openModelDialog = useCallback(async (assembly = false) => {
     if (pickingModel) return;
     setPickingModel(true);
     try {
+      if (assembly) {
+        const path = await configApi.pickFolder();
+        if (path) previewStoreFor(storeId).getState().openFile({
+          path, name: path.split(/[\\/]/).pop() || path, assembly: true,
+        });
+        return;
+      }
       const picked = await configApi.pickModel();
       if (picked) previewStoreFor(storeId).getState().openFile(picked);
     } catch (error) {
@@ -294,7 +339,19 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     }
   }, [storeId]);
   const resize = (next: number) => { const value = Math.max(MIN_WIDTH, Math.min(maxWidth, next)); setWidth(value); write(WIDTH_KEY, String(value)); };
-  const submit = (event: FormEvent) => { event.preventDefault(); setUrl(draft.trim()); setVersion(v => v + 1); };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const localFile = parseLocalFileInput(draft, folder);
+    if (localFile) {
+      previewStoreFor(storeId).getState().openFile(localFile);
+      const cleanUrl = parseLocalFileInput(url, folder) ? "" : url;
+      if (cleanUrl !== url) setUrl(cleanUrl);
+      setDraft(cleanUrl);
+      return;
+    }
+    setUrl(draft.trim());
+    setVersion(v => v + 1);
+  };
   return <>
     <IconButton data-glass="preview-toggle" className={styles.toggle} aria-label={open ? t.close : t.toggle} aria-expanded={open} onClick={() => toggle(!open)}><PanelRight size={20} /></IconButton>
     {open && <aside ref={panel} data-glass="preview-panel" className={styles.panel} aria-label={t.toggle} data-preview data-resizing={resizing || undefined} data-dragging={draggingModel || undefined}
@@ -332,31 +389,34 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      {files.length > 0 && <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={() => void openModelDialog()} />}
+      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} />
       <div className={styles.page} hidden={active !== null}>
-        <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
+        <form data-glass="preview-chrome" className={styles.bar} data-has-tabs onSubmit={submit}>
           <div className={styles.address}>
             <input aria-label={t.url} value={draft} placeholder={t.placeholder} onChange={event => setDraft(event.target.value)} spellCheck={false} />
-            <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={18} /></IconButton>
+            <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={16} /></IconButton>
           </div>
-          <div className={styles.zoom}>
-            <IconButton type="button" size="sm" aria-label={t.zoomOut} title={t.zoomOut} disabled={zoom <= ZOOM_STEPS[0]} onClick={() => zoomBy(-1)}><Minus size={16} /></IconButton>
-            <button type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
-            <IconButton type="button" size="sm" aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={16} /></IconButton>
+          <div className={styles.barControls}>
+            <div className={styles.zoom} role="group" aria-label={t.zoomReset}>
+              <IconButton type="button" size="sm" className={styles.zoomBtn} aria-label={t.zoomOut} title={t.zoomOut} disabled={zoom <= ZOOM_STEPS[0]} onClick={() => zoomBy(-1)}><Minus size={14} /></IconButton>
+              <button type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+              <IconButton type="button" size="sm" className={styles.zoomBtn} aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={14} /></IconButton>
+            </div>
+            {webTest && <IconButton type="button" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
+              aria-pressed={testing} onClick={() => { setPicking(false); setWatchTest(!testing); }}><FlaskConical size={18} /></IconButton>}
+            <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
           </div>
-          {webTest && <IconButton type="button" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
-            aria-pressed={testing} onClick={() => { setPicking(false); setWatchTest(!testing); }}><FlaskConical size={18} /></IconButton>}
-          <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
-          <IconButton type="button" aria-label={t.model.openModel} title={t.model.openModelTitle} disabled={pickingModel} onClick={() => void openModelDialog()}><Box size={18} /></IconButton>
         </form>
-        <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
-        {folder && demoFiles && demoFiles.files > 0 && <div data-glass="preview-chrome" className={styles.server}>
-          <span title={demoFiles.dirs.map(dir => dir.path).join("\n")}>
-            {t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}
-          </span>
-          <Button size="sm" disabled={removeDemo.isPending}
-            onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</Button>
-        </div>}
+        <div data-glass="preview-chrome" className={styles.metaBar}>
+          <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
+          {folder && demoFiles && demoFiles.files > 0 && <div className={styles.demoGroup}>
+            <span title={demoFiles.dirs.map(dir => dir.path).join("\n")}>
+              {t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}
+            </span>
+            <button type="button" className={styles.demoBtn} disabled={removeDemo.isPending}
+              onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</button>
+          </div>}
+        </div>
         {testing && testFrame?.url && <div data-glass="preview-chrome" className={styles.server} role="status">{t.testing(testFrame.url)}</div>}
         {testing ? <div className={styles.frameViewport}>
           {testFrame?.image
@@ -382,7 +442,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
             </div>
           </div>}
       </div>
-      {active !== null && <FilePane key={active} path={active} folder={folder} storeId={storeId} />}
+      {active !== null && <FilePane key={active} path={active} assembly={files.find(file => file.path === active)?.assembly} folder={folder} storeId={storeId} />}
       {draggingModel && <div className={styles.dropOverlay} aria-hidden="true"><span>{t.model.dropHint}</span></div>}
     </aside>}
   </>;

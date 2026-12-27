@@ -1,0 +1,177 @@
+// node scripts/test-cad-worker.cjs first.step second.step
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { Worker } = require("node:worker_threads");
+const ts = require("typescript");
+
+function load(name) {
+  const src = fs.readFileSync(path.join(__dirname, "../src/lib/cad", name + ".ts"), "utf8");
+  const exports = {};
+  new Function("exports", ts.transpile(src, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }))(exports);
+  return exports;
+}
+
+const { ModelReader, StepReferenceError } = load("load-model");
+const { mergeStep, verifyStep } = load("merge-step");
+const { partsFor, partTree, filterGroups, changeVisibility, isVisible } = load("assembly-parts");
+
+async function testExternal() {
+  const dir = path.join(__dirname, "../node_modules/occt-import-js/test/testfiles/cax-if/s1-c5-214");
+  const source = name => new Uint8Array(fs.readFileSync(path.join(dir, name)));
+  const reader = new ModelReader(undefined, async name => source(name));
+  try {
+    const file = "s1-c5-214.stp";
+    const full = await reader.load(source(file), file);
+    assert.equal(full.references.length, 12);
+    assert.equal(full.meshes.length, 11);
+    assert.equal(reader.cache.has(file), false);
+    const tree = partTree(partsFor(file, full.meshes, 0));
+    const root = [...tree.children.values()][0];
+    const feet = [...root.children.values()].filter(child => child.name.includes("FOOT"));
+    assert.deepEqual(feet.map(node => node.all.length), [2, 2]);
+    assert.notDeepEqual(...feet.map(node => full.meshes[node.all[0].index].positions));
+    assert.ok(!new TextDecoder().decode(full.source).includes("DOCUMENT_FILE("));
+    const exported = mergeStep([full.source], { name: "Linked", files: [{ name: "Demo" }] });
+    verifyStep(full.meshes, (await reader.read(exported, "linked.step")).meshes);
+    for (const replacement of ["missing.stp", "../FOOT_FRONT_000.stp"]) {
+      const invalid = new TextDecoder().decode(source("FOOT.stp")).replaceAll("FOOT_FRONT_000.stp", replacement);
+      await assert.rejects(reader.read(new TextEncoder().encode(invalid), "FOOT.stp"), StepReferenceError);
+    }
+    console.log("PASS linked AP214, repeated subassemblies, placements, export, invalid links");
+  } finally { reader.dispose(); }
+}
+
+function testParts() {
+  const meshes = ["root/0:0", "root/1:0", "root/2:0"].map(occurrence => ({ occurrence, name: "Đế van" }));
+  meshes[2].name = "Open CASCADE STEP translator 7.9";
+  const file = "Cụm_ống.step";
+  const parts = partsFor(file, meshes, 0);
+  const reloaded = partsFor(file, [...meshes].reverse(), 7);
+  assert.equal(reloaded[2].id, parts[0].id);
+  assert.notEqual(parts[0].id, parts[1].id);
+  assert.notEqual(parts[0].id, partsFor("other.step", meshes, 0)[0].id);
+  const groups = [{ file, parts }];
+  assert.equal(filterGroups(groups, "cum ong")[0].matches.length, 3);
+  assert.equal(filterGroups(groups, "de van")[0].matches.length, 2);
+  assert.equal(filterGroups(groups, "chi tiet 3")[0].matches[0], parts[2]);
+  assert.equal(filterGroups(groups, "absent").length, 0);
+  const hidden = changeVisibility(new Set(), [parts[0]], false);
+  assert.deepEqual(parts.map(p => isVisible(p, hidden, parts[1])), [false, true, false]);
+  assert.deepEqual(parts.map(p => isVisible(p, hidden)), [false, true, true]);
+  assert.equal(isVisible(reloaded[2], hidden), false);
+  assert.equal(changeVisibility(hidden, parts, true).size, 0);
+  assert.equal(changeVisibility(hidden, parts, false).size, 3);
+}
+let workers = 0;
+// Bridge browser worker globals to a real Node thread and the installed OCCT WASM.
+global.Worker = class {
+  constructor(url) {
+    assert.equal(url, "/app/occt-worker.js");
+    workers++;
+    this.thread = new Worker(`
+      const { parentPort, workerData } = require("node:worker_threads");
+      global.self = global;
+      global.importScripts = url => {
+        if (url.endsWith("step-surfaces.js")) require(workerData.surfaces);
+        else if (url.endsWith("step-assembly.js")) require(workerData.assembly);
+        else self.occtimportjs = () => require(workerData.engine)();
+      };
+      self.postMessage = (data, transfer) => parentPort.postMessage(data, transfer);
+      require(workerData.script);
+      parentPort.on("message", data => self.onmessage({ data }));
+    `, { eval: true, workerData: {
+      engine: require.resolve("occt-import-js"),
+      surfaces: path.join(__dirname, "../public/step-surfaces.js"),
+      assembly: path.join(__dirname, "../public/step-assembly.js"),
+      script: path.join(__dirname, "../public/occt-worker.js"),
+    } });
+    this.thread.on("message", data => this.onmessage?.({ data }));
+    this.thread.on("error", error => this.onerror?.(error));
+  }
+  postMessage(data, transfer) { this.thread.postMessage(data, transfer); }
+  terminate() { this.thread.terminate(); }
+};
+
+async function run() {
+  testParts();
+  const files = process.argv.slice(2);
+  assert.ok(files.length >= 2, "Pass at least two STEP files of the same schema");
+  const inputs = files.map(file => new Uint8Array(fs.readFileSync(file)));
+  const occt = await require("occt-import-js")();
+  let reader = new ModelReader();
+  const models = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const bytes = inputs[i].slice();
+      const model = await reader.load(bytes, files[i]);
+      assert.equal(bytes.byteLength, 0);
+      assert.deepEqual(model.source, inputs[i]);
+      const reference = occt.ReadStepFile(inputs[i], { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.5 });
+      assert.equal(model.meshes.length, reference.meshes.length);
+      assert.ok(model.meshes.every(mesh => mesh.occurrence));
+      assert.equal(new Set(model.meshes.map(mesh => mesh.occurrence)).size, model.meshes.length);
+      model.meshes.forEach((mesh, j) => {
+        assert.deepEqual(mesh.positions, new Float32Array(reference.meshes[j].attributes.position.array));
+        assert.deepEqual(mesh.faces.map(({ surface, ...face }) => face), reference.meshes[j].brep_faces ?? []);
+      });
+      models.push(model);
+    }
+    assert.equal(workers, 1);
+    const merged = await reader.read(mergeStep(models.map(model => model.source)), "assembly.step");
+    assert.equal(merged.meshes.length, models.flatMap(model => model.meshes).length);
+    verifyStep(models.flatMap(m => m.meshes), merged.meshes);
+    const name = "Cụm van 'A' #23";
+    const options = { name, files: models.map((_, i) => ({ name: "File " + i, group: "Nhóm 1" })) };
+    const assembly = mergeStep(inputs, options);
+    const whole = await reader.read(assembly, "all.step");
+    assert.deepEqual(whole.roots, [name]);
+    assert.ok(whole.meshes.every(mesh => mesh.names.includes("Nhóm 1")));
+    // Check the source product links independently of the flattened viewer tree.
+    const step = new TextDecoder().decode(whole.source);
+    const ids = new Set([...step.matchAll(/^#(\d+)\s*=/gm)].map(m => m[1]));
+    for (const [, ref] of step.replace(/'(?:[^']|'')*'/g, "").matchAll(/#(\d+)/g)) assert.ok(ids.has(ref), "Dangling STEP reference " + ref);
+    const usages = text => (text.match(/NEXT_ASSEMBLY_USAGE_OCCURRENCE\s*\(/g) ?? []).length;
+    assert.equal(usages(step), inputs.reduce((sum, b) => sum + usages(new TextDecoder().decode(b)), 0) + 2 * files.length + 1);
+    assert.equal((step.match(/CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\s*\(/g) ?? []).length, usages(step));
+    verifyStep(models.flatMap(m => m.meshes), whole.meshes);
+    assert.throws(() => verifyStep(whole.meshes, whole.meshes.slice(1)));
+    assert.throws(() => verifyStep(whole.meshes, whole.meshes.map(m => ({ ...m, positions: m.positions.map(x => x + 1) }))));
+    const duplicate = await reader.read(mergeStep([inputs[0], inputs[0]], {
+      name: "Copies", files: [{ name: "A" }, { name: "B" }],
+    }), "copies.step");
+    verifyStep([...models[0].meshes, ...models[0].meshes], duplicate.meshes);
+    const mask = models[1].meshes.map((_, i) => i % 2 === 0);
+    const subset = await reader.read(mergeStep([inputs[1]], {
+      name, files: [{ name: "Visible", visible: mask }],
+    }), "visible.step");
+    assert.deepEqual(subset.roots, [name]);
+    verifyStep(models[1].meshes.filter((_, i) => mask[i]), subset.meshes);
+    assert.throws(() => mergeStep([inputs[1]], { name, files: [{ name: "Empty", visible: mask.map(() => false) }] }));
+    assert.throws(() => mergeStep([inputs[0].slice(0, 100)], { name, files: [{ name: "Truncated" }] }));
+    const incompatible = new TextEncoder().encode(new TextDecoder().decode(inputs[0]).replace(/FILE_SCHEMA\s*\(\(\x27[^']+\x27/, "FILE_SCHEMA(('OTHER'"));
+    assert.throws(() => mergeStep([inputs[0], incompatible]), /FILE_SCHEMA/);
+    console.log("PASS STEP parent, groups, names, duplicates, geometry, colours, filtered export", subset.meshes.length);
+    await assert.rejects(reader.read(new Uint8Array([0]), "bad.step"));
+    reader.dispose();
+    const cache = reader.cache;
+    reader = new ModelReader(cache);
+    for (let i = 0; i < files.length; i++) {
+      if (cache.has(files[i])) assert.equal(await reader.load(inputs[i].slice(), files[i]), models[i]);
+    }
+    assert.equal(workers, 1);
+    reader.dispose();
+    reader = new ModelReader(reader.cache);
+    const changed = await reader.load(inputs[1].slice(), files[0]);
+    assert.deepEqual(changed.source, inputs[1]);
+    assert.equal(workers, 2);
+    const pending = reader.read(inputs[0].slice(), files[0]);
+    reader.dispose();
+    await assert.rejects(pending, { name: "AbortError" });
+    await testExternal();
+    console.log("PASS", merged.meshes.length, "meshes, transfer, export, invalid input, reload, cancellation");
+  } finally {
+    reader.dispose();
+  }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });
