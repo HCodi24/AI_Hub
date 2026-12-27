@@ -11,6 +11,7 @@ pub mod english_rules;
 pub mod keep_features;
 pub mod mutis_checker;
 pub mod mutis_delegation;
+pub mod plan_files;
 pub mod preview;
 pub mod project_guides;
 pub mod report_unfinished;

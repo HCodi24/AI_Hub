@@ -11,6 +11,8 @@ import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, Pan
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { configApi } from "@/apis/config.api";
 import { stepCache } from "@/lib/cad/step-cache";
+import { GeometryCache, decodeParts } from "@/lib/cad/geometry-cache";
+import { stepConcurrency } from "@/lib/cad/load-model";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
 import { StepExportDialog } from "./step-export-dialog";
@@ -110,7 +112,13 @@ function directionName([x, y, z]: ViewDirection) {
   return [z && (z > 0 ? "Trước" : "Sau"), x && (x > 0 ? "Phải" : "Trái"), y && (y > 0 ? "Trên" : "Dưới")].filter(Boolean).join(" · ");
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false }: { path: string; assembly?: boolean; hidden?: boolean }) {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, thumbnail, sketches, onSketch, decoded }: {
+  decoded?: GeometryCache;
+  path: string; assembly?: boolean; hidden?: boolean; project?: import("../cad-editor/project-pane").BuiltPart[];
+  thumbnail?: { current: HTMLCanvasElement | null };
+  sketches?: import("@/lib/cad/mscad").Sketch[];
+  onSketch?: (face: NonNullable<ReturnType<ModelViewer["sketchFace"]>>) => void;
+}) {
   const workspace = useContext(ModelWorkspace);
   const expanded = workspace && workspace.mode !== "split";
   const screenLabel = expanded ? "Thoát toàn màn hình (Esc)" : "Toàn màn hình";
@@ -206,7 +214,35 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false }:
         let parts: number;
         let unit: LoadedModel["unit"] = "mm";
         let brep = true;
-        if (assembly) {
+        if (project) {
+          const list: StepGroup[] = [];
+          parts = 0;
+          const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory;
+          const width=stepConcurrency(project.length,navigator.hardwareConcurrency||2,memory);
+          const lanes=Array.from({length:width},(_,i)=>i?new ModelReader():reader);
+          const dispose=()=>lanes.slice(1).forEach(lane=>lane.dispose());
+          signal.addEventListener("abort",dispose,{once:true});
+          const {Color}=await import("three");
+          const stream=decodeParts(project.map(p=>p.solid),width,decoded??new GeometryCache(),(solid,i)=>{
+            const bytes=Object.assign(new Uint8Array(solid.step.slice(0)),{nativePacket:solid.packet.slice(0)});
+            return lanes[i].read(bytes,"part.step",false);
+          },signal);
+          let index=0;
+          try {
+          for await(const model of stream) {
+            const {part,solid}=project[index++];
+            const file = part.name + "-" + part.id.slice(0, 8) + ".step";
+            signal.throwIfAborted();
+            const rgb = new Color(part.color);
+            const meshes = model.meshes.map(mesh => ({ ...mesh, name: part.name, color: [rgb.r, rgb.g, rgb.b] as [number,number,number] }));
+            list.push({ file, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts) });
+            parts += meshes.length;
+            await localViewer.append({ ...model, meshes }, signal, file);
+            signal.throwIfAborted();
+          }
+          } finally {signal.removeEventListener("abort",dispose);dispose();}
+          setGroups(list);
+        } else if (assembly) {
           const result = await loadAssembly(path, signal, reader, localViewer, setState);
           signal.throwIfAborted();
           if (!result.count) {
@@ -245,7 +281,14 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false }:
           await localViewer.append(model, signal);
           signal.throwIfAborted();
         }
+        if (sketches) localViewer.showSketches(sketches);
         localViewer.setLoading(false);
+        if (thumbnail) {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 256;
+          localViewer.previewOrientation([1,1,1],canvas);
+          thumbnail.current = canvas;
+        }
         cacheRef.current = reader.cache;
         const dims = localViewer.box.isEmpty()
           ? ([0, 0, 0] as [number, number, number])
@@ -267,7 +310,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false }:
     return () => {
       controller.abort();
     };
-  }, [path, reloadKey, assembly]);
+  }, [path, reloadKey, assembly, project, thumbnail, sketches, decoded]);
 
   useEffect(() => {
     viewerRef.current?.setKeepSharp(keepSharp);
@@ -813,6 +856,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false }:
             )}
           </div>
           <div className={styles.inspectorActions}>
+            {onSketch && single?.normal && single.brep && !spread && <Button size="sm" onClick={() => {
+              const face=viewerRef.current?.sketchFace(single);
+              if (face) onSketch(face);
+            }}>Vẽ trên mặt</Button>}
             {expanded ? <IconButton type="button" size="sm" onClick={sendToChat}
               aria-label={t.model.sendToChat} title={t.model.sendToChat}>
               <Send size={15} />

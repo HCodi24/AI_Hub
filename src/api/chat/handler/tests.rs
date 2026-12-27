@@ -171,6 +171,20 @@ fn deepseek_models_get_their_own_avatar_label() {
     );
 }
 
+#[test]
+fn plan_rule_goes_on_the_latest_message_of_sources_that_have_file_tools() {
+    let messages = json!([{"role":"user","content":"a"}, {"role":"assistant","content":"b"}, {"role":"user","content":"giai đoạn 6"}]);
+    let mut cli = request(messages.clone());
+    cli.provider.kind = "codex_cli".into();
+    add_plan_rule(&mut cli);
+    assert_eq!(cli.messages[0].content, "a");
+    assert!(cli.messages[2].content.contains("plans/<topic-slug>.md") && cli.messages[2].content.ends_with("giai đoạn 6"));
+    let mut plain = request(messages);
+    plain.provider.kind = "openai_compat".into();
+    add_plan_rule(&mut plain);
+    assert_eq!(plain.messages[2].content, "giai đoạn 6");
+}
+
 #[tokio::test]
 async fn rules_go_only_on_the_first_user_message() {
     let (events, mut log) = mpsc::channel(8);

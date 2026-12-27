@@ -1,5 +1,17 @@
 //! Opens the SolidCraft window with its control port, so a chat's AI draws where the user is watching.
 mod apps;
+pub(crate) mod mscad;
+pub(crate) mod native_step;
+pub(crate) async fn solve_sketch(
+    axum::Json(input): axum::Json<mutis_cad::solver::Input>,
+) -> Result<axum::Json<mutis_cad::solver::Solution>, StatusCode> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = SLOTS.try_acquire().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        input.solve().map(axum::Json).ok_or(StatusCode::UNPROCESSABLE_ENTITY)
+    }).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
 mod selection;
 mod tile;
 

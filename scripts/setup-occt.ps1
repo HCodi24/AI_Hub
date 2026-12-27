@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force $runtime | Out-Null
 Copy-Item "$root/inc" $dest -Recurse -Force
 Copy-Item "$root/win64/vc14/lib" "$dest/win64/vc14" -Recurse -Force
 Copy-Item "$root/LICENSE_LGPL_21.txt","$root/OCCT_LGPL_EXCEPTION.txt" $runtime -Force
-$modules = 'TKBO TKBRep TKCAF TKCDF TKDE TKDESTEP TKernel TKG2d TKG3d TKGeomAlgo TKGeomBase TKHLR TKLCAF TKMath TKMesh TKPrim TKService TKShHealing TKTopAlgo TKV3d TKVCAF TKXCAF TKXSBase'
+$modules = 'TKBO TKBool TKFillet TKOffset TKBRep TKCAF TKCDF TKDE TKDESTEP TKernel TKG2d TKG3d TKGeomAlgo TKGeomBase TKHLR TKLCAF TKMath TKMesh TKPrim TKService TKShHealing TKTopAlgo TKV3d TKVCAF TKXCAF TKXSBase'
 foreach ($name in $modules.Split(' ')) {
   Copy-Item -LiteralPath "$root/win64/vc14/bin/$name.dll" -Destination $runtime -Force
 }

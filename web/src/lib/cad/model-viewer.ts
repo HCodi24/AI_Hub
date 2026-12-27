@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { frame, pathPoints, type Plane, type Point } from "./sketch";
+import type { Sketch } from "./mscad";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
 import type { LoadedModel, ModelMesh, StepSurface } from "./load-model";
 
@@ -107,6 +109,8 @@ export class ModelViewer {
   private loading = false;
   private edgeCursor = 0;
   private moving = false;
+  private triangles = 0;
+  private readonly shared = new WeakMap<Float32Array, THREE.BufferGeometry>();
   private keepSharp = false;
   private readonly pixelRatio = Math.min(window.devicePixelRatio, 2);
   readonly box = new THREE.Box3();
@@ -196,6 +200,47 @@ export class ModelViewer {
     this.invalidate();
   }
 
+  sketchFace(face: PickedFace) {
+    const mesh = this.meshes[face.mesh], range = mesh.faces[face.face];
+    if (!face.brep || !face.normal || !range) return;
+    const plane: Plane = { label: ("Mặt " + (face.face+1) + " · " + face.part).slice(0,160),
+      normal: face.normal.toArray(), origin: face.point.toArray() };
+    const {local} = frame(plane);
+    const edges = new Map<string,[Point,Point]>();
+    const at = (i:number) => local(new THREE.Vector3().fromArray(mesh.positions,i*3).toArray());
+    for (let i=range.first;i<=range.last;i++) for (let j=0;j<3;j++) {
+      const a=this.vertex(mesh,i*3+j), b=this.vertex(mesh,i*3+(j+1)%3);
+      const key=a<b ? a+":"+b : b+":"+a;
+      if (!edges.delete(key)) edges.set(key,[at(a),at(b)]);
+    }
+    return {plane,outline:Array.from(edges.values()).slice(0,2048)};
+  }
+
+  showSketches(sketches: Sketch[]) {
+    const sketchOnly = this.box.isEmpty();
+    for (const sketch of sketches) {
+      const {world} = frame(sketch.plane);
+      for (const construction of [false,true]) {
+        const coords:number[]=[];
+        for (const s of sketch.strokes) {
+          if (s.construction !== construction) continue;
+          const points=pathPoints(s).map(world);
+          for (let i=1;i<points.length;i++) coords.push(...points[i-1],...points[i]);
+        }
+        if (!coords.length) continue;
+        const geometry=new THREE.BufferGeometry();
+        geometry.setAttribute("position",new THREE.Float32BufferAttribute(coords,3));
+        const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({
+          color:construction ? 0xda8112 : 0x1677ef,depthTest:false,depthWrite:false,
+        }));
+        lines.renderOrder=900;
+        this.group.add(lines);
+        if (sketchOnly) this.box.expandByObject(lines);
+      }
+    }
+    if (sketchOnly && !this.box.isEmpty()) this.positionCamera("iso");
+  }
+
   setLoading(loading: boolean) {
     this.loading = loading;
     this.updateShadow();
@@ -212,7 +257,8 @@ export class ModelViewer {
       this.controls.update();
       const draft = this.loading || this.moving;
       const reduceResolution = this.loading || (this.moving && !this.keepSharp);
-      const ratio = reduceResolution ? Math.min(1, this.pixelRatio) : this.pixelRatio;
+      const coarse = this.moving && !this.keepSharp && (this.objects.length >= 200 || this.triangles >= 300000);
+      const ratio = reduceResolution ? Math.min(coarse ? .75 : 1, this.pixelRatio) : this.pixelRatio;
       if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
       if (!draft && this.edgesVisible && this.edgeCursor < this.objects.length) {
         const deadline = performance.now() + 5;
@@ -221,7 +267,27 @@ export class ModelViewer {
         } while (this.edgeCursor < this.objects.length && performance.now() < deadline);
         if (this.edgeCursor < this.objects.length) this.invalidate();
       }
-      this.renderer.render(this.scene, this.camera);
+      if (!coarse) {
+        this.renderer.render(this.scene, this.camera);
+        return;
+      }
+      // Skip outlines and sub-pixel parts for this frame only. Keep picking and visibility intact.
+      const hidden: THREE.Object3D[] = [];
+      const center = new THREE.Vector3();
+      const factor = this.host.clientHeight / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      for (const edge of this.edges) if (edge?.visible) hidden.push(edge);
+      for (const object of this.objects) {
+        const sphere = object.geometry.boundingSphere;
+        if (!object.visible || !sphere) continue;
+        center.copy(sphere.center).add(object.position).sub(this.camera.position);
+        if (sphere.radius * factor < 2 * center.length()) hidden.push(object);
+      }
+      try {
+        for (const node of hidden) node.visible = false;
+        this.renderer.render(this.scene, this.camera);
+      } finally {
+        for (const node of hidden) node.visible = true;
+      }
     });
   };
 
@@ -230,16 +296,22 @@ export class ModelViewer {
     for (const mesh of model.meshes) {
       const i = this.meshes.length;
       this.meshes.push(file ? { ...mesh, name: file + " / " + mesh.name } : mesh);
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
-      if (mesh.indices) geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-      if (mesh.normals) geometry.setAttribute("normal", new THREE.BufferAttribute(mesh.normals, 3));
-      else geometry.computeVertexNormals();
+      this.triangles += (mesh.indices?.length ?? mesh.positions.length / 3) / 3;
       const color = mesh.color ? new THREE.Color(...mesh.color) : BASE;
       // OCCT allocates a separate vertex range per face, even along shared edges.
       const faceAlpha = mesh.faces.some(face => face.opacity != null);
       const stride = faceAlpha ? 4 : 3;
       const vertexColors = faceAlpha || mesh.faces.some(face => face.color != null);
+      let geometry = vertexColors ? undefined : this.shared.get(mesh.positions);
+      if (!geometry || geometry.index?.array !== (mesh.indices ?? undefined) ||
+          (mesh.normals && geometry.getAttribute("normal").array !== mesh.normals)) {
+        geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
+        if (mesh.indices) geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+        if (mesh.normals) geometry.setAttribute("normal", new THREE.BufferAttribute(mesh.normals, 3));
+        else geometry.computeVertexNormals();
+        if (!vertexColors) this.shared.set(mesh.positions, geometry);
+      }
       if (vertexColors) {
         const colors = new Float32Array(mesh.positions.length / 3 * stride);
         for (let k = 0; k < colors.length; k += stride) {
@@ -292,6 +364,7 @@ export class ModelViewer {
     }
     this.edges = this.objects.map((_, i) => this.edges[i]).filter(keep);
     this.meshes = this.meshes.filter(keep);
+    this.triangles = this.meshes.reduce((n,m)=>n+(m.indices?.length??m.positions.length/3)/3,0);
     this.objects = this.objects.filter(keep);
     this.box.makeEmpty();
     this.objects.forEach((object, i) => {

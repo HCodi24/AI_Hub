@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand";
 
-export type PreviewFile = { path: string; name: string; assembly?: boolean };
+export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: import("@/lib/cad/mscad").History };
 
 type PreviewView = {
   files: PreviewFile[];

@@ -1,0 +1,23 @@
+.offset { width: 68px; color: var(--text); background: var(--bg); border: 1px solid var(--border); padding: 6px; border-radius: 6px; }
+.pane { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.pane[hidden] { display: none; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+.row select { max-width: min(200px, 100%); min-height: 32px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+.row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.empty { margin: auto; padding: 16px; color: var(--muted); }
+.ai { margin: auto; width: min(100%, 560px); padding: 16px; display: grid; gap: 12px; }
+.ai textarea { font: inherit; color: inherit; background: var(--bg); padding: 12px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+.ai small { color: var(--muted); }
+.tools { max-height: 40vh; overflow: auto; flex: none; font-size: 13px; }
+.tools input:not([type="checkbox"]) { max-width: 124px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; }
+.tools p { margin: 8px 12px; overflow-wrap: anywhere; }
+.sheet { overflow: auto; flex: 1; min-height: 0; padding: 12px; background: #d4d9de; }
+.sheet svg { display: block; background: white; width: 100%; min-width: 680px; margin: auto; }
+.tree { flex: none; border-bottom: 1px solid var(--border); font-size: 13px; }
+.tree summary { padding: 8px 12px; cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
+.tree > div { max-height: 26vh; overflow: auto; padding: 0 12px 8px; }
+.tree span { color: var(--muted); }
+.tree section { border-left: 1px solid var(--border); padding-left: 8px; }
+.tree button { display: flex; align-items: center; gap: 12px; min-height: 32px; width: min(100%, 420px); padding: 4px 8px; color: inherit; background: transparent; border: none; cursor: pointer; text-align: left; font: inherit; }
+.tree button:hover, .tree button:focus-visible { background: var(--border); }
+.tree small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }

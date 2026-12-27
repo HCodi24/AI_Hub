@@ -118,6 +118,16 @@ pub(super) fn add_cad_rule(request: &mut ProviderRequest) {
     }
 }
 
+/// Every turn, since a plan is agreed mid-chat and compaction can drop earlier text. `openai_compat` cannot read or write files.
+pub(super) fn add_plan_rule(request: &mut ProviderRequest) {
+    if request.provider.kind == "openai_compat" {
+        return;
+    }
+    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
+        message.content = format!("{}\n\n{}", crate::core::rule::plan_files::RULE, message.content);
+    }
+}
+
 /// Every turn, while the setting is on.
 pub(super) fn add_diagram_rule(request: &mut ProviderRequest) {
     if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
@@ -140,6 +150,10 @@ pub(super) async fn apply_rules(
     if !is_plan_task {
         add_question_rules(provider_request);
         add_cad_rule(provider_request);
+        // A plain chat has no project folder to keep plans in.
+        if !plain_chat {
+            add_plan_rule(provider_request);
+        }
         if state.config.read().await.chat_diagrams {
             add_diagram_rule(provider_request);
         }

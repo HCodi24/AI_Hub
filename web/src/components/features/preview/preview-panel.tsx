@@ -14,6 +14,9 @@ import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/we
 import { ApiError, http, parseResponse } from "@/lib/http";
 import { MODEL_FILE } from "@/lib/cad/load-model";
 import { registerLocalModel } from "@/lib/cad/local-model-cache";
+import { PrimitiveDialog } from "../cad-editor/primitive-dialog";
+import { ProjectDialog, ProjectPane, openProjectFile, openProject } from "../cad-editor/project-pane";
+import { start } from "@/lib/cad/mscad";
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
 import { isComponentPreview } from "@/lib/component-preview";
@@ -307,6 +310,8 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     if (!next) setPicking(false);
   };
   const storeId = standalone ? null : chatId;
+  const [creating, setCreating] = useState(false);
+  const [projects, setProjects] = useState(false);
   const openModelDialog = useCallback(async (assembly = false) => {
     if (pickingModel) return;
     setPickingModel(true);
@@ -328,6 +333,10 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     }
   }, [pickingModel, storeId]);
   const handleModelDrop = useCallback(async (files: File[]) => {
+    for (const file of files.filter(f => /\.mscad$/i.test(f.name))) {
+      try { await openProjectFile(storeId, file); }
+      catch { notify("Không mở được dự án " + file.name); }
+    }
     const models = files.filter((file) => MODEL_FILE.test(file.name));
     if (models.length === 0) return;
     for (const file of models) {
@@ -390,7 +399,10 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} />
+      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} onCreate={() => setCreating(true)} onProject={() => setProjects(true)} />
+      {projects && <ProjectDialog storeId={storeId} close={() => setProjects(false)} />}
+      {creating && <PrimitiveDialog key={storeId} close={() => setCreating(false)}
+        savePart={part => openProject(storeId, start({ name: part.name, parts: [part] }))} />}
       <div className={styles.page} hidden={active !== null}>
         <form data-glass="preview-chrome" className={styles.bar} data-has-tabs onSubmit={submit}>
           <div className={styles.address}>
@@ -444,7 +456,9 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           </div>}
       </div>
       {/* Keep the viewer and its in-flight reader alive until the model tab closes. */}
-      {files.map(file => (file.path === active || file.assembly || MODEL_FILE.test(file.path)) && (
+      {files.map(file => file.project ? (
+        <ProjectPane key={file.path} storeId={storeId} history={file.project} path={file.path} hidden={file.path !== active} />
+      ) : (file.path === active || file.assembly || MODEL_FILE.test(file.path)) && (
         <FilePane key={file.path} path={file.path} assembly={file.assembly} hidden={file.path !== active}
           folder={folder} storeId={storeId} />
       ))}

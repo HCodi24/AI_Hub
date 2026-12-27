@@ -57,6 +57,10 @@ fn native_step() {
         }
     }
     let mut build = cc::Build::new();
+    // Keep the mesh traversal optimized when running the desktop development build.
+    if std::env::var("OPT_LEVEL").as_deref() == Ok("0") {
+        build.opt_level(2);
+    }
     build
         .cpp(true)
         .std("c++17")
@@ -79,6 +83,12 @@ fn native_step() {
         "TKLCAF",
         "TKCDF",
         "TKMesh",
+        "TKPrim",
+        "TKBO",
+        "TKBool",
+        "TKFillet",
+        "TKOffset",
+        "TKShHealing",
         "TKTopAlgo",
         "TKBRep",
         "TKGeomBase",

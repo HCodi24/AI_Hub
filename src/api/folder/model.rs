@@ -29,9 +29,9 @@ pub(crate) async fn read_model(Query(query): Query<ModelQuery>) -> ApiResult<Res
     // Streaming the two buffers avoids another assembly-sized allocation.
     if preview && bytes.len() > 32 * 1024 * 1024 && cfg!(feature = "native-step") {
         let source = axum::body::Bytes::from(bytes);
-        let packet = super::native_step::parse(source.clone()).await.unwrap_or_default();
+        let packet = crate::api::cad::native_step::disk_packet(source.clone()).await;
         let length = source.len();
-        let chunks = [source, packet.into()].map(Ok::<_, std::convert::Infallible>);
+        let chunks = [source, packet].map(Ok::<_, std::convert::Infallible>);
         return Ok(Response::builder()
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")

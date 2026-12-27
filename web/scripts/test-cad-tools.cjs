@@ -62,7 +62,7 @@ function load(name) {
   const exports = {};
   const js = ts.transpile(src, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
   new Function("exports", "require", js)(exports, id => id === "three"
-    ? { ...THREE, WebGLRenderer: Renderer } : require(id));
+    ? { ...THREE, WebGLRenderer: Renderer } : id === "./sketch" ? load("sketch") : require(id));
   return exports;
 }
 const { ModelViewer } = load("model-viewer");

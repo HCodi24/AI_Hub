@@ -33,6 +33,7 @@
     "zustand": "^4.5.2"
   },
   "devDependencies": {
+    "fflate": "^0.8.4",
     "@types/dompurify": "^3.0.5",
     "@types/node": "^20",
     "@types/react": "^19",

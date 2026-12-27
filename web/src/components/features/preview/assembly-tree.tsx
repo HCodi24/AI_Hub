@@ -37,6 +37,7 @@ export function AssemblyTree({ parts, matches, ...row }: Props) {
   const { visible, toggle } = row;
   const root = useMemo(() => partTree(parts), [parts]);
   const matching = useMemo(() => new Set(matches), [matches]);
+  const singleRoot = root.children.size === 1 && root.leaves.length === 0;
 
   function render(node: PartBranch) {
     return <>
@@ -49,7 +50,7 @@ export function AssemblyTree({ parts, matches, ...row }: Props) {
         const show = !child.all.every(visible);
         const action = (show ? "Hiện cả nhánh " : "Ẩn cả nhánh ") + child.name;
         return <div className={styles.subgroup} key={child.id}>
-          <details open>
+          <details open={matches !== parts || (node === root && singleRoot)}>
             <summary title={child.name}>
               <Folder size={14} aria-hidden="true" />
               <span>{child.name}</span>

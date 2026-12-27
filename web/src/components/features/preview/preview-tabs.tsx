@@ -9,7 +9,7 @@ import { previewText as t } from "@/text/preview";
 import type { PreviewState } from "./preview-file-store";
 import styles from "./preview-tabs.module.css";
 
-export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: (assembly: boolean) => void }) {
+export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onCreate, onProject }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: (assembly: boolean) => void; onCreate: () => void; onProject: () => void }) {
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
@@ -126,6 +126,12 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel }
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <div id={menuId} ref={menu} popover="auto" className={styles.openMenu}>
+          <button type="button" onClick={() => { menu.current?.hidePopover(); onProject(); }}>
+            <FolderOpen size={16} />Dự án .mscad
+          </button>
+          <button type="button" onClick={() => { menu.current?.hidePopover(); onCreate(); }}>
+            <Plus size={16} />Tạo khối 3D
+          </button>
           <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(false); }}>
             <Box size={16} />{t.model.openModel}
           </button>
