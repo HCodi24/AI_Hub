@@ -12,9 +12,63 @@ function load(name) {
   return exports;
 }
 
-const { ModelReader, StepReferenceError } = load("load-model");
+const { ModelReader, StepReferenceError, stepConcurrency } = load("load-model");
+const { stepCache } = load("step-cache");
 const { mergeStep, verifyStep } = load("merge-step");
 const { partsFor, partTree, filterGroups, changeVisibility, isVisible } = load("assembly-parts");
+
+async function testFolder(input) {
+  assert.deepEqual([2, 4, 8, undefined].map(ram => stepConcurrency(209, 12, ram)), [1, 2, 4, 2]);
+  assert.equal(stepConcurrency(209, 2, 8), 1);
+  const files = Array.from({ length: 16 }, (_, i) => ({ name: i + ".step" }));
+  const sources = new Map(files.map(({ name }, i) => [name, new Uint8Array([...input, ...Array(i).fill(32)])]));
+  // Use structured clones in Node, where the browser's IndexedDB is unavailable.
+  const saved = new Map();
+  let writes = 0;
+  const cache = {
+    key: stepCache.key,
+    async get(key) { return structuredClone(saved.get(key)); },
+    async put(key, geometry) {
+      assert.ok(!geometry.source);
+      saved.set(key, structuredClone(geometry));
+      writes++;
+    },
+  };
+  async function batch(cores, disk) {
+    Object.defineProperty(navigator, "hardwareConcurrency", { configurable: true, value: cores });
+    const reader = new ModelReader(undefined, undefined, disk);
+    const start = performance.now(), before = workers;
+    const names = [];
+    try {
+      for await (const { file, model } of reader.loadFolder(files, async n => sources.get(n).slice(),
+        () => false, new AbortController().signal)) {
+        assert.deepEqual(model.source, sources.get(file));
+        assert.ok(model.meshes.length);
+        names.push(file);
+      }
+      assert.deepEqual(names, files.map(f => f.name));
+      console.log("Folder", workers - before, "workers", Math.round(performance.now() - start), "ms");
+      return workers - before;
+    } finally { reader.dispose(); }
+  }
+  assert.equal(await batch(2), 1);
+  assert.equal(await batch(8, cache), 2);
+  assert.equal(writes, files.length);
+  assert.equal(await batch(8, cache), 0);
+  sources.set("2.step", new Uint8Array([...input, 10]));
+  assert.equal(await batch(8, cache), 1);
+  assert.equal(writes, files.length + 1);
+  const reader = new ModelReader(undefined, undefined, stepCache);
+  try {
+    assert.ok((await reader.load(input.slice(), "offline.step")).meshes.length);
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", reader.dispose);
+    const pending = reader.loadFolder(files, async () => input.slice(), () => false, controller.signal).next();
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+  } finally { reader.dispose(); }
+  console.log("PASS pool order, warm cache, one change, unavailable storage, cancel");
+}
 
 async function testExternal() {
   const dir = path.join(__dirname, "../node_modules/occt-import-js/test/testfiles/cax-if/s1-c5-214");
@@ -75,6 +129,7 @@ global.Worker = class {
       global.importScripts = url => {
         if (url.endsWith("step-surfaces.js")) require(workerData.surfaces);
         else if (url.endsWith("step-assembly.js")) require(workerData.assembly);
+        else if (url.endsWith("native-step.js")) require(workerData.native);
         else self.occtimportjs = () => require(workerData.engine)();
       };
       self.postMessage = (data, transfer) => parentPort.postMessage(data, transfer);
@@ -84,6 +139,7 @@ global.Worker = class {
       engine: require.resolve("occt-import-js"),
       surfaces: path.join(__dirname, "../public/step-surfaces.js"),
       assembly: path.join(__dirname, "../public/step-assembly.js"),
+      native: path.join(__dirname, "../public/native-step.js"),
       script: path.join(__dirname, "../public/occt-worker.js"),
     } });
     this.thread.on("message", data => this.onmessage?.({ data }));
@@ -118,6 +174,8 @@ async function run() {
       models.push(model);
     }
     assert.equal(workers, 1);
+    // Node has no local API for the relative URL. A native failure must fall back.
+    verifyStep(models[0].meshes, (await reader.read(inputs[0].slice(), files[0], true)).meshes);
     const merged = await reader.read(mergeStep(models.map(model => model.source)), "assembly.step");
     assert.equal(merged.meshes.length, models.flatMap(model => model.meshes).length);
     verifyStep(models.flatMap(m => m.meshes), merged.meshes);
@@ -169,6 +227,7 @@ async function run() {
     reader.dispose();
     await assert.rejects(pending, { name: "AbortError" });
     await testExternal();
+    await testFolder(inputs[1]);
     console.log("PASS", merged.meshes.length, "meshes, transfer, export, invalid input, reload, cancellation");
   } finally {
     reader.dispose();

@@ -443,7 +443,11 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
             </div>
           </div>}
       </div>
-      {active !== null && <FilePane key={active} path={active} assembly={files.find(file => file.path === active)?.assembly} folder={folder} storeId={storeId} />}
+      {/* Keep the viewer and its in-flight reader alive until the model tab closes. */}
+      {files.map(file => (file.path === active || file.assembly || MODEL_FILE.test(file.path)) && (
+        <FilePane key={file.path} path={file.path} assembly={file.assembly} hidden={file.path !== active}
+          folder={folder} storeId={storeId} />
+      ))}
       {draggingModel && <div className={styles.dropOverlay} aria-hidden="true"><span>{t.model.dropHint}</span></div>}
     </aside>}
   </>;

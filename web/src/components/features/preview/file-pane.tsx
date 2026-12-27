@@ -63,7 +63,12 @@ const buildLineNumbers = (content: string) => {
   return lines.join("\n");
 };
 
-export function FilePane({ path, folder, storeId, assembly }: { path: string; folder?: string | null; storeId: string | null; assembly?: boolean }) {
+export function FilePane({ path, folder, storeId, assembly, hidden = false }: { path: string; folder?: string | null; storeId: string | null; assembly?: boolean; hidden?: boolean }) {
+  // On reopening Preview, defer inactive tabs until they are first shown.
+  const [visited, setVisited] = useState(!hidden);
+  useEffect(() => {
+    if (!hidden) setVisited(true);
+  }, [hidden]);
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [building, setBuilding] = useState(false);
   const [authoring, setAuthoring] = useState(false);
@@ -111,7 +116,7 @@ export function FilePane({ path, folder, storeId, assembly }: { path: string; fo
   );
 
   return (
-    <div className={styles.pane}>
+    <div className={styles.pane} hidden={hidden}>
       {!isModel && (
         <div className={styles.bar}>
           <div className={styles.breadcrumb} title={displayPath}>
@@ -135,7 +140,7 @@ export function FilePane({ path, folder, storeId, assembly }: { path: string; fo
       )}
 
       {isModel ? (
-        <ModelPane path={path} assembly={assembly} />
+        (!hidden || visited) && <ModelPane path={path} assembly={assembly} />
       ) : (
         <>
           {state.status === "loading" && (

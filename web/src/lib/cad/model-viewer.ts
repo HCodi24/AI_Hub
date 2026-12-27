@@ -55,16 +55,25 @@ export class ModelViewer {
   private meshes: ModelMesh[] = [];
   private resize: ResizeObserver;
   private frame = 0;
+  private loading = false;
+  private edgeCursor = 0;
+  private moving = false;
+  private readonly pixelRatio = Math.min(window.devicePixelRatio, 2);
   readonly box = new THREE.Box3();
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.pixelRatio);
     host.appendChild(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.addEventListener("change", this.invalidate);
-    this.controls.addEventListener("start", () => { this.userMoved = true; });
+    this.controls.addEventListener("start", () => {
+      this.userMoved = true;
+      this.moving = true;
+      this.invalidate();
+    });
+    this.controls.addEventListener("end", () => { this.moving = false; this.invalidate(); });
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(1, 2, 3);
@@ -75,12 +84,29 @@ export class ModelViewer {
     this.fitCanvas();
   }
 
+  setLoading(loading: boolean) {
+    this.loading = loading;
+    this.edgeCursor = 0;
+    this.invalidate();
+  }
+
   private invalidate = () => {
     if (this.frame || this.disposed) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
+      if (!this.host.clientWidth || !this.host.clientHeight) return;
       // OrbitControls emits change again while damping is still active.
       this.controls.update();
+      const draft = this.loading || this.moving;
+      const ratio = draft ? Math.min(1, this.pixelRatio) : this.pixelRatio;
+      if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
+      if (!draft && this.edgesVisible && this.edgeCursor < this.objects.length) {
+        const deadline = performance.now() + 5;
+        do {
+          this.updateEdge(this.edgeCursor++);
+        } while (this.edgeCursor < this.objects.length && performance.now() < deadline);
+        if (this.edgeCursor < this.objects.length) this.invalidate();
+      }
       this.renderer.render(this.scene, this.camera);
     });
   };
@@ -116,7 +142,7 @@ export class ModelViewer {
       this.objects.push(object);
       this.group.add(object);
       this.box.expandByObject(object);
-      if (this.edgesVisible) this.updateEdge(i);
+      if (this.edgesVisible && !this.loading) this.updateEdge(i);
       if (performance.now() - started > 12) {
         if (!this.userMoved) this.positionCamera("iso");
         this.invalidate();
@@ -238,7 +264,7 @@ export class ModelViewer {
     const object = this.objects[index];
     const visible = this.edgesVisible && object.visible;
     let edge = this.edges[index];
-    if (!edge && visible) {
+    if (!edge && visible && !this.loading) {
       edge = new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry, 30),
         new THREE.LineBasicMaterial({ color: 0x1f2933, transparent: true, opacity: 0.55 }));
       this.edges[index] = edge;
@@ -250,7 +276,8 @@ export class ModelViewer {
 
   setEdges(visible: boolean) {
     this.edgesVisible = visible;
-    this.objects.forEach((_, i) => this.updateEdge(i));
+    this.edgeCursor = 0;
+    this.edges.forEach((edge, i) => { if (edge) edge.visible = visible && this.objects[i].visible; });
     this.invalidate();
   }
 
@@ -358,7 +385,8 @@ export class ModelViewer {
   }
 
   private fitCanvas() {
-    const width = Math.max(this.host.clientWidth, 1), height = Math.max(this.host.clientHeight, 1);
+    const width = this.host.clientWidth, height = this.host.clientHeight;
+    if (!width || !height) return;
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();

@@ -8,6 +8,12 @@ default-run = "ai-hub"
 name = "ai-hub"
 path = "src/main.rs"
 
+[features]
+native-step = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
 [dependencies]
 anyhow = "1"
 async-stream = "0.3"

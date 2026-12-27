@@ -3,6 +3,7 @@ const base = "/app/vendor/occt/";
 importScripts(base + "occt-import-js.js");
 importScripts("/app/step-surfaces.js");
 importScripts("/app/step-assembly.js");
+importScripts("/app/native-step.js");
 let engine;
 let receive;
 self.onmessage = async ({ data }) => {
@@ -27,9 +28,20 @@ self.onmessage = async ({ data }) => {
         return;
       }
     }
-    const occt = await (engine ??= self.occtimportjs({ locateFile: name => base + name }));
-    const params = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.5 };
-    const result = iges ? occt.ReadIgesFile(bytes, params) : occt.ReadStepFile(bytes, params);
+    let result;
+    if (data.native && !iges && bytes.byteLength <= 32 * 1024 * 1024) {
+      try {
+        const response = await fetch("/api/step-engine", {
+          method: "POST", body: bytes, redirect: "error", signal: AbortSignal.timeout(30000),
+        });
+        if (response.ok) result = self.decodeNativeStep(await response.arrayBuffer());
+      } catch { /* Native unavailable, busy or incompatible. Use the local WASM reader. */ }
+    }
+    if (!result) {
+      const occt = await (engine ??= self.occtimportjs({ locateFile: name => base + name }));
+      const params = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.5 };
+      result = iges ? occt.ReadIgesFile(bytes, params) : occt.ReadStepFile(bytes, params);
+    }
     if (!result.success) throw new Error("Invalid model");
     const paths = new Map();
     function visit(node, path, ancestors) {
@@ -40,9 +52,10 @@ self.onmessage = async ({ data }) => {
     if (result.root) visit(result.root, "root", []);
     const transfers = [bytes.buffer];
     const meshes = result.meshes.map((mesh, i) => {
-      const positions = new Float32Array(mesh.attributes.position.array);
-      const normals = mesh.attributes.normal ? new Float32Array(mesh.attributes.normal.array) : null;
-      const indices = mesh.index ? new Uint32Array(mesh.index.array) : null;
+      const floats = array => array instanceof Float32Array ? array : new Float32Array(array);
+      const positions = floats(mesh.attributes.position.array);
+      const normals = mesh.attributes.normal ? floats(mesh.attributes.normal.array) : null;
+      const indices = mesh.index ? (mesh.index.array instanceof Uint32Array ? mesh.index.array : new Uint32Array(mesh.index.array)) : null;
       transfers.push(positions.buffer);
       if (normals) transfers.push(normals.buffer);
       if (indices) transfers.push(indices.buffer);

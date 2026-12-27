@@ -84,7 +84,11 @@ if ($LASTEXITCODE -eq 0 -and -not $changes) {
 Invoke-Step 'Giao diện (npm run build)' (Join-Path $repo 'web') { npm run build }
 # The installer bundles target\release\ai-hub.exe, so the server is always built into the default target folder.
 Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
-Invoke-Step 'Server (cargo build --release)' $repo { cargo build --release }
+$occtBin = Join-Path $repo '.sdk/occt-8.0.2/win64/vc14/bin'
+$nativeStep = Test-Path (Join-Path $occtBin 'TKDESTEP.dll')
+Invoke-Step 'Server (cargo build --release)' $repo {
+  if ($nativeStep) { cargo build --release --features native-step } else { cargo build --release }
+}
 # docsift (document reader MCP) ships in tools\docsift\ beside the server, fetched from HCodi24/docsift_mcp Releases and cached locally.
 # Pass -LocalDocsift to build from a sibling ..\docsift_mcp checkout instead.
 $docsiftRepo = 'HCodi24/docsift_mcp'
@@ -148,6 +152,14 @@ if (-not (Test-Path (Join-Path $desktop 'node_modules\@tauri-apps\cli'))) {
   Invoke-Step 'Tauri CLI (npm install)' $desktop { npm install --no-audit --no-fund }
 }
 $tauriArgs = @('tauri', 'build')
+if ($nativeStep) {
+  $runtime = Get-ChildItem -LiteralPath $occtBin -File
+  $resources = @{}
+  foreach ($file in $runtime) { $resources["../.sdk/occt-8.0.2/win64/vc14/bin/$($file.Name)"] = $file.Name }
+  $config = Join-Path $repo 'target/occt-bundle.json'
+  @{bundle=@{resources=$resources}} | ConvertTo-Json -Depth 5 | Set-Content $config -Encoding ASCII
+  $tauriArgs += @('--config', $config)
+}
 if (-not $signing) { Write-Warning 'Không có khoá ký cập nhật: bỏ qua gói cập nhật.'; $off = Join-Path $env:TEMP 'mutis-no-updater.json'; Set-Content $off '{"bundle":{"createUpdaterArtifacts":false}}' -Encoding ASCII; $tauriArgs += @('--config', $off) }
 Invoke-Step 'Cửa sổ desktop + bộ cài (tauri build)' $desktop { npx @tauriArgs }
 
@@ -160,6 +172,7 @@ if (-not $setup) { throw 'Missing installer in desktop\target\release\bundle\nsi
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $server (Join-Path $out 'ai-hub.exe') -Force
 Copy-Item $window (Join-Path $out 'MutiS.exe') -Force
+if ($nativeStep) { foreach ($file in $runtime) { Copy-Item -LiteralPath $file.FullName -Destination $out -Force } }
 $outDocsift = Join-Path $out 'tools\docsift'
 New-Item -ItemType Directory -Force $outDocsift | Out-Null
 Copy-Item $extras $outDocsift -Force

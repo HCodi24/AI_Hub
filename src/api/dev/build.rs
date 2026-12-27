@@ -52,6 +52,15 @@ pub(crate) async fn dev_test(State(state): State<AppState>) -> ApiResult<Respons
     Ok(sse_channel(rx))
 }
 
+fn server_build(repo: &std::path::Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("cargo");
+    cmd.arg("build").current_dir(repo);
+    if repo.join(".sdk/occt-8.0.2/win64/vc14/bin/TKDESTEP.dll").is_file() {
+        cmd.args(["--features", "native-step"]);
+    }
+    cmd
+}
+
 pub(crate) async fn dev_release(State(state): State<AppState>) -> ApiResult<Response> {
     let repo = dev_repo_path(&state)?;
     let (tx, rx) = mpsc::channel::<String>(64);
@@ -67,9 +76,8 @@ pub(crate) async fn dev_release(State(state): State<AppState>) -> ApiResult<Resp
         .unwrap_or_else(|| repo.join("target"));
     let out = target.join("release/ai-hub.exe");
     tokio::spawn(async move {
-        let mut cmd = tokio::process::Command::new("cargo");
-        cmd.args(["build", "--release"])
-            .current_dir(&repo)
+        let mut cmd = server_build(&repo);
+        cmd.arg("--release")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let ok = stream_process(cmd, tx.clone()).await;
@@ -226,9 +234,7 @@ pub(crate) async fn dev_rebuild(State(state): State<AppState>) -> ApiResult<Resp
 
 pub(super) async fn run_dev_build(state: &AppState, repo: &std::path::Path) -> Value {
     let start = Instant::now();
-    let spawned = tokio::process::Command::new("cargo")
-        .args(["build"])
-        .current_dir(repo)
+    let spawned = server_build(repo)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();

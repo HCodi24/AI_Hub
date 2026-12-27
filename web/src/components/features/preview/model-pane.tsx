@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, Scissors, Send, X, ZoomIn } from "lucide-react";
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { configApi } from "@/apis/config.api";
+import { stepCache } from "@/lib/cad/step-cache";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
 import { StepExportDialog } from "./step-export-dialog";
@@ -46,35 +47,22 @@ async function loadAssembly(folder: string, signal: AbortSignal, reader: ModelRe
   const prefix = folder.replace(/[\\/]$/, "") + (folder.includes("\\") ? "\\" : "/");
   let failed = 0, count = 0;
   const report = () => progress({ status: "loading", done: groups.length, total: files.length, failed });
-  const read = (index: number) => index < files.length
-    ? configApi.readModel(prefix + files[index].name, signal).catch(() => null) : null;
+  const read = (file: string) => configApi.readModel(prefix + file, signal);
+  const skip = (file: string) => referenced.has(file.toLowerCase());
   signal.throwIfAborted();
   report();
-  // At most two reads in flight. Only one buffer waits while OCCT works.
-  let current = read(0);
-  let next = read(1);
-  for (const { name: file } of files) {
-    const bytes = await current;
-    signal.throwIfAborted();
-    const group: StepGroup = { file, parts: [] };
-    const skip = referenced.has(file.toLowerCase());
-    const model = bytes && !skip ? await reader.load(bytes, file).catch(error => {
-      if (error instanceof StepReferenceError) group.error = error.message;
-      return null;
-    }) : null;
-    signal.throwIfAborted();
-    if (model?.meshes.length) {
+  for await (const { file, model, error } of reader.loadFolder(files, read, skip, signal)) {
+    const group: StepGroup = { file, parts: [], error };
+    if (!skip(file) && model?.meshes.length) {
       for (const name of model.references ?? []) referenced.add(name.toLowerCase());
       group.source = model.source;
       group.meshes = model.meshes;
       group.parts = partsFor(file, model.meshes, count);
       count += group.parts.length;
       await viewer.append(model, signal, file);
-    } else if (!skip) failed++;
+    } else if (!skip(file)) failed++;
     groups.push(group);
     report();
-    current = next;
-    next = read(groups.length + 1);
   }
   // A master may appear after its children in directory order.
   const roots = groups.filter(group => !referenced.has(group.file.toLowerCase()));
@@ -128,13 +116,14 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const initialWidth = host.clientWidth;
     const controller = new AbortController();
     const { signal } = controller;
     cancelRef.current = controller;
     const prefix = assembly ? path.replace(/[\\/]$/, "") + (path.includes("\\") ? "\\" : "/")
       : path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
     const reader = new ModelReader(cacheRef.current, isLocalModelPath(path) || !prefix
-      ? undefined : name => configApi.readModel(prefix + name, signal));
+      ? undefined : name => configApi.readModel(prefix + name, signal), stepCache);
     cacheRef.current = undefined;
     let localViewer: ModelViewer | null = null;
     const release = () => {
@@ -159,6 +148,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
         signal.throwIfAborted();
         localViewer = new ViewerClass(host);
         viewerRef.current = localViewer;
+        localViewer.setLoading(true);
         localViewer.setEdges(edgesRef.current);
         let parts: number;
         let unit: LoadedModel["unit"] = "mm";
@@ -175,7 +165,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
           }
           parts = result.count;
           setGroups(result.groups);
-          setTreeOpen(host.clientWidth >= 620);
+          setTreeOpen((host.clientWidth || initialWidth) >= 620);
         } else {
           const bytes = isLocalModelPath(path) ? getLocalModelBytes(path) : await configApi.readModel(path, signal);
           signal.throwIfAborted();
@@ -195,13 +185,14 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
           if ((parts > 1 || model.references?.length || model.meshes[0].ancestors?.length) && /\.ste?p$/i.test(path)) {
             const file = localModelDisplayName(path);
             setGroups([{ file, source: model.source, meshes: model.meshes, parts: partsFor(file, model.meshes, 0) }]);
-            setTreeOpen(host.clientWidth >= 620);
+            setTreeOpen((host.clientWidth || initialWidth) >= 620);
           }
           unit = model.unit;
           brep = model.brep;
           await localViewer.append(model, signal);
           signal.throwIfAborted();
         }
+        localViewer.setLoading(false);
         cacheRef.current = reader.cache;
         const dims = localViewer.box.isEmpty()
           ? ([0, 0, 0] as [number, number, number])

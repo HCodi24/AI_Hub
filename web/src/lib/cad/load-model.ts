@@ -1,4 +1,4 @@
-/** Turns the bytes of a STEP/IGES/STL/GLB/OBJ file into plain triangle meshes the 3D viewer draws. */
+import type { stepCache } from "./step-cache";
 
 export type StepSurface = {
   id: number;
@@ -34,6 +34,13 @@ export const MODEL_FILE = /\.(step|stp|iges|igs|stl|glb|obj)$/i;
 
 type ParsedModel = LoadedModel & { source?: Uint8Array<ArrayBuffer>; roots?: string[]; references?: string[] };
 export class StepReferenceError extends Error {}
+let engineProbe: Promise<boolean> | undefined;
+function nativeStep(path: string, bytes: Uint8Array) {
+  if (typeof location === "undefined" || !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+    || path.startsWith("local-model://") || !/\.ste?p$/i.test(path) || bytes.length > 32 * 1024 * 1024) return false;
+  return engineProbe ??= fetch("/api/step-engine", { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    .then(async response => response.ok && await response.text() === "occt-v1").catch(() => false);
+}
 export type ModelCache = Map<string, ParsedModel>;
 
 // Keep only small, unchanged inputs between reloads of the same pane.
@@ -45,21 +52,84 @@ function matches(source: Uint8Array | undefined, bytes: Uint8Array) {
   return true;
 }
 
-// One worker per load, reused sequentially for every file of an assembly.
+export function stepConcurrency(files: number, cores: number, memoryGB?: number) {
+  const cap = memoryGB == null ? 2 : memoryGB <= 2 ? 1 : memoryGB <= 4 ? 2 : 4;
+  return Math.max(1, Math.min(files, cap, Math.floor(cores / 2)));
+}
+
+// Reuse one OCCT worker per lane. All lanes share the parent's RAM budget.
 // The worker returns ownership of the source buffer for lossless STEP export.
 export class ModelReader {
   readonly cache: ModelCache = new Map();
   private remaining = CACHE_BUDGET;
-  constructor(private previous?: ModelCache, private readSibling?: (name: string) => Promise<Uint8Array>) {}
+  constructor(private previous?: ModelCache, private readSibling?: (name: string) => Promise<Uint8Array>,
+    private disk?: typeof stepCache) {}
 
-  async load(bytes: Uint8Array, path: string): Promise<ParsedModel> {
+  private lanes: ModelReader[] = [];
+  private disposed = false;
+
+  async *loadFolder(files: { name: string }[], read: (name: string) => Promise<Uint8Array>,
+    skip: (name: string) => boolean, signal: AbortSignal) {
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    const width = stepConcurrency(files.length, navigator.hardwareConcurrency || 2, memory);
+    const start = async (index: number, lane: ModelReader) => {
+      const file = files[index].name;
+      try {
+        if (!skip(file) && !signal.aborted && !this.disposed) {
+          const bytes = await read(file);
+          if (!skip(file) && !signal.aborted && !this.disposed) {
+            return { file, model: await this.load(bytes, file, lane) };
+          }
+        }
+      } catch (error) {
+        return { file, error: error instanceof StepReferenceError ? error.message : undefined };
+      }
+      return { file };
+    };
+    // Bound the reorder buffer even when the first file is unusually slow.
+    const queue = files.slice(0, width).map((_, i) => {
+      const lane = new ModelReader(undefined, this.readSibling);
+      this.lanes.push(lane);
+      return start(i, lane);
+    });
+    for (let i = 0; i < files.length; i++) {
+      const slot = i % width;
+      const result = await queue[slot];
+      signal.throwIfAborted();
+      if (i + width < files.length) queue[slot] = start(i + width, this.lanes[slot]);
+      yield result;
+    }
+  }
+
+  async load(bytes: Uint8Array, path: string, lane: ModelReader = this): Promise<ParsedModel> {
     const cached = this.previous?.get(path);
     this.previous?.delete(path);
-    const model = cached && matches(cached.source, bytes) ? cached : await this.read(bytes, path);
+    let model = cached && matches(cached.source, bytes) ? cached : undefined;
+    const native = !model && await nativeStep(path, bytes);
+    let saveKey: string | undefined;
+    if (!model && this.disk && /\.ste?p$/i.test(path)) {
+      try {
+        const digest = await this.disk.key(bytes);
+        const key = native && digest ? "native-v1:" + digest : digest;
+        if (key) {
+          const geometry = await this.disk.get(key);
+          if (geometry?.meshes?.length) model = { ...geometry, source: bytes as Uint8Array<ArrayBuffer> };
+          else saveKey = key;
+        }
+      } catch { /* Storage can be disabled or full. OCCT still works offline. */ }
+    }
+    if (this.disposed) throw new DOMException("Cancelled", "AbortError");
+    model ??= await lane.read(bytes, path, native);
     if (model.source && model.meshes.length && !model.references?.length) {
       const size = model.meshes.reduce((sum, mesh) => sum + mesh.positions.byteLength
         + (mesh.normals?.byteLength ?? 0) + (mesh.indices?.byteLength ?? 0)
         + mesh.faces.length * 256, model.source.byteLength);
+      if (saveKey && this.disk) {
+        // Always use fresh source bytes for export. Linked assemblies depend on other files.
+        const { meshes, roots, unit, brep } = model;
+        await this.disk.put(saveKey, { meshes, roots, unit, brep }, size).catch(() => {});
+      }
+      if (this.disposed) throw new DOMException("Cancelled", "AbortError");
       if (size <= this.remaining) {
         this.cache.set(path, model);
         this.remaining -= size;
@@ -72,6 +142,9 @@ export class ModelReader {
   private reject?: (error: Error) => void;
 
   dispose = () => {
+    this.disposed = true;
+    for (const lane of this.lanes) lane.dispose();
+    this.lanes = [];
     this.previous = undefined;
     this.worker?.terminate();
     this.worker = undefined;
@@ -79,9 +152,11 @@ export class ModelReader {
     this.reject = undefined;
   };
 
-  async read(bytes: Uint8Array, path: string): Promise<ParsedModel> {
+  async read(bytes: Uint8Array, path: string, native?: boolean): Promise<ParsedModel> {
     const ext = MODEL_FILE.exec(path)?.[1].toLowerCase() ?? "";
     if (!["step", "stp", "iges", "igs"].includes(ext)) return loadMesh(bytes, ext);
+    if (native === undefined && engineProbe) native = await nativeStep(path, bytes);
+    if (this.disposed) throw new DOMException("Cancelled", "AbortError");
     if (this.reject) throw new Error("Reader busy");
     const worker = this.worker ??= new Worker("/app/occt-worker.js");
     try {
@@ -111,7 +186,7 @@ export class ModelReader {
           else if (!data.meshes) reject(new Error("Invalid CAD file"));
           else resolve({ meshes: data.meshes, source: data.source, roots: data.roots, references: data.references, brep: true, unit: "mm" });
         };
-        worker.postMessage({ bytes, iges: ext === "iges" || ext === "igs" }, [bytes.buffer]);
+        worker.postMessage({ bytes, native, iges: ext === "iges" || ext === "igs" }, [bytes.buffer]);
       });
     } finally {
       this.reject = undefined;

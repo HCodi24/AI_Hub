@@ -4,6 +4,7 @@ mod git_commit;
 mod image;
 mod list;
 mod model;
+pub(crate) mod native_step;
 pub(crate) mod pick;
 mod read;
 #[cfg(test)]

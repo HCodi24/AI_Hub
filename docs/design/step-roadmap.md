@@ -84,6 +84,32 @@ Mở file tổng bằng đường dẫn trên đĩa hoặc mở thư mục. Work
 
 Đã thử bộ CAX-IF s1-c5-214 với 12 file liên kết, 11 chi tiết và hai lần lắp FOOT. Kiểm tra xuất rồi đọc lại, thiếu file, đường dẫn vượt thư mục và mở thư mục khi file tổng đứng cuối. Kiểm tra màu mặt bằng dữ liệu màu giả lập trong test-cad-tools.cjs. Còn nghiệm thu trực quan trên desktop với bộ 219 chi tiết.
 
+## Giai đoạn 6 — Đọc song song
+
+Mỗi thư mục dùng tối đa một nửa số luồng CPU được báo, từ 1 đến 4 worker OCCT. Máy báo RAM tối đa 2 GB dùng 1 worker, tối đa 4 GB hoặc không có thông tin RAM dùng tối đa 2 worker. Mỗi worker xử lý lần lượt từng file. Trả kết quả theo thứ tự thư mục để giữ chỉ số chi tiết, giới hạn số kết quả chờ và dừng cả nhóm khi hủy.
+
+## Giai đoạn 7 — Lưu hình học trong IndexedDB
+
+Sau bộ đệm RAM, kiểm tra SHA-256 của nội dung STEP và phiên bản bộ đọc. Mỗi lần mở vẫn đọc file gốc để kiểm tra thay đổi và phục vụ xuất. IndexedDB chỉ giữ hình học cùng thông tin cây, trong phạm vi dữ liệu ứng dụng của cùng origin. File tổng có tham chiếu ngoài luôn được xử lý lại. Nếu thiếu Web Crypto hoặc IndexedDB, tiếp tục đọc bằng OCCT. Tăng VERSION trong step-cache.ts khi thay đổi OCCT, thông số dựng lưới hoặc cấu trúc dữ liệu.
+
+Giữ tối đa 512 mục, tổng ước tính 256 MiB, mỗi mục tối đa 32 MiB. Xóa mục cũ nhất theo thời điểm ghi. Xóa dữ liệu trang sẽ xóa bộ đệm.
+
+Chạy test-cad-worker.cjs với cube_100mm.step và dining_chair.step để so sánh 1 và 2 worker trên 16 bản của mẫu ghế có phần trắng cuối file khác nhau. Test dùng worker thật và mô phỏng lưu trữ bằng structuredClone. Cần đo thêm IndexedDB, dựng GPU và bộ 209 file trên Desktop.
+
+## Giai đoạn 8 — Hiển thị bề mặt trước
+
+Trong lúc nạp và khi kéo mô hình, giới hạn mật độ điểm ảnh ở 1. Các bề mặt vẫn dùng lưới đầy đủ để giữ kết quả chọn, đo và xuất. Khi đọc xong và ngừng kéo, khôi phục mật độ tối đa 2 và tạo đường cạnh theo từng đợt khoảng 5 ms mỗi khung. Một chi tiết phức tạp có thể vượt thời gian này vì Three.js dựng toàn bộ cạnh của một lưới trong một lần. Tab ẩn dừng vẽ.
+
+Test CAD dùng Three.js với renderer mô phỏng, 100 bản sao của tấm bốn lỗ. Chỉ so thời gian CPU trước và sau khi tạo cạnh, chưa đo GPU hay thời gian tải thư mục thực tế.
+
+## Giai đoạn 9 — Bộ đọc native OCCT 8.0.2 trên Windows x64
+
+Giải nén gói Windows x64 `occt-combined-release-no-pch.zip` của OCCT 8.0.2. Chạy `./scripts/setup-occt.ps1 -Combined <thư-mục-chứa-opencascade-và-3rdparty>` từ PowerShell. Script sao chép header, thư viện liên kết và DLL vào `.sdk/occt-8.0.2` trong dự án, không đổi PATH hệ thống. Git bỏ qua thư mục này. Cần MSVC C++17 và mã nguồn C++ trong `web/node_modules/occt-import-js`. Build frontend trước khi build backend để cập nhật tài nguyên nhúng.
+
+Chạy `cargo test --features native-step native_step` và `cargo build --release --features native-step`. Test đọc cube.step và chuyển kết quả nhị phân sang bộ giải mã Preview để kiểm tra 6 mặt, 12 tam giác. Các lệnh build trong Dev và scripts/build-desktop.ps1 tự chọn native khi SDK cục bộ đã sẵn sàng. Cargo không có cờ tính năng vẫn dùng WASM. Nếu chỉ định CASROOT hoặc OCCT_INCLUDE_DIR và OCCT_LIB_DIR riêng, cần tự cung cấp các DLL phù hợp. Trước khi phát hành cần kiểm tra bộ cài trên máy sạch và giấy phép phân phối thư viện phụ thuộc.
+
+Worker chỉ thử native trên localhost hoặc IP loopback khi backend MutiS báo hỗ trợ, tối đa 32 MiB đầu vào, một lần nhập native đồng thời. File kéo thả dùng WASM khi mở. Worker tự chuyển về WASM khi backend bận, hết thời gian hoặc dữ liệu trả về lỗi. Việc hủy worker không ngắt được lời gọi C++ đang chạy. Cơ chế xuất vẫn dùng STEP nguồn và đọc lại để đối chiếu. Cần nghiệm thu tương thích giữa hai bộ đọc trước khi bật mặc định.
+
 ## Thứ tự phát hành
 
 Ưu tiên bản đo cơ sở và vẽ theo nhu cầu, sau đó mới đổi cơ chế nạp. Chốt định danh chi tiết trước khi đồng bộ thẻ. Thử khả năng đọc cây và ghi B-Rep ngay sau giai đoạn 1 để phát hiện giới hạn thư viện sớm. Không để phần thử nghiệm này chặn tính năng tìm kiếm ở giai đoạn 2. Chốt thời lượng giai đoạn 3 và 4 sau khi có kết quả thử.
