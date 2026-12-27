@@ -124,6 +124,22 @@ async function run() {
   flush();
   assert.equal(view.renderer.ratio, 2);
   assert.equal(view.edges.length, 1);
+  view.controls.dispatchEvent({ type: "start" });
+  flush();
+  assert.equal(view.renderer.ratio, 1);
+  view.setKeepSharp(true);
+  flush();
+  assert.equal(view.renderer.ratio, 2);
+  view.controls.dispatchEvent({ type: "end" });
+  view.controls.dispatchEvent({ type: "start" });
+  flush();
+  assert.equal(view.renderer.ratio, 2);
+  view.setKeepSharp(false);
+  flush();
+  assert.equal(view.renderer.ratio, 1);
+  view.controls.dispatchEvent({ type: "end" });
+  flush();
+  assert.equal(view.renderer.ratio, 2);
   view.setEdges(false);
   assert.ok(view.camera.position.equals(position));
   const start = block.indices[block.faces[0].first * 3] * 3;
@@ -163,6 +179,18 @@ async function run() {
   const output = mergeStep([cube, plate], { name: "Original", files: [{ name: "Cube" }, { name: "Plate" }] });
   const exported = read(output);
   verifyStep([block, sheet], exported);
+  // Large assemblies skip optional analytic surface extraction.
+  const large = Buffer.alloc(24 * 1024 * 1024 + 1, 32);
+  large.set(output);
+  const largeExport = read(large);
+  assert.ok(largeExport[1].faces.every(face => !face.surface));
+  verifyStep([block, sheet], largeExport);
+  const quad = { ...block, positions: new Float32Array([0,0,0, 1,0,0, 1,1,0, 0,1,0]),
+    indices: new Uint32Array([0,1,2, 0,2,3]), faces: [{ first: 0, last: 1 }] };
+  const flipped = { ...quad, indices: new Uint32Array([0,1,3, 1,2,3]) };
+  verifyStep([quad], [flipped]);
+  quad.positions[8] = 1;
+  assert.throws(() => verifyStep([quad], [flipped], ["elbow.step"]), /elbow.step.*lưới tam giác/);
   const cylinder = exported[1].faces.find(face => face.surface?.diameter);
   const tri = cylinder.first * 3;
   const indices = exported[1].indices;

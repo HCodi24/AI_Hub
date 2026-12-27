@@ -37,9 +37,16 @@ self.onmessage = async ({ data }) => {
         if (response.ok) result = self.decodeNativeStep(await response.arrayBuffer());
       } catch { /* Native unavailable, busy or incompatible. Use the local WASM reader. */ }
     }
+    const native = !!result;
     if (!result) {
       const occt = await (engine ??= self.occtimportjs({ locateFile: name => base + name }));
       const params = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.5 };
+      // The bounding box grows when parts are grouped. Compare both sides
+      // at a constant 0.05 mm deflection, independent of assembly size.
+      if (data.verify) {
+        params.linearDeflectionType = "absolute_value";
+        params.linearDeflection = 0.05;
+      }
       result = iges ? occt.ReadIgesFile(bytes, params) : occt.ReadStepFile(bytes, params);
     }
     if (!result.success) throw new Error("Invalid model");
@@ -59,7 +66,7 @@ self.onmessage = async ({ data }) => {
       transfers.push(positions.buffer);
       if (normals) transfers.push(normals.buffer);
       if (indices) transfers.push(indices.buffer);
-      return { ...paths.get(i), name: mesh.name || "Part " + (i + 1), positions, normals, indices, color: mesh.color ?? null, faces: mesh.brep_faces ?? [] };
+      return { ...paths.get(i), native, name: mesh.name || "Part " + (i + 1), positions, normals, indices, color: mesh.color ?? null, faces: mesh.brep_faces ?? [] };
     });
     if (!iges) self.attachStepSurfaces(bytes, meshes);
     if (assembly?.text) {

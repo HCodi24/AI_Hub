@@ -1,20 +1,30 @@
-import type { ModelMesh } from "./load-model";
+import type { ModelMesh, ModelReader } from "./load-model";
+import type { StepGroup } from "./assembly-parts";
 
-// OCCT can flip the internal diagonal of a cylinder quad on re-import.
-// Cancel shared edges to compare the directed boundary of each affected face.
+// Ignore only flat internal edges. Keep directed boundaries and creases even
+// when optional STEP surface metadata is unavailable (assemblies > 24 MiB).
 function sameTriangulation(a: ModelMesh, b: ModelMesh) {
   const left = a.indices, right = b.indices;
   if (!left || !right) return left === right;
   if (left.every((v, i) => v === right[i])) return true;
   function boundary(indices: Uint32Array, start: number, end: number) {
-    const edges = new Map<string, number>();
+    const edges = new Map<string, number[]>();
+    const p = a.positions;
     for (let i = start; i < end; i += 3) {
+      const u = indices[i] * 3, v = indices[i + 1] * 3, w = indices[i + 2] * 3;
+      const ax = p[v] - p[u], ay = p[v+1] - p[u+1], az = p[v+2] - p[u+2];
+      const bx = p[w] - p[u], by = p[w+1] - p[u+1], bz = p[w+2] - p[u+2];
+      const nx = ay*bz - az*by, ny = az*bx - ax*bz, nz = ax*by - ay*bx;
+      const length = Math.hypot(nx, ny, nz);
+      if (!length) return null;
+      const normal = [nx / length, ny / length, nz / length];
       for (let k = 0; k < 3; k++) {
         const x = indices[i + k], y = indices[i + (k + 1) % 3];
-        const key = Math.min(x, y) + ":" + Math.max(x, y);
-        const count = (edges.get(key) ?? 0) + (x < y ? 1 : -1);
-        if (count) edges.set(key, count);
-        else edges.delete(key);
+        const key = x + ":" + y, reverse = y + ":" + x;
+        if (edges.has(key)) return null;
+        const adjacent = edges.get(reverse);
+        if (adjacent && adjacent.every((n, j) => Math.abs(n - normal[j]) <= 1e-7)) edges.delete(reverse);
+        else edges.set(key, normal);
       }
     }
     return edges;
@@ -25,36 +35,54 @@ function sameTriangulation(a: ModelMesh, b: ModelMesh) {
     const end = (face.last + 1) * 3;
     if (face.first * 3 !== cursor || face.first !== other.first || face.last !== other.last) return false;
     if (left.subarray(cursor, end).some((v, j) => v !== right[cursor + j])) {
-      if (!face.surface?.diameter || !face.surface.area || face.surface.diameter !== other.surface?.diameter
-        || face.surface.area !== other.surface.area) return false;
+      if (face.surface && other.surface && (face.surface.diameter !== other.surface.diameter
+        || face.surface.area !== other.surface.area)) return false;
       const x = boundary(left, cursor, end), y = boundary(right, cursor, end);
-      if (!x.size || x.size !== y.size) return false;
-      for (const [edge, count] of x) if (y.get(edge) !== count) return false;
+      if (!x?.size || !y || x.size !== y.size) return false;
+      for (const [edge, normal] of x) {
+        const otherNormal = y.get(edge);
+        if (!otherNormal || normal.some((n, j) => Math.abs(n - otherNormal[j]) > 1e-7)) return false;
+      }
     }
     cursor = end;
   }
   return cursor === left.length;
 }
 
+class TessellationMismatch extends Error {}
+
 // OCCT may reorder the files when grouping. Match occurrences one-to-one,
 // including world-space coordinates, triangle winding and colour.
-export function verifyStep(expected: ModelMesh[], actual: ModelMesh[]) {
+export function verifyStep(expected: ModelMesh[], actual: ModelMesh[], sources?: string[]) {
   if (!expected.length || expected.length !== actual.length) throw new Error("Số chi tiết sau khi xuất không khớp.");
   const remaining = new Set(actual);
-  for (const input of expected) {
+  const reasons = ["tên", "số đỉnh hoặc tam giác", "số mặt", "màu chi tiết", "màu mặt", "tọa độ đỉnh", "lưới tam giác"];
+  for (const [index, input] of expected.entries()) {
+    let stage = 0;
     let found = false;
     for (const output of remaining) {
       if (input.name !== output.name && !(/^Part \d+$/.test(input.name) && /^Part \d+$/.test(output.name))) continue;
+      stage = Math.max(stage, 1);
       if (input.positions.length !== output.positions.length || input.indices?.length !== output.indices?.length) continue;
-      if (input.faces.length !== output.faces.length || String(input.color) !== String(output.color)) continue;
+      stage = Math.max(stage, 2);
+      if (input.faces.length !== output.faces.length) continue;
+      stage = Math.max(stage, 3);
+      if (String(input.color) !== String(output.color)) continue;
+      stage = Math.max(stage, 4);
       if (input.faces.some((face, i) => String(face.color ?? input.color) !== String(output.faces[i].color ?? output.color))) continue;
+      stage = Math.max(stage, 5);
       if (!input.positions.every((v, i) => v === output.positions[i])) continue;
+      stage = 6;
       if (!sameTriangulation(input, output)) continue;
       remaining.delete(output);
       found = true;
       break;
     }
-    if (!found) throw new Error("Tên, hình học, vị trí hoặc màu không khớp sau khi xuất: " + input.name);
+    if (!found) {
+      const message = (sources?.[index] ?? input.name) + " — " + reasons[stage] + " không khớp sau khi xuất.";
+      if (stage === 1 || stage >= 5) throw new TessellationMismatch(message);
+      throw new Error(message);
+    }
   }
 }
 
@@ -64,6 +92,45 @@ export type AssemblyOptions = {
   name: string;
   files: { name: string; group?: string; visible?: boolean[] }[];
 };
+
+// Native and WASM OCCT can tessellate the same B-rep differently. A large
+// assembly or a busy native reader can fall back to WASM even on desktop.
+export async function verifyStepSources(reader: ModelReader, groups: StepGroup[],
+  files: AssemblyOptions["files"], actual: ModelMesh[], exported?: Uint8Array) {
+  try {
+    await compareSources(reader, groups, files, actual, false);
+  } catch (error) {
+    if (!(error instanceof TessellationMismatch) || !exported) throw error;
+    // Re-read the exact bytes to be saved. Worker transfers must not detach them.
+    const fixed = await reader.read(exported.slice(), "assembly.step", "verify");
+    await compareSources(reader, groups, files, fixed.meshes, true);
+  }
+}
+
+async function compareSources(reader: ModelReader, groups: StepGroup[],
+  files: AssemblyOptions["files"], actual: ModelMesh[], fixed: boolean) {
+  const expected: ModelMesh[] = [];
+  const sources: string[] = [];
+  for (const [i, group] of groups.entries()) {
+    const mask = files[i].visible;
+    let meshes = group.meshes;
+    if (!meshes?.length || !group.source) throw new Error("Thiếu dữ liệu " + group.file);
+    if (fixed || (meshes[0].native && !actual[0]?.native)) {
+      const original = meshes;
+      meshes = (await reader.read(group.source.slice(), group.file, fixed ? "verify" : false)).meshes;
+      if (meshes.length !== original.length || (mask?.includes(false) && meshes.some((mesh, j) =>
+        mesh.occurrence !== original[j].occurrence || mesh.name !== original[j].name))) {
+        throw new Error("Không khớp danh sách chi tiết của " + group.file);
+      }
+    }
+    meshes.forEach((mesh, j) => {
+      if (mask && !mask[j]) return;
+      expected.push(mesh);
+      sources.push(group.file + " · chi tiết " + (j + 1));
+    });
+  }
+  verifyStep(expected, actual, sources);
+}
 
 export function mergeStep(files: Uint8Array[], assembly?: AssemblyOptions): Uint8Array<ArrayBuffer> {
   if (!files.length) throw new Error("Không có file STEP để xuất.");

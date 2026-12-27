@@ -17,6 +17,7 @@ export function stepPlaneGap(a?: StepSurface, b?: StepSurface) {
   return Math.abs(normal.reduce((sum, n, i) => sum + n * (origin[i] - other.origin[i]), 0));
 }
 export type ModelMesh = {
+  native?: boolean;
   occurrence?: string;
   names?: string[];
   ancestors?: { id: string; name: string }[];
@@ -110,7 +111,7 @@ export class ModelReader {
     if (!model && this.disk && /\.ste?p$/i.test(path)) {
       try {
         const digest = await this.disk.key(bytes);
-        const key = native && digest ? "native-v1:" + digest : digest;
+        const key = native && digest ? "native-v2:" + digest : digest;
         if (key) {
           const geometry = await this.disk.get(key);
           if (geometry?.meshes?.length) model = { ...geometry, source: bytes as Uint8Array<ArrayBuffer> };
@@ -152,7 +153,7 @@ export class ModelReader {
     this.reject = undefined;
   };
 
-  async read(bytes: Uint8Array, path: string, native?: boolean): Promise<ParsedModel> {
+  async read(bytes: Uint8Array, path: string, native?: boolean | "verify"): Promise<ParsedModel> {
     const ext = MODEL_FILE.exec(path)?.[1].toLowerCase() ?? "";
     if (!["step", "stp", "iges", "igs"].includes(ext)) return loadMesh(bytes, ext);
     if (native === undefined && engineProbe) native = await nativeStep(path, bytes);
@@ -186,7 +187,7 @@ export class ModelReader {
           else if (!data.meshes) reject(new Error("Invalid CAD file"));
           else resolve({ meshes: data.meshes, source: data.source, roots: data.roots, references: data.references, brep: true, unit: "mm" });
         };
-        worker.postMessage({ bytes, native, iges: ext === "iges" || ext === "igs" }, [bytes.buffer]);
+        worker.postMessage({ bytes, native: native === true, verify: native === "verify", iges: ext === "iges" || ext === "igs" }, [bytes.buffer]);
       });
     } finally {
       this.reject = undefined;

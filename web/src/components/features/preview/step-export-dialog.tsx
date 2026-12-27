@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Dropdown } from "@/components/select/select";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
 import { Spinner } from "@/components/spinner/spinner";
 import { notify } from "@/components/toast/toast";
 import type { Part, StepGroup } from "@/lib/cad/assembly-parts";
-import { ModelReader, type ModelMesh } from "@/lib/cad/load-model";
-import { verifyStep, type AssemblyOptions } from "@/lib/cad/merge-step";
+import { ModelReader } from "@/lib/cad/load-model";
+import { verifyStepSources, type AssemblyOptions } from "@/lib/cad/merge-step";
 import styles from "./step-export-dialog.module.css";
 
 type Props = { groups: StepGroup[]; visible: (part: Part) => boolean; initialName: string; close: () => void };
@@ -42,6 +43,7 @@ async function save(directory: FileSystemDirectoryHandle | undefined, name: stri
 export function StepExportDialog({ groups, visible, initialName, close }: Props) {
   const [name, setName] = useState(initialName);
   const [mode, setMode] = useState("all");
+  const scopeHint = useId();
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [directory, setDirectory] = useState<FileSystemDirectoryHandle>();
   const [error, setError] = useState("");
@@ -80,11 +82,9 @@ export function StepExportDialog({ groups, visible, initialName, close }: Props)
     try {
       setError("");
       setStatus("Đang tạo STEP…");
-      const expected: ModelMesh[] = [];
       const options: AssemblyOptions = { name: title, files: selected.map(group => {
         const mask = group.parts.map(included);
         if (!group.meshes || group.meshes.length !== mask.length) throw new Error("Thiếu dữ liệu " + group.file);
-        expected.push(...group.meshes.filter((_, i) => mask[i]));
         return { name: group.file.replace(/\.ste?p$/i, ""), group: labels[group.file], visible: mask };
       }) };
       const bytes = await new Promise<Uint8Array>((resolve, reject) => {
@@ -99,13 +99,15 @@ export function StepExportDialog({ groups, visible, initialName, close }: Props)
       signal.throwIfAborted();
       setStatus("Đang kiểm tra hình học…");
       signal.addEventListener("abort", reader.dispose, { once: true });
-      const result = await reader.read(bytes, "assembly.step");
+      const allNative = selected.every(group => group.meshes?.[0]?.native);
+      const result = await reader.read(bytes, "assembly.step", allNative);
       signal.throwIfAborted();
       if (!result.source) throw new Error("Không đọc lại được STEP.");
       if (mode !== "original" && (result.roots?.length !== 1 || result.roots[0] !== title)) {
         throw new Error("Không xác nhận được cụm cha. Đã dừng xuất.");
       }
-      verifyStep(expected, result.meshes);
+      await verifyStepSources(reader, selected, options.files, result.meshes, result.source);
+      signal.throwIfAborted();
       setStatus("Đang lưu…");
       await save(directory, title + ".step", result.source);
       close();
@@ -123,16 +125,23 @@ export function StepExportDialog({ groups, visible, initialName, close }: Props)
     if (!saving) { job.current?.abort(); close(); }
   }}>
     <fieldset className={styles.fields} disabled={!!status}>
-      <label>Tên file và cụm cha
+      <label>{mode === "original" ? "Tên file" : "Tên file và cụm cha"}
         <input value={name} maxLength={150} onChange={e => setName(e.target.value)} />
       </label>
-      <label>Phạm vi xuất
-        <select value={mode} onChange={e => { setMode(e.target.value); setError(""); }}>
-          <option value="all">Toàn bộ cụm, kể cả chi tiết ẩn</option>
-          <option value="visible">Chỉ chi tiết đang hiện</option>
-          <option value="original">Gộp nguyên bản, không tạo cụm cha</option>
-        </select>
-      </label>
+      <div className={styles.scope}>
+        <label>Phạm vi xuất
+          <Dropdown value={mode} aria-describedby={scopeHint} onChange={e => { setMode(e.target.value); setError(""); }}>
+            <option value="all">Toàn bộ cụm, kể cả chi tiết ẩn</option>
+            <option value="visible">Chỉ chi tiết đang hiện</option>
+            <option value="original">Gộp nguyên bản, không tạo cụm cha</option>
+          </Dropdown>
+        </label>
+        <p id={scopeHint}>{mode === "original"
+          ? "Giữ cấu trúc từng file, kể cả chi tiết ẩn. Tên bạn nhập chỉ dùng để đặt tên file."
+          : mode === "visible"
+            ? "Tạo cụm cha mới chỉ gồm các chi tiết đang hiện trong khung 3D."
+            : "Đưa tất cả chi tiết vào một cụm cha mới cùng tên với file xuất."}</p>
+      </div>
       {mode !== "original" && selected.length > 0 && <details>
         <summary>Nhóm theo file · {selected.length}</summary>
         <p>Nhập cùng tên để gom các file vào một cụm con. Để trống để giữ từng file riêng.</p>

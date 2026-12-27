@@ -58,6 +58,7 @@ export class ModelViewer {
   private loading = false;
   private edgeCursor = 0;
   private moving = false;
+  private keepSharp = false;
   private readonly pixelRatio = Math.min(window.devicePixelRatio, 2);
   readonly box = new THREE.Box3();
 
@@ -84,6 +85,11 @@ export class ModelViewer {
     this.fitCanvas();
   }
 
+  setKeepSharp(enabled: boolean) {
+    this.keepSharp = enabled;
+    this.invalidate();
+  }
+
   setLoading(loading: boolean) {
     this.loading = loading;
     this.edgeCursor = 0;
@@ -98,7 +104,8 @@ export class ModelViewer {
       // OrbitControls emits change again while damping is still active.
       this.controls.update();
       const draft = this.loading || this.moving;
-      const ratio = draft ? Math.min(1, this.pixelRatio) : this.pixelRatio;
+      const reduceResolution = this.loading || (this.moving && !this.keepSharp);
+      const ratio = reduceResolution ? Math.min(1, this.pixelRatio) : this.pixelRatio;
       if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
       if (!draft && this.edgesVisible && this.edgeCursor < this.objects.length) {
         const deadline = performance.now() + 5;

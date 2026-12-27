@@ -266,6 +266,7 @@
 }
 
 @container (max-width: 460px) {
+  .sharpLabel { display: none; }
   .floatingBar .chipBtn { padding-inline: 6px; gap: 3px; }
   .inspector { flex-wrap: wrap; }
   .inspector .inspectorMeta { flex-basis: 100%; }

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, Scissors, Send, X, ZoomIn } from "lucide-react";
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { configApi } from "@/apis/config.api";
 import { stepCache } from "@/lib/cad/step-cache";
@@ -18,6 +20,13 @@ import { getLocalModelBytes, isLocalModelPath, localModelDisplayName } from "@/l
 import type { ModelViewer, PickedFace, SectionAxis, ViewPreset } from "@/lib/cad/model-viewer";
 import { previewText as t } from "@/text/preview";
 import styles from "./model-pane.module.css";
+
+const useMotionQuality = create<{ keepSharp: boolean; toggle: () => void }>()(
+  persist(set => ({
+    keepSharp: false,
+    toggle: () => set(state => ({ keepSharp: !state.keepSharp })),
+  }), { name: "mutis:cad-motion-quality" }),
+);
 
 type LoadState =
   | { status: "loading"; done?: number; total?: number; failed?: number }
@@ -97,6 +106,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
 
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [edges, setEdges] = useState(true);
+  const { keepSharp, toggle: toggleSharp } = useMotionQuality();
   const [measureMode, setMeasureMode] = useState(false);
   const [tool, setTool] = useState<"section" | "explode" | null>(null);
   const [axis, setAxis] = useState<SectionAxis>("x");
@@ -149,6 +159,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
         localViewer = new ViewerClass(host);
         viewerRef.current = localViewer;
         localViewer.setLoading(true);
+        localViewer.setKeepSharp(useMotionQuality.getState().keepSharp);
         localViewer.setEdges(edgesRef.current);
         let parts: number;
         let unit: LoadedModel["unit"] = "mm";
@@ -215,6 +226,10 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
       controller.abort();
     };
   }, [path, reloadKey, assembly]);
+
+  useEffect(() => {
+    viewerRef.current?.setKeepSharp(keepSharp);
+  }, [keepSharp]);
 
   useEffect(() => {
     viewerRef.current?.setEdges(edges);
@@ -490,6 +505,11 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
             >
               <Box size={13} aria-hidden="true" />
               <span>{t.model.edges}</span>
+            </button>
+            <button type="button" className={styles.chipBtn} aria-pressed={keepSharp}
+              aria-label={t.model.keepSharpTitle} title={t.model.keepSharpTitle} onClick={toggleSharp}>
+              <ScanEye size={14} aria-hidden="true" />
+              <span className={styles.sharpLabel}>{t.model.keepSharp}</span>
             </button>
             <button
               type="button"

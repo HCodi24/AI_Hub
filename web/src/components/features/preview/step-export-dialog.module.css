@@ -32,6 +32,9 @@
 }
 
 .fields summary { cursor: pointer; padding-block: 6px; }
+.fields .scope select { border-radius: 12px; }
+.scope { min-width: 0; }
+.scope p { margin: 6px 0 0; line-height: 1.45; }
 .fields p, .row span { color: var(--muted); font-size: 13px; }
 .dialog [role="alert"] { color: var(--danger); }
 .groups { max-height: 30dvh; overflow: auto; padding: 4px; }

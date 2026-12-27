@@ -14,7 +14,7 @@ function load(name) {
 
 const { ModelReader, StepReferenceError, stepConcurrency } = load("load-model");
 const { stepCache } = load("step-cache");
-const { mergeStep, verifyStep } = load("merge-step");
+const { mergeStep, verifyStep, verifyStepSources } = load("merge-step");
 const { partsFor, partTree, filterGroups, changeVisibility, isVisible } = load("assembly-parts");
 
 async function testFolder(input) {
@@ -193,6 +193,28 @@ async function run() {
     assert.equal(usages(step), inputs.reduce((sum, b) => sum + usages(new TextDecoder().decode(b)), 0) + 2 * files.length + 1);
     assert.equal((step.match(/CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\s*\(/g) ?? []).length, usages(step));
     verifyStep(models.flatMap(m => m.meshes), whole.meshes);
+    // A small fillet is meshed more coarsely inside a large assembly.
+    const rounded = await reader.read(new Uint8Array(fs.readFileSync(path.join(__dirname,
+      "../node_modules/occt-import-js/test/testfiles/rounded-cube/rounded-cube.step"))), "rounded.step");
+    const pair = [{ ...rounded, file: "rounded.step" }, { ...models[1], file: files[1] }];
+    const pairFiles = [{ name: "Rounded" }, { name: "Large" }];
+    const combined = mergeStep(pair.map(m => m.source), { name, files: pairFiles });
+    const reread = await reader.read(combined.slice(), "assembly.step");
+    assert.throws(() => verifyStep(pair.flatMap(m => m.meshes), reread.meshes), /số đỉnh hoặc tam giác/);
+    await verifyStepSources(reader, pair, pairFiles, reread.meshes, reread.source);
+    assert.deepEqual(reread.source, combined);
+    const changedFile = mergeStep([inputs[0], inputs[1]], { name, files: pairFiles });
+    await assert.rejects(verifyStepSources(reader, pair, pairFiles, reread.meshes, changedFile), /không khớp/);
+    console.log("PASS fixed STEP deflection, rounded part vertices", rounded.meshes[0].positions.length / 3,
+      "vs", reread.meshes[0].positions.length / 3, "and substituted part rejected");
+    // A native preview can triangulate the same STEP differently from WASM.
+    const mixed = models.map((m, i) => ({ ...m, file: files[i] }));
+    mixed[0].meshes = mixed[0].meshes.map(m => ({ ...m, native: true, indices: m.indices.slice().reverse() }));
+    assert.throws(() => verifyStep(mixed.flatMap(m => m.meshes), whole.meshes));
+    await verifyStepSources(reader, mixed, options.files, whole.meshes);
+    assert.deepEqual(mixed[0].source, inputs[0]);
+    await assert.rejects(verifyStepSources(reader, mixed, options.files,
+      whole.meshes.map(m => ({ ...m, positions: m.positions.map(x => x + 1) }))), /không khớp/);
     assert.throws(() => verifyStep(whole.meshes, whole.meshes.slice(1)));
     assert.throws(() => verifyStep(whole.meshes, whole.meshes.map(m => ({ ...m, positions: m.positions.map(x => x + 1) }))));
     const duplicate = await reader.read(mergeStep([inputs[0], inputs[0]], {

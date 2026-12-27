@@ -47,6 +47,8 @@ export const previewText = {
     front: "Trước",
     right: "Phải",
     edges: "Cạnh",
+    keepSharp: "Giữ nét",
+    keepSharpTitle: "Giữ nét khi xoay, kéo và thu phóng mô hình",
     edgesTitle: "Bật hoặc tắt đường viền cạnh mô hình",
     measure: "Đo",
     measureTitle: "Chế độ đo khoảng cách 2 mặt hoặc 2 điểm (có thể giữ Shift khi bấm)",
