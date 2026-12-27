@@ -20,6 +20,7 @@ import { Toast, useToast } from "@/components/toast/toast";
 import { SettingsDialog } from "@/components/features/settings/settings-dialog";
 import { DashboardDialog } from "./dashboard/dashboard-dialog";
 import { PreviewPanel } from "@/components/features/preview/preview-panel";
+import { ModelWorkspace, useModelWorkspace } from "@/components/features/preview/model-workspace";
 import { TerminalPanel, TerminalToggle } from "@/components/features/terminal/terminal-panel";
 import { DevBanner, RESUME_KEY } from "@/components/features/dev/dev-banner";
 import { openDevChat } from "@/components/features/dev/dev-chat";
@@ -30,6 +31,8 @@ import { readComposerDraft } from "@/lib/composer-draft";
 // Descendants that own their own behaviour: clicks inside them never open the large Dashboard dialog.
 const INTERACTIVE = "a, button, input, select, textarea, summary, details, label, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 export function ChatScreen() {
+  const workspace = useModelWorkspace(useChatStore(s => s.id));
+  const shellRef = useRef<HTMLDivElement>(null);
   const dropTarget = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -61,7 +64,7 @@ export function ChatScreen() {
       const composerBoxHeight = currentBox
         ? composerRect.bottom - currentBox.getBoundingClientRect().top
         : composerRect.height;
-      frame.style.setProperty("--chat-dock-height", `${dock.getBoundingClientRect().height}px`);
+      shellRef.current?.style.setProperty("--chat-dock-height", `${dock.getBoundingClientRect().height}px`);
       frame.style.setProperty("--chat-composer-height", `${composerRect.height}px`);
       frame.style.setProperty("--chat-composer-box-height", `${composerBoxHeight}px`);
       cancelAnimationFrame(overflowFrame);
@@ -115,7 +118,9 @@ export function ChatScreen() {
   };
   return <><Head><title>{chatText.brand}</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
     <a className={styles.skip} href="#chat-main">{chatText.skip}</a>
-    <div data-glass="shell" className={styles.shell}><Sidebar chats={chats.data || []} loading={chats.isPending} load={load} remove={remove} openSettings={() => setSettingsOpen(true)}
+    <ModelWorkspace.Provider value={workspace}>
+    <div ref={shellRef} data-glass="shell" className={styles.shell} data-model-mode={workspace.mode === "split" ? undefined : workspace.mode}>
+      <Sidebar chats={chats.data || []} loading={chats.isPending} load={load} remove={remove} openSettings={() => setSettingsOpen(true)}
       openDevChat={dev.data?.dev ? () => void openDevChat(config.data?.providers || []) : undefined} />
       <main ref={dropTarget} id="chat-main" data-glass="main" className={styles.main}>
         <DevBanner />
@@ -125,7 +130,7 @@ export function ChatScreen() {
           <button onClick={() => { void config.refetch(); void chats.refetch(); }}>{chatText.retry}</button></div>}
         {state.error && <div role="alert" className={styles.error}>{state.error}</div>}
         <div ref={frameRef} className={styles.chatFrame} data-pet-size={petSize}>
-          <div className={styles.workspace} data-dashboard={dashboardEnabled ? "on" : undefined}>
+          <div className={styles.workspace} inert={workspace.mode === "model"} data-dashboard={dashboardEnabled ? "on" : undefined}>
             {dashboardEnabled && <aside data-glass="dashboard" className={styles.dashboard} aria-label={chatText.dashboard.open} tabIndex={0} aria-haspopup="dialog" onClick={onDashboardClick} onKeyDown={onDashboardKeyDown}><TokenDashboard compact /></aside>}
             <section className={styles.messages} aria-label={chatText.history} aria-busy={state.streaming}>
               <MessageList send={send} retryTurn={retryTurn} taskBoardEnabled={taskBoardEnabled} />
@@ -143,7 +148,9 @@ export function ChatScreen() {
       </main>
       <TerminalToggle />
       <PreviewPanel key={state.selection} />
-    </div>{settingsOpen && <SettingsDialog folder={state.folder} close={() => setSettingsOpen(false)}
+    </div>
+    </ModelWorkspace.Provider>
+    {settingsOpen && <SettingsDialog folder={state.folder} close={() => setSettingsOpen(false)}
       dashboardEnabled={dashboardEnabled} onDashboardEnabledChange={setDashboardEnabled}
       taskBoardEnabled={taskBoardEnabled} onTaskBoardEnabledChange={setTaskBoardEnabled} />}
     {dashboardOpen && <DashboardDialog close={() => setDashboardOpen(false)} />}<Toast /></>;

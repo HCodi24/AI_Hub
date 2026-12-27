@@ -82,4 +82,54 @@
   /* The preview panel sits flush on the right, so the chat's right corners become square. */
   .shell:has(> [data-preview]) .main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .main:has(~ [data-preview][data-resizing], ~ [data-preview] > [role="separator"]:is(:hover, :focus-visible)) { border-right-color: var(--preview-divider-highlight); }
+
+  /* Keep the same viewer, message scroller and composer mounted. */
+  .shell[data-model-mode] > :is([data-glass="sidebar"], [data-glass="terminal-toggle"], [data-glass="preview-toggle"]),
+  .shell[data-model-mode] > [data-preview] > :is([role="separator"], [role="tablist"]),
+  .shell[data-model-mode] .main > :not(.chatFrame, .error),
+  .shell[data-model-mode] :is(.companionStrip, .dashboard, .dockBoard) {
+    display: none;
+  }
+  .shell[data-model-mode] > [data-preview] {
+    width: 100%;
+    border-radius: var(--workspace-radius);
+  }
+  .shell[data-model-mode] > .main {
+    position: absolute;
+    inset: var(--workspace-top) 0 8px;
+    z-index: 3;
+    margin: 0 auto;
+    width: min(720px, 100%);
+    height: auto;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .shell[data-model-mode] .error { pointer-events: auto; }
+  .shell[data-model-mode] .dock::before { display: none; }
+  .shell[data-model-mode] .dock { max-height: 45%; }
+  .shell[data-model-mode] [data-glass="composer-box"],
+  .shell[data-model-mode] .workspace {
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 4px 24px rgb(0 0 0 / 10%);
+  }
+  .shell[data-model-mode] [data-glass="toolbar"] {
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    border-radius: var(--radius);
+    backdrop-filter: blur(12px);
+  }
+  .shell[data-model-mode] .workspace {
+    position: absolute;
+    inset: auto var(--space-6) var(--chat-dock-height, 0px);
+    height: min(48%, 520px);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    pointer-events: auto;
+  }
+  .shell[data-model-mode] .messages { --chat-dock-height: 0px; }
+  .shell[data-model-mode="model"] .workspace { visibility: hidden; }
 }

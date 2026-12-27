@@ -64,7 +64,7 @@
   color: inherit;
 }
 
-.actions, .partRow {
+.actions {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -88,7 +88,7 @@
 }
 
 .tree .actions button:disabled { opacity: .45; cursor: default; }
-.tree .actions button[aria-pressed="true"], .partRow[data-selected], .tree .cards .singleFile[aria-pressed="true"] {
+.tree .actions button[aria-pressed="true"], .tree .cards .singleFile[aria-pressed="true"] {
   background: color-mix(in srgb, #3887ed 18%, transparent);
   box-shadow: inset 3px 0 #3887ed;
   color: var(--text);
@@ -136,18 +136,13 @@
 .tree .subgroup > .groupToggle { top: 1px; right: 1px; }
 .partColor { flex: none; width: 10px; height: 10px; border: 1px solid var(--border); border-radius: 3px; }
 
-.partRow { padding: 1px 6px 1px 12px; color: var(--muted); }
-.tree .cards .partRow button {
-  display: block;
-  flex: 1;
-  text-align: left;
+.tree .cards .subgroup .singleFile {
+  min-height: 34px;
+  padding: 0 36px 0 7px;
+  gap: 5px;
   font-size: 12px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  border: 0;
 }
-.cards input { flex: none; width: 16px; height: 16px; margin: 0; min-height: 0; accent-color: var(--accent); }
 .cards span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree :is(button:enabled, summary):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .warning { color: var(--danger); padding: 4px 8px; }
@@ -327,6 +322,13 @@
 
 .canvasHost:active {
   cursor: grabbing;
+}
+
+:global([data-model-mode]) .stage:not(:has(+ .inspector)) {
+  padding-bottom: calc(var(--chat-dock-height, 0px) + 12px);
+}
+:global([data-model-mode]) .inspector {
+  margin-bottom: calc(var(--chat-dock-height, 0px) + 8px);
 }
 
 .canvasHostMeasure {

@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fullscreen, Minimize } from "lucide-react";
+import { ModelWorkspace } from "./model-workspace";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
@@ -10,7 +12,7 @@ import { stepCache } from "@/lib/cad/step-cache";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
 import { StepExportDialog } from "./step-export-dialog";
-import { AssemblyTree } from "./assembly-tree";
+import { AssemblyTree, SinglePartRow } from "./assembly-tree";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { Spinner } from "@/components/spinner/spinner";
@@ -86,6 +88,9 @@ async function loadAssembly(folder: string, signal: AbortSignal, reader: ModelRe
 }
 
 export function ModelPane({ path, assembly = false }: { path: string; assembly?: boolean }) {
+  const workspace = useContext(ModelWorkspace);
+  const expanded = workspace && workspace.mode !== "split";
+  const screenLabel = expanded ? "Thoát toàn màn hình (Esc)" : "Toàn màn hình";
   const [groups, setGroups] = useState<StepGroup[]>([]);
   const [treeOpen, setTreeOpen] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
@@ -443,20 +448,13 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
               {!filtered.length && <p>Không tìm thấy chi tiết.</p>}
               {filtered.map(({ group, matches }) => {
                 const items = group.parts;
+                if (items.length === 1) return <SinglePartRow key={group.file} file={group.file} label={group.file}
+                  part={items[0]} chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} />;
                 const show = !items.every(visible);
-                const only = items.length === 1 ? items[0] : undefined;
-                const action = (show ? "Hiện " : "Ẩn ") + (only ? "" : "cả nhóm ") + group.file;
+                const action = (show ? "Hiện cả nhóm " : "Ẩn cả nhóm ") + group.file;
                 return (
                   <div className={styles.fileGroup} key={group.file}>
-                    {only ? (
-                      <button type="button" className={styles.singleFile} data-index={only.index}
-                        title={[group.file, only.branch, only.name].filter(Boolean).join(" › ")}
-                        aria-pressed={chosen === only} onClick={() => selectPart(only)}>
-                        <CadFileIcon kind="step" size={20} aria-hidden="true" />
-                        <span>{group.file}</span>
-                        {only.color && <i className={styles.partColor} style={{ background: only.color }} aria-hidden="true" />}
-                      </button>
-                    ) : <details open key={query.trim() ? "filtered" : "all"}>
+                    <details open key={query.trim() ? "filtered" : "all"}>
                       <summary title={group.file}>
                         <CadFileIcon kind="step" size={20} aria-hidden="true" />
                         <span>{group.file}</span>
@@ -465,7 +463,7 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
                       {!items.length && <div className={styles.warning}>{group.error ?? "Không đọc được file"}</div>}
                       <AssemblyTree parts={items} matches={matches} chosen={chosen} visible={visible} toggle={toggleParts}
                         select={selectPart} />
-                    </details>}
+                    </details>
                     {!!items.length && <button type="button" className={styles.groupToggle} title={action}
                       aria-label={action} onClick={() => toggleParts(items, show)}>
                       {show ? <EyeOff size={15}/> : <Eye size={15}/>}
@@ -546,6 +544,11 @@ export function ModelPane({ path, assembly = false }: { path: string; assembly?:
             >
               <RotateCw size={14} />
             </IconButton>
+            {workspace && <IconButton type="button" size="sm" className={styles.reloadBtn}
+              aria-label={screenLabel} title={screenLabel}
+              onClick={() => workspace.setMode(expanded ? "split" : "model")}>
+              {expanded ? <Minimize size={16} /> : <Fullscreen size={16} />}
+            </IconButton>}
           </div>
           {tool && state.status === "ready" && (
             <div className={styles.viewTools} role="group" aria-label={tool === "section" ? "Mặt cắt" : "Tách cụm"}>

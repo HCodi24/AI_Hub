@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { z } from "zod";
-import { X, FileEdit, MousePointerClick, Folder } from "lucide-react";
+import { X, FileEdit, MousePointerClick, Folder, MessageSquare } from "lucide-react";
+import { IconButton } from "@/components/icon-button/icon-button";
+import { ModelWorkspace } from "@/components/features/preview/model-workspace";
 import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput, ChatSummary } from "@/schema/chat.schema";
 import { useQuery } from "@tanstack/react-query";
@@ -78,6 +80,7 @@ const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 export function Composer({ dropTarget, config, chats, streaming, send, stop }: { dropTarget: RefObject<HTMLElement | null>; config?: Config; chats?: ChatSummary[]; streaming: boolean; send: (text: string, direct?: boolean, attachments?: ChatAttachmentInput[]) => Promise<boolean>; stop: () => Promise<void> }) {
+  const workspace = useContext(ModelWorkspace);
   const [debate, setDebate] = useState(false);
   const running = useCardStore(s => s.running);
   const chatId = useChatStore(s => s.id);
@@ -578,6 +581,14 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         </span>}
         {folder && <GitBranchMenu folder={folder} chatBusy={streaming || Boolean(running)} onResolveConflicts={sendGitConflictRequest} />}
       </>} />
+      {workspace && workspace.mode !== "split" && (
+        <IconButton type="button" className={styles.historyToggle} aria-label="Lịch sử hội thoại"
+          title={workspace.mode === "history" ? "Ẩn hội thoại" : "Hiện hội thoại"}
+          aria-expanded={workspace.mode === "history"}
+          onClick={() => workspace.setMode(workspace.mode === "history" ? "model" : "history")}>
+          <MessageSquare size={17} aria-hidden="true" />
+        </IconButton>
+      )}
     </div>
     {(uploading || dragging) && <p className={styles.fileHint} role="status">{uploading ? chatText.importingFiles : chatText.dropFiles}</p>}
   </form>{previewIndex >= 0 && <ImageLightbox items={previewItems} initialIndex={previewIndex} onClose={() => setPreviewId(null)} />}{memory && <MemoryPanel folder={folder} close={() => setMemory(false)}
