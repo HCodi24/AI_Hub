@@ -19,5 +19,5 @@ pub(crate) use git_commit::{
 pub(crate) use image::read_image;
 pub(crate) use list::list_dir;
 pub(crate) use model::read_model;
-pub(crate) use pick::{pick_folder, pick_model};
+pub(crate) use pick::{pick_cad, pick_folder, pick_model};
 pub(crate) use read::read_file;

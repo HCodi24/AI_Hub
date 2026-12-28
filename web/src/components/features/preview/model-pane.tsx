@@ -112,8 +112,13 @@ function directionName([x, y, z]: ViewDirection) {
   return [z && (z > 0 ? "Trước" : "Sau"), x && (x > 0 ? "Phải" : "Trái"), y && (y > 0 ? "Trên" : "Dưới")].filter(Boolean).join(" · ");
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, thumbnail, sketches, onSketch, decoded }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, thumbnail, sketches, onSketch, decoded, onBack, actions, outline }: {
   decoded?: GeometryCache;
+  /** Leaves a drawing for the drawing list, from the start of the view bar. */
+  onBack?: () => void;
+  /** The side panel also holds these: actions on top, the outline under the part list. */
+  actions?: ReactNode;
+  outline?: ReactNode;
   path: string; assembly?: boolean; hidden?: boolean; project?: import("../cad-editor/project-pane").BuiltPart[];
   thumbnail?: { current: HTMLCanvasElement | null };
   sketches?: import("@/lib/cad/mscad").Sketch[];
@@ -519,6 +524,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       lines.push(`- Kích thước tổng: ≈ ${fmt(state.size[0])} × ${fmt(state.size[1])} × ${fmt(state.size[2])}${suffix} (${state.parts} chi tiết)`);
     }
     picked.forEach((face, idx) => {
+      const part=project?.[groups.findIndex(g=>g.parts.some(p=>p.index===face.mesh))]?.part;
+      if(part) lines.push("- Part ID: "+part.id);
       const label = t.model.faceLabel(face.brep, face.face);
       const normalText = face.normal
         ? `pháp tuyến (${fmtNormal(face.normal.x)}, ${fmtNormal(face.normal.y)}, ${fmtNormal(face.normal.z)})`
@@ -547,6 +554,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   return (
     <div className={styles.wrap}>
       <div className={styles.stage} data-background={background}>
+        {/* A model that fails to load must still leave a way to undo or go back. */}
+        {state.status === "error" && actions && <aside className={styles.tree}>{actions}</aside>}
         {state.status === "ready" && groups.length > 0 && (
           <aside className={styles.tree} aria-label="Cấu trúc cụm STEP">
             <button type="button" aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
@@ -556,6 +565,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               {treeOpen && <>Chi tiết · {state.parts}</>}
               {groups.some(g => !g.parts.length) && <span className={styles.warning} title="Có file lỗi">!</span>}
             </button>
+            {treeOpen && actions}
             <button type="button" className={styles.exportStep} onClick={() => setExportOpen(true)}
               aria-label="Xuất STEP" title="Xuất STEP">
               <Download size={16} />
@@ -610,6 +620,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 );
               })}
             </div>
+            {treeOpen && outline}
           </aside>
         )}
         <div
@@ -671,6 +682,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
 
         <div className={styles.floatingBar}>
           <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.fit}>
+            {onBack && <>
+              <button type="button" className={styles.chipBtn} title="Về danh sách MSCAD" aria-label="Về danh sách MSCAD" onClick={onBack}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- the small app mark, as in the sidebar */}
+                <img src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />
+              </button>
+              <span className={styles.divider} aria-hidden="true" />
+            </>}
             <button type="button" className={styles.chipBtn} title={t.model.fit} onClick={() => setView("iso")}>
               <Maximize2 size={13} aria-hidden="true" />
               <span>{t.model.fit}</span>

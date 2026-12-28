@@ -5,8 +5,39 @@ import {buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
 import {compileProgram} from "../src/lib/cad/cad-program.ts";
 import {projectSchema} from "../src/lib/cad/mscad.ts";
-import {openCadDraft,previewStoreFor} from "../src/components/features/preview/preview-file-store.ts";
-import {cadProposal,cadPrompt,canApplyCad,nativeCadRequest,cadPayload,cadChatText} from "../src/lib/cad/ai-cad.ts";
+import {activeCad,continueCad,drawingName,takeTab,openCadDraft,openCadFile,previewStoreFor,recordCadTurn,updateCadFile} from "../src/components/features/preview/preview-file-store.ts";
+import {optionalCadPayload,cadProposal,cadPrompt,canApplyCad,nativeCadRequest,cadPayload,cadChatText} from "../src/lib/cad/ai-cad.ts";
+
+test("conversation allows plain answers and only consumes this turn's CAD command",()=>{
+  const request="tôi muốn nó tròn quanh ly và xếp gần với nhau";
+  const prompt=cadPrompt(base.current,undefined,request,"abc",false,"STEP #4",{pending:true,lastRequest:"đục rãnh tam giác"});
+  assert.ok(prompt.startsWith("MutiS CAD conversation.") && prompt.includes("đục rãnh tam giác"));
+  assert.equal(cadChatText(prompt,true,false),request);
+  assert.equal(optionalCadPayload("Bạn muốn bao nhiêu hàng?","abc"),undefined);
+  assert.equal(optionalCadPayload('CAD_old\n{"op":"edit"}',"abc"),undefined);
+  assert.deepEqual(optionalCadPayload('CAD_abc\n{"op":"edit","name":"Ly"}',"abc"),{op:"edit",name:"Ly"});
+});
+
+test("CAD session keeps the selected face and rejects stale UI responses",()=>{
+  const id="cup-chat",path="mscad:v1:cup",store=previewStoreFor(id);
+  const doc=legacyProposal(base.current,undefined,plate).doc;
+  const history=start(doc),part=history.current.parts[0];
+  const note="- Part ID: "+part.id+"\n- Lựa chọn 1: STEP #18";
+  store.getState().openFile({path,name:"part.mscad",project:history});
+  const original=activeCad(id);
+  const command={op:"edit",name:"Updated"};
+  const draft={request:"Đổi tên chi tiết",command,token:"abc",base:history.current};
+  continueCad(id,original,draft,part.id,note);
+  const file=activeCad(id);
+  const prompt=cadPrompt(file.project.current,part,draft.request,draft.token,false,file.faceNote);
+  assert.ok(prompt.includes(JSON.stringify(note)) && prompt.includes('"selected":"'+file.selectedId+'"'));
+  assert.throws(()=>continueCad(id,original,draft),/đã đổi/);
+  assert.equal(activeCad("other"),undefined);
+  updateCadFile(id,path,{sessionRevision:"updated"});
+  assert.throws(()=>continueCad(id,file,draft),/đã đổi/);
+  store.getState().setActive(null);
+  assert.throws(()=>continueCad(id,file,draft),/đã đổi/);
+});
 
 test("specialist design requests enter native CAD",()=>{
   for(const request of ["Vẽ hốc phay góc vuông","Thiết kế mộng laser","Vẽ tấm plasma có lỗ nhỏ",
@@ -164,7 +195,7 @@ test("reopen a CAD reply after closing, focus an existing tab and retain applied
   assert.equal(store.getState().files.length,1);
   store.getState().closeFile(path);
   open();
-  assert.deepEqual(store.getState().files[0].cadDraft,draft);
+  assert.deepEqual(store.getState().files[0].cadDraft,{...draft,token});
   store.getState().closeFile(path);
   const saved=change(base,cadProposal(base.current,undefined,wire,token).doc);
   open(saved);
@@ -207,4 +238,46 @@ test("invalid proposals never enter history",()=>{
   assert.throws(()=>plan({...plate,script:"invalid"}));
   assert.throws(()=>cadProposal(base.current,undefined,reply(plate),"456"));
   assert.throws(()=>plan({op:"edit",name:"oops"}));
+});
+
+test("an edit reply keeps its drawing and build result, a repeated open keeps the result",()=>{
+  const id="turn-chat",first="2273bf9d-b82c-4ce2-9458-ba3926d5b31f",second="3273bf9d-b82c-4ce2-9458-ba3926d5b31f";
+  const store=previewStoreFor(id);
+  openCadDraft(id,first,{request:"Vẽ ly",command:plate},base);
+  const path=store.getState().active;
+  assert.deepEqual(store.getState().turns[first],{path});
+  recordCadTurn(id,first,{path,text:"1 Part",failed:false});
+  openCadDraft(id,first,{request:"Vẽ ly",command:plate},base);
+  assert.equal(store.getState().turns[first].text,"1 Part");
+  const review={token:first,request:"Vẽ ly",doc:base.current,focus:first};
+  updateCadFile(id,path,{review});
+  continueCad(id,activeCad(id),{request:"Đục lỗ",command:{op:"edit"},token:second,base:base.current});
+  assert.equal(activeCad(id).review,review);
+  assert.deepEqual(store.getState().turns[second],{path});
+  recordCadTurn(id,second,{path,text:"Lỗi",failed:true});
+  recordCadTurn(id,second,{path,text:"24 lỗ",failed:false});
+  assert.deepEqual(store.getState().turns[second],{path,text:"24 lỗ",failed:false});
+  // A closed, empty tab is reopened from scratch so the backend restores the pending proposal.
+  updateCadFile(id,path,{cadDraft:undefined,sessionRevision:"old"});
+  openCadFile(id,{path,name:"Ly.mscad",project:base});
+  assert.equal(activeCad(id).sessionRevision,undefined);
+  assert.equal(store.getState().files.length,1);
+});
+
+test("a drawing opens in the list's tab, and goes by the name on its card",()=>{
+  const id=crypto.randomUUID(),store=previewStoreFor(id);
+  const paths=()=>store.getState().files.map(f=>f.path);
+  const open=path=>store.getState().openFile({path,name:path});
+  for(const path of ["a","list","b"])open(path);
+  open("drawing");takeTab(id,"list");
+  assert.deepEqual(paths(),["a","drawing","b"]);
+  assert.equal(store.getState().active,"drawing");
+  open("list");takeTab(id,"drawing");
+  assert.deepEqual(paths(),["a","list","b"]);
+  takeTab(id,"list");takeTab(id,"gone");
+  assert.deepEqual(paths(),["a","list","b"]);
+  const parts=[{name:"Ly giấy"}];
+  assert.equal(drawingName({name:"Thiết kế mới",parts}),"Ly giấy");
+  assert.equal(drawingName({name:"Bàn",parts}),"Bàn");
+  assert.equal(drawingName({name:"Thiết kế mới",parts:[]}),"Thiết kế mới");
 });

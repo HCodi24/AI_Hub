@@ -164,14 +164,23 @@ export function verifyGeometry(items:{part:Part;solid:Solid}[],bounds:{min:numbe
 
 export async function reviewProgram<T>(ask:(feedback:string)=>Promise<unknown>,review:(command:unknown)=>Promise<T>){
   const first=await ask("");
-  if(!first||typeof first!=="object"||!("op" in first)||first.op!=="program")return review(first);
   try{return await review(first);}
   catch(e){
-    if(!(e instanceof Error)||e.name==="AbortError"||e instanceof TypeError)throw e;
-    const second=await ask("Repair the entire previous program. Preserve design intent. Measurement or build error: "+e.message.slice(0,800));
-    const fixed=program.parse(second);
-    const original=program.shape.expect.safeParse("expect" in first?first.expect:undefined);
-    if(original.success&&original.data)fixed.expect={...fixed.expect,...original.data};
-    return review(fixed);
+    if(!canRepair(first,e))throw e;
+    return review(await repairProgram(ask,first,e));
   }
+}
+
+/** Only errors in the program itself: a dropped connection, a busy service or a cancelled run is not the model's to fix. */
+export function canRepair(command:unknown,e:unknown):e is Error{
+  return !!command&&typeof command==="object"&&"op" in command&&command.op==="program"
+    &&e instanceof Error&&e.name!=="AbortError"&&!(e instanceof TypeError)&&e.cause!=="service";
+}
+
+/** Asks once for a corrected program. The original expected size and count stay, so a repair cannot lower the bar. */
+export async function repairProgram(ask:(feedback:string)=>Promise<unknown>,first:unknown,e:Error){
+  const fixed=program.parse(await ask("Repair the entire previous program. Preserve design intent. Measurement or build error: "+e.message.slice(0,800)));
+  const original=program.shape.expect.safeParse((first as {expect?:unknown}).expect);
+  if(original.success&&original.data)fixed.expect={...fixed.expect,...original.data};
+  return fixed;
 }

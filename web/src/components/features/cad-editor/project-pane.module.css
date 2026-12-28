@@ -4,7 +4,7 @@
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
 .row select { max-width: min(200px, 100%); min-height: 32px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.empty { margin: auto; padding: 16px; color: var(--muted); }
+.empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; }
 .ai { margin: auto; width: min(100%, 560px); padding: 16px; display: grid; gap: 12px; overflow: auto; }
 .ai form { display: grid; gap: 8px; }
 .ai form input { margin-left: auto; min-width: 0; }
@@ -15,11 +15,29 @@
 .tools p { margin: 8px 12px; overflow-wrap: anywhere; }
 .sheet { overflow: auto; flex: 1; min-height: 0; padding: 12px; background: #d4d9de; }
 .sheet svg { display: block; background: white; width: 100%; min-width: 680px; margin: auto; }
-.tree { flex: none; border-bottom: 1px solid var(--border); font-size: 13px; }
-.tree summary { padding: 8px 12px; cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
-.tree > div { max-height: 26vh; overflow: auto; padding: 0 12px 8px; }
-.tree span { color: var(--muted); }
-.tree section { border-left: 1px solid var(--border); padding-left: 8px; }
-.tree button { display: flex; align-items: center; gap: 12px; min-height: 32px; width: min(100%, 420px); padding: 4px 8px; color: inherit; background: transparent; border: none; cursor: pointer; text-align: left; font: inherit; }
-.tree button:hover, .tree button:focus-visible { background: var(--border); }
-.tree small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.outline { box-sizing: border-box; flex: none; width: min(85cqw, clamp(238px, 28cqw, 292px)); border-top: 1px solid var(--border); font-size: 13px; }
+details.outline > summary { display: list-item; padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
+.outline > div { max-height: 30vh; overflow: auto; padding: 0 8px 8px; }
+.outline span { color: var(--muted); }
+.outline section { border-left: 1px solid var(--border); padding-left: 6px; }
+.outline button { display: flex; align-items: center; gap: 8px; min-height: 32px; width: 100%; padding: 4px 8px; color: inherit; background: transparent; border: none; border-radius: 8px; cursor: pointer; text-align: left; font: inherit; }
+.outline button:hover, .outline button:focus-visible { background: var(--border); }
+.outline small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+section.gallery { width: auto; flex: 1; min-height: 0; overflow: auto; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.top h2 { margin: 0 auto 0 0; }
+.cards { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; padding: 0; list-style: none; }
+.cards li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.card { flex: 1; display: grid; align-content: start; justify-items: center; gap: 6px; padding: 8px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.card:hover, .card:focus-visible { background: var(--border); }
+.card img { width: 100%; height: 110px; object-fit: contain; }
+.card > svg { width: 40px; height: 110px; color: var(--muted); }
+.drawing { display: grid; place-items: center; height: 110px; }
+form.saveName { display: grid; gap: 12px; }
+form.saveName label { display: grid; gap: 6px; }
+form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+.dock { box-sizing: border-box; flex: none; width: min(85cqw, clamp(238px, 28cqw, 292px)); border-top: 1px solid var(--border); font-size: 13px; }
+.dock .row { border: 0; }
+.dock details { border-top: 1px solid var(--border); }
+.dock details > summary { display: list-item; padding: 8px 10px; cursor: pointer; font-weight: 600; }
+.dock details > .row { max-height: 30vh; overflow: auto; padding-top: 0; }

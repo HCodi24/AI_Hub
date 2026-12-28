@@ -2,6 +2,7 @@ import {useState,useEffect} from "react";
 import {Button} from "@/components/button/button";
 import {assemblyTransform,projectSchema,solidRequest,unpack,type Part,type Project} from "@/lib/cad/mscad";
 import styles from "./project-pane.module.css";
+import {SaveNameButton} from "./save-name-button";
 
 export function downloadFile(name:string,text:string|Blob,type:string){
   const url=URL.createObjectURL(new Blob([text],{type}));
@@ -10,7 +11,7 @@ export function downloadFile(name:string,text:string|Blob,type:string){
   setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 
-function bom(doc:Project){
+function bom(doc:Project,name:string){
   const rows=new Map<string,[string,string,string,number]>();
   for(const p of doc.parts){
     const key=JSON.stringify([p.name,p.folder,p.color,solidRequest({...p,mount:undefined,xyz:[0,0,0],yaw:0},doc.sketches)]);
@@ -19,7 +20,7 @@ function bom(doc:Project){
     else rows.set(key,[p.name,p.folder,p.color,1]);
   }
   const quote=(s:string|number)=>'"'+String(s).replace(/^(?=\s*[=+@-])/,"'").replaceAll('"','""')+'"';
-  downloadFile(doc.name+"-BOM.csv","\uFEFFTên,Nhóm,Màu,Số lượng\r\n"+Array.from(rows.values(),row=>row.map(quote).join(",")).join("\r\n"),"text/csv");
+  downloadFile(name+".csv","\uFEFFTên,Nhóm,Màu,Số lượng\r\n"+Array.from(rows.values(),row=>row.map(quote).join(",")).join("\r\n"),"text/csv");
 }
 
 export function AssemblyTools({doc,part,save,close}:{doc:Project;part?:Part;save:(d:Project,id:string)=>void;close:()=>void}){
@@ -69,7 +70,7 @@ export function AssemblyTools({doc,part,save,close}:{doc:Project;part?:Part;save
     <div className={styles.row}>
       <strong>Lắp ráp · {part?.name}</strong>
       <Button onClick={close}>Đóng</Button>
-      <Button onClick={()=>bom(doc)} disabled={!part}>BOM CSV</Button>
+      <SaveNameButton label="BOM CSV" disabled={!part} initial={doc.name+"-BOM"} save={name=>bom(doc,name)}/>
       {part && <Button onClick={()=>insert(doc,part)}>Chèn bản sao</Button>}
       <label>Chèn từ .mscad <input type="file" accept=".mscad" onChange={async e=>{
         const file=e.target.files?.[0];setSource(undefined);pick(0);

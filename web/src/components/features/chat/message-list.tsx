@@ -3,9 +3,10 @@ import { Virtuoso } from "react-virtuoso";
 import { EmptyState } from "@/components/empty-state/empty-state";
 import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
-import { cadChatText, replayCad } from "@/lib/cad/ai-cad";
+import { cadChatText, cadToken, replayCad } from "@/lib/cad/ai-cad";
 import { deserialize, start } from "@/lib/cad/mscad";
-import { cadDraftPath, openCadDraft } from "../preview/preview-file-store";
+import { cadDraftPath, openCadDraft, openCadFile, previewStoreFor } from "../preview/preview-file-store";
+import { useStore } from "zustand";
 import { Button } from "@/components/button/button";
 import { Box } from "lucide-react";
 import { parseChatQuestions } from "@/lib/chat-questions";
@@ -66,12 +67,18 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
   const askedText = useChatStore(s => s.messages[index - 1]?.role === "user" ? s.messages[index - 1].content : "");
   const cad = useMemo(() => !streaming && raw?.role === "assistant" && !raw.error
     ? replayCad(raw.content) : undefined, [raw, streaming]);
+  const token = useMemo(() => !streaming && raw?.role === "assistant" ? cadToken(raw.content) : undefined, [raw, streaming]);
+  const turn = useStore(previewStoreFor(id), s => token ? s.turns[token] : undefined);
   function reopenCad() {
-    if (!cad) return;
+    if (!token) return;
+    const own = cadDraftPath(id, token);
+    const path = turn?.path ?? own;
     try {
-      const saved = localStorage.getItem(cadDraftPath(id, cad.token));
+      const saved = localStorage.getItem(path);
       const project = saved ? deserialize(saved) : start({ name: "Thiết kế mới", parts: [] });
-      openCadDraft(id, cad.token, { command: cad.command, request: cadChatText(askedText, true, false) }, project);
+      // An edit belongs to the drawing it changed, only a new drawing can be replayed from its reply.
+      if (path !== own || !cad) openCadFile(id, { path, name: project.current.name + ".mscad", project });
+      else openCadDraft(id, cad.token, { command: cad.command, request: cadChatText(askedText, true, false) }, project);
     } catch {
       notify("Không đọc được bản nháp đã lưu. MutiS đã giữ nguyên dữ liệu.");
     }
@@ -91,7 +98,10 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     }
   };
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
-    cadAction={cad && <div><Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button></div>}
+    cadAction={(cad || turn) && <div>
+      {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
+      <Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button>
+    </div>}
     hideQuestion={hideQuestion} onRetry={canRetry || retrying ? () => retryTurn(id, index) : undefined} retryDisabled={retrying || cardRunning}
     replies={message.role === "assistant" && approval ? <ApprovalCard key={approval.id} id={approval.id} command={approval.command} />
       : message.role === "assistant" && denied && askedText ? <PermissionRetry key={`${id}:${index}:denied`} need={denied} text={askedText} send={send} />

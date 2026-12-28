@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { Box, Folder, Plus } from "lucide-react";
+import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
 import { notify } from "@/components/toast/toast";
-import { buildSolid, change, deserialize, maxFile, pack, serialize, start, unpack,
-  type History, type Part, type Solid } from "@/lib/cad/mscad";
-import { previewStoreFor } from "../preview/preview-file-store";
+import { buildSolid, deserialize, maxFile, pack, serialize, start, unpack,
+  type History, type Part, type Project, type Solid } from "@/lib/cad/mscad";
+import { drawDrawing } from "./drawing-thumbnail";
+import { SaveNameButton } from "./save-name-button";
+import { cadAction } from "../preview/cad-session";
+import { drawingName, previewStoreFor, takeTab, updateCadFile } from "../preview/preview-file-store";
 import { PrimitiveDialog } from "./primitive-dialog";
 import { FeatureDialog } from "./feature-dialog";
 import { AiCadPane } from "./ai-cad-pane";
@@ -19,7 +24,11 @@ import styles from "./project-pane.module.css";
 import dialogStyles from "./primitive-dialog.module.css";
 
 const prefix = "mscad:v1:";
+// Outside `prefix`, so a picture is never listed as a drawing.
+const thumbKey = (path: string) => "mscad-thumb:" + path;
 export type BuiltPart = { part: Part; solid: Solid };
+/** Preview tab that lists the drawings. Not a drawing itself. */
+export const projectsPath = "mscad-projects:";
 
 export function openProject(storeId: string | null, project: History, path: string = prefix + crypto.randomUUID()) {
   previewStoreFor(storeId).getState().openFile({ path, project, name: project.current.name + ".mscad" });
@@ -32,71 +41,115 @@ export async function openProjectFile(storeId: string | null, file: File) {
 
 function drafts() {
   try { return Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(path => {
-    try { return { path, name: deserialize(localStorage.getItem(path)!).current.name }; }
-    catch { return { path, name: "Bản nháp không đọc được" }; }
+    try {
+      const doc = deserialize(localStorage.getItem(path)!).current;
+      const empty = !doc.parts.length && !doc.sketches?.length;
+      return { path, empty, name: drawingName(doc),
+        thumb: empty ? null : localStorage.getItem(thumbKey(path)) };
+    }
+    catch { return { path, empty: false, name: "Bản nháp không đọc được", thumb: null }; }
   }); } catch { return []; }
 }
 
-export function ProjectDialog({ storeId, close }: { storeId: string | null; close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+// Mounted only while its tab is active, so the list is read again on every visit.
+export function ProjectList({ storeId }: { storeId: string | null }) {
   const [items,setItems] = useState(drafts);
   const [error,setError] = useState("");
-  useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
-  return <dialog ref={ref} className={dialogStyles.dialog} onCancel={close} aria-label="Dự án CAD">
-    <h2>Dự án CAD</h2>
-    <form onSubmit={e => {
-      e.preventDefault();
-      try {
-        openProject(storeId, start({ name: String(new FormData(e.currentTarget).get("name")), parts: [] }));
-        close();
-      } catch { setError("Tên dự án không hợp lệ."); }
-    }}>
-      <label>Tên dự án<input name="name" required maxLength={80} defaultValue="Thiết kế mới" /></label>
-      <p><Button type="submit">Tạo dự án</Button></p>
-    </form>
-    <label>Mở .mscad<input type="file" accept=".mscad" onChange={async e => {
-      const file = e.target.files?.[0];
-      e.target.value = "";
-      if (!file) return;
-      try { await openProjectFile(storeId,file); close(); }
-      catch (e) { setError(e instanceof Error ? e.message : "Không đọc được tệp .mscad."); }
-    }} /></label>
-    {items.length > 0 && <><p>Khôi phục bản nháp trên máy này</p>
-      {items.map(({path,name}) => <div key={path} className={styles.row}>
-        <Button onClick={() => {
-          try { openProject(storeId,deserialize(localStorage.getItem(path)!),path); close(); }
+  // Pictures drawn here for drawings that were never opened, or whose model is not saved yet.
+  // Missing: still waiting. Null: there is no model to draw.
+  const [found,setFound] = useState<Record<string,{doc:Project;thumb:string}|"failed"|null>>({});
+  const drawn = useRef(new Set<string>());
+  const picker = useRef<HTMLInputElement>(null);
+  // A drawing opens in the list's own tab.
+  const open = (project: History, path?: string) => {
+    openProject(storeId, project, path);
+    takeTab(storeId, projectsPath);
+  };
+  useEffect(()=>{
+    const job = new AbortController();
+    void (async()=>{
+      for (const { path, empty, thumb } of items) {
+        if (thumb || drawn.current.has(path)) continue;
+        try {
+          const result = await drawDrawing(path, job.signal);
+          if (job.signal.aborted) return;
+          drawn.current.add(path);
+          setFound(all => ({ ...all, [path]: result ?? null }));
+          if (!result) continue;
+          // An unsaved proposal can still change, so only a saved drawing keeps its picture.
+          if (!empty) localStorage.setItem(thumbKey(path), result.thumb);
+        } catch {
+          if (job.signal.aborted) return;
+          setFound(all => ({ ...all, [path]: "failed" }));
+        }
+      }
+    })();
+    return () => job.abort();
+  },[items]);
+  return <section className={`${dialogStyles.dialog} ${styles.gallery}`} aria-label="MSCAD">
+    <div className={styles.top}>
+      <h2>MSCAD</h2>
+      <Button onClick={() => picker.current?.click()}><Folder size={18} aria-hidden="true" />Mở .mscad</Button>
+      <Button variant="primary" onClick={() => open(start({ name: "Thiết kế mới", parts: [] }))}>
+        <Plus size={18} aria-hidden="true" />Tạo mô hình mới
+      </Button>
+      <input ref={picker} hidden type="file" accept=".mscad" onChange={async e => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        try { await openProjectFile(storeId,file); takeTab(storeId,projectsPath); }
+        catch (e) { setError(e instanceof Error ? e.message : "Không đọc được tệp .mscad."); }
+      }} />
+    </div>
+    {items.length > 0 && <><p>Bản vẽ trên máy này ({items.length})</p>
+      <ul className={styles.cards}>{items.map(({path,name:saved,empty,thumb}) => {
+        const result = found[path];
+        const drawing = typeof result === "object" ? result : null;
+        const name = empty && drawing && saved === "Thiết kế mới" ? drawing.doc.parts[0].name : saved;
+        const picture = thumb ?? drawing?.thumb;
+        const loading = !picture && result === undefined;
+        const note = !picture && result === null ? " · không có model"
+          : !picture && result === "failed" ? " · không tải được"
+          : empty ? " · chưa lưu" : "";
+        return <li key={path}>
+        <button type="button" className={styles.card} onClick={() => {
+          // Opening an unsaved proposal saves it, the same as a new drawing from the chat.
+          try { open(empty && drawing ? start(drawing.doc) : deserialize(localStorage.getItem(path)!),path); }
           catch { setError("Không thể phục hồi bản nháp."); }
-        }}>{name} · {path.slice(-6)}</Button>
-        <Button onClick={() => {
-          if (!confirm("Xóa bản nháp " + name + " trên máy này?")) return;
+        }}>
+          {picture ? <img src={picture} alt="" />
+            : loading ? <span className={styles.drawing}><Spinner /></span>
+            : <Box size={32} aria-hidden="true" />}
+          <span>{name}{note}</span>
+        </button>
+        <Button size="sm" aria-label={"Xóa " + name} onClick={() => {
+          if (!confirm("Xóa bản vẽ " + name + " trên máy này?")) return;
           localStorage.removeItem(path);
+          localStorage.removeItem(thumbKey(path));
+          previewStoreFor(storeId).getState().closeFile(path);
           setItems(drafts());
         }}>Xóa</Button>
-      </div>)}</>}
+      </li>; })}</ul></>}
     {error && <p role="alert">{error}</p>}
-    <footer><Button onClick={close}>Đóng</Button></footer>
-  </dialog>;
+  </section>;
 }
 
 export function ProjectPane({ path, history, storeId, hidden, draft }: {
   draft?:import("../preview/preview-file-store").CadDraft;
   path: string; history: History; storeId: string | null; hidden: boolean;
 }) {
+  const file=previewStoreFor(storeId).getState().files.find(f=>f.path===path);
+  const ready=!!file?.sessionRevision;
+  const [openError,setOpenError]=useState("");
+  useEffect(()=>{
+    if(!ready)void cadAction(storeId,path,{op:"open"}).catch(e=>setOpenError(String(e.message)));
+  },[storeId,path,ready]);
   const doc = history.current;
   const [planeIndex,setPlane] = useState(0);
+  const [tools,setTools] = useState(()=>{try{return localStorage.getItem("mscad-tools")==="1";}catch{return false;}});
   const [shift,setShift] = useState("0");
   const [feature,setFeature] = useState<boolean|number>(false);
-  const [ai,setAi] = useState(!!draft);
-  function closeAi(){
-    if(draft)previewStoreFor(storeId).setState(state=>({
-      files:state.files.map(f=>f.path===path?{...f,cadDraft:undefined}:f)
-    }));
-    setAi(false);
-  }
+  const [ai,setAi] = useState<History>();
   const [panel,setPanel]=useState<"assembly"|"sheet"|null>(null);
   const [showProfiles,toggleProfiles] = useState(false);
   const [sketchId,setSketch] = useState("");
@@ -113,7 +166,10 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
     update({...doc,sketches:[...sketches,{...base,id,name,strokes:[]}]});
     setSketch(id);
   }
-  const [id,select] = useState("");
+  const id=file?.selectedId;
+  function select(selectedId:string){
+    void cadAction(storeId,path,{op:"select",selected:selectedId},file).catch(e=>notify(String(e)));
+  }
   const selected = doc.parts.find(p => p.id === id) ?? doc.parts[0];
   const [editing,edit] = useState<Part | "new" | null>(null);
   const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; visible?:Sketch[] }>();
@@ -121,13 +177,25 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   const [retry,rebuild] = useState(0);
   const cache = useRef(new Map<string,Solid>());
   const [decoded]=useState(()=>new GeometryCache());
-  const thumbnail = useRef<HTMLCanvasElement | null>(null);
+  // ModelPane assigns the picture once the model is drawn: keep a small copy for the drawing list.
+  const [thumbnail] = useState(() => {
+    let canvas: HTMLCanvasElement | null = null;
+    return {
+      get current() { return canvas; },
+      set current(next: HTMLCanvasElement | null) {
+        canvas = next;
+        try { if (next) localStorage.setItem(thumbKey(path), next.toDataURL("image/webp", 0.8)); }
+        catch { /* Storage full or unavailable: the card shows an icon. */ }
+      },
+    };
+  });
   const [saved,setSaved] = useState(true);
 
   useEffect(() => {
+    if(!ready)return;
     try { localStorage.setItem(path,serialize(history)); setSaved(true); }
     catch { setSaved(false); }
-  }, [history,path]);
+  }, [history,path,ready]);
 
   useEffect(() => {
     const job = new AbortController();
@@ -149,46 +217,80 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
     }
     void build().catch(e => { if (!job.signal.aborted) setError(String(e.message)); });
     return () => job.abort();
-  }, [doc,retry]);
+  }, [doc,retry,thumbnail]);
 
-  function update(next: Parameters<typeof change>[1]) {
-    const project = change(history,next);
-    if (typeof next === "string") resetEditor(n => n+1);
-    previewStoreFor(storeId).setState(state => ({
-      files: state.files.map(f => f.path === path ? { ...f, project } : f),
-    }));
+  function update(next: History["current"]|"undo"|"redo",focus?:string) {
+    const action=typeof next==="string"?{op:next}:{op:"change" as const,doc:next,
+      selected:focus??next.parts.find(p=>p.id===selected?.id)?.id};
+    void cadAction(storeId,path,action,file).then(()=>{
+      if(typeof next==="string")resetEditor(n=>n+1);
+    }).catch(e=>notify(String(e)));
   }
   const [saving,setSaving] = useState(false);
-  async function download() {
+  async function download(name: string) {
     if (saving || built?.doc !== doc) return;
     setSaving(true);
     try {
       const canvas = thumbnail.current;
       const png = doc.parts.length && canvas ? await new Promise<Blob | null>(resolve => canvas.toBlob(resolve)) : null;
-      const zip = await pack(history,new Map(built.items.map(item => [item.part.id,item.solid])), png ?? undefined);
+      const zip = await pack({...history,current:{...doc,name}},new Map(built.items.map(item => [item.part.id,item.solid])), png ?? undefined);
       const a = document.createElement("a");
       const url = URL.createObjectURL(zip);
       a.href = url;
-      a.download = doc.name + ".mscad";
+      a.download = name + ".mscad";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url),30000);
+      // The chosen name becomes the drawing's name, on its tab and its card.
+      if (name !== doc.name) {
+        update({...doc,name});
+        updateCadFile(storeId,path,{name:name+".mscad"});
+      }
     } catch (e) { notify(String(e)); }
     finally { setSaving(false); }
   }
   const folders = [...new Set(doc.parts.map(p => p.folder))];
-  if(ai) return <section className={styles.pane} hidden={hidden}>
-    <AiCadPane path={path} hidden={hidden} storeId={storeId} history={history} selected={selected}
-      draft={draft} cached={key=>cache.current.get(key)} close={closeAi} apply={(next,items,focus)=>{
-        for(const {part,solid} of items)cache.current.set(solidRequest(part,next.sketches,next.parts),solid);
-        update(next);select(focus);closeAi();
-      }}/>
+  const outline = selected && !drawing && !panel ? <details className={styles.outline} key={selected.id} open>
+      <summary>Cây dựng hình · {selected.name} ({selected.features?.length??0})</summary>
+      <div>
+        <span>Origin · {selected.xyz.join(", ")} mm</span>
+        {selected.shape && <button onClick={()=>edit(selected)}>Khối gốc · {selected.shape.kind}</button>}
+        {selected.features?.map((f,i,list)=>{
+          const n=list.slice(0,i+1).filter(x=>x.kind===f.kind).length;
+          const label=f.kind[0].toUpperCase()+f.kind.slice(1)+String(n).padStart(3,"0");
+          const dimension=f.kind==="pattern"?f.count+" lần · "+f.value+" mm":
+            f.kind==="revolve"?f.value+"°":f.kind==="mirror"?["YZ","XZ","XY"][f.axis]:
+            f.support==="through"?"Xuyên · "+Math.abs(list[0].value)+" mm":
+            ["loft","sweep"].includes(f.kind)?"":(f.kind==="fillet"?"R":"")+f.value+" mm";
+          return <section key={i}>
+            {[f.sketch,f.second].map(ref=>{
+              const s=sketches.find(item=>item.id===ref);
+              return s && <button key={ref} onClick={()=>setSketch(s.id)}>{s.name}<small>{s.plane.label}</small></button>;
+            })}
+            <button onClick={()=>setFeature(i)}>{label}<small>{f.support==="end"?"Mặt cuối · ":""}{dimension}</small></button>
+          </section>;
+        })}
+      </div>
+    </details> : null;
+  if(!ready)return <section className={styles.pane} hidden={hidden}>
+    <div className={styles.empty}>{openError || <><Spinner />Đang mở phiên CAD…</>}</div>
   </section>;
-  return <section className={styles.pane} hidden={hidden}>
-    <div className={styles.row}>
+  if(ai===history || draft) return <section className={styles.pane} hidden={hidden}>
+    <AiCadPane key={draft?.token} path={path} storeId={storeId} history={history}
+      selected={draft?.base?.parts.find(p=>p.id===id)??selected}
+      draft={draft} cached={key=>cache.current.get(key)} applied={()=>setAi(undefined)}/>
+  </section>;
+  const toList = () => {
+    previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" });
+    takeTab(storeId,path);
+  };
+  const back = !drawing && <>
+      <Button size="sm" aria-label="Về danh sách MSCAD" title="Về danh sách MSCAD" onClick={toList}><img src="/app/brand/mutis-logo.svg" width={18} height={18} alt="" /></Button>
+  </>;
+  const manual = <>
       {!drawing && <>
       <Button size="sm" onClick={()=>setPanel(panel==="assembly"?null:"assembly")}>Lắp ráp</Button>
       <Button size="sm" disabled={!selected} onClick={()=>setPanel(panel==="sheet"?null:"sheet")}>Bản vẽ</Button>
-      {storeId!==null && <Button size="sm" onClick={()=>setAi(true)}>AI CAD</Button>}
+      {storeId!==null && <Button size="sm" onClick={()=>setAi(history)}>AI CAD</Button>}
       <select aria-label="Mặt phẳng" value={planeIndex} onChange={e=>setPlane(Number(e.target.value))}>
         {planes.map((p,i)=><option key={p.label} value={i}>{p.label}</option>)}
       </select>
@@ -223,57 +325,54 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
         update({...doc,sketches:sketches.filter(s=>s!==drawing)});
         setSketch("");
       }}>Xóa Sketch</Button>}
+  </>;
+  const common = <>
       <Button size="sm" disabled={!history.past.length} onClick={() => update("undo")}>Hoàn tác</Button>
       <Button size="sm" disabled={!history.future.length} onClick={() => update("redo")}>Làm lại</Button>
-      <Button size="sm" disabled={saving || built?.doc !== doc} onClick={download}>{saving ? "Đang lưu…" : "Lưu .mscad"}</Button>
-    </div>
+      <SaveNameButton small label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || built?.doc !== doc} save={name => void download(name)}
+        initial={doc.name === "Thiết kế mới" ? doc.parts[0]?.name ?? "" : doc.name} />
+  </>;
+  const assembly = !drawing && panel==="assembly" && <AssemblyTools key={(selected?.id??"")+revision} doc={doc} part={selected}
+    save={(next,id)=>{update(next,id);setPanel(null);}} close={()=>setPanel(null)}/>;
+  // With a model on screen everything sits in the view's side panel, so no row is left above the view.
+  const inPanel = doc.parts.length>0 && !drawing && !error && !(panel==="sheet" && selected);
+  const actions = <div className={styles.dock}>
+    <div className={styles.row}>{common}</div>
+    <details open={tools} onToggle={e=>{
+      const open=e.currentTarget.open;
+      setTools(open);
+      try{localStorage.setItem("mscad-tools",open?"1":"0");}catch{/* Storage unavailable. */}
+    }}>
+      <summary>Công cụ</summary>
+      <div className={styles.row}>{manual}</div>
+    </details>
+    {assembly}
+  </div>;
+  return <section className={styles.pane} hidden={hidden}>
+    {!inPanel && <div className={styles.row}>{back}{manual}{common}</div>}
     {!saved && <div role="alert">Không tự lưu được. Hãy lưu tệp trước khi đóng.</div>}
-    {!drawing && panel==="assembly" && <AssemblyTools key={(selected?.id??"")+revision} doc={doc} part={selected}
-      save={(next,id)=>{update(next);select(id);setPanel(null);}} close={()=>setPanel(null)}/>}
-    {selected && !drawing && !panel && <details className={styles.tree} key={selected.id}>
-      <summary>Cây dựng hình · {selected.name} ({selected.features?.length??0})</summary>
-      <div>
-        <span>Origin · {selected.xyz.join(", ")} mm</span>
-        {selected.shape && <button onClick={()=>edit(selected)}>Khối gốc · {selected.shape.kind}</button>}
-        {selected.features?.map((f,i,list)=>{
-          const n=list.slice(0,i+1).filter(x=>x.kind===f.kind).length;
-          const label=f.kind[0].toUpperCase()+f.kind.slice(1)+String(n).padStart(3,"0");
-          const dimension=f.kind==="pattern"?f.count+" lần · "+f.value+" mm":
-            f.kind==="revolve"?f.value+"°":f.kind==="mirror"?["YZ","XZ","XY"][f.axis]:
-            f.support==="through"?"Xuyên · "+Math.abs(list[0].value)+" mm":
-            ["loft","sweep"].includes(f.kind)?"":(f.kind==="fillet"?"R":"")+f.value+" mm";
-          return <section key={i}>
-            {[f.sketch,f.second].map(ref=>{
-              const s=sketches.find(item=>item.id===ref);
-              return s && <button key={ref} onClick={()=>setSketch(s.id)}>{s.name}<small>{s.plane.label}</small></button>;
-            })}
-            <button onClick={()=>setFeature(i)}>{label}<small>{f.support==="end"?"Mặt cuối · ":""}{dimension}</small></button>
-          </section>;
-        })}
-      </div>
-    </details>}
+    {!inPanel && assembly}
     {feature!==false && <FeatureDialog parts={doc.parts} initial={typeof feature==="number"?feature:undefined} selected={selected} sketches={sketches} preferred={drawing?.id}
       full={doc.parts.length>=100} close={()=>setFeature(false)}
       save={(part,solid)=>{
         cache.current.set(solidRequest(part,sketches,doc.parts),solid);
-        update({...doc,parts:doc.parts.some(p=>p.id===part.id)?doc.parts.map(p=>p.id===part.id?part:p):[...doc.parts,part]});
-        select(part.id);setSketch("");
+        update({...doc,parts:doc.parts.some(p=>p.id===part.id)?doc.parts.map(p=>p.id===part.id?part:p):[...doc.parts,part]},part.id);
+        setSketch("");
       }}/>}
     {editing && <PrimitiveDialog part={editing === "new" ? undefined : editing} close={() => edit(null)}
       savePart={part => {
-        update({...doc,parts: editing === "new" ? [...doc.parts,part] : doc.parts.map(p => p.id === part.id ? part : p)});
-        select(part.id);
+        update({...doc,parts: editing === "new" ? [...doc.parts,part] : doc.parts.map(p => p.id === part.id ? part : p)},part.id);
       }} />}
     {drawing ? <SketchEditor key={drawing.id+revision} sketch={drawing} exit={()=>setSketch("")}
       save={next=>update({...doc,sketches:sketches.map(s=>s===drawing?next:s)})} /> :
-      error ? <div className={styles.empty} role="alert">{error} <Button onClick={() => rebuild(n => n+1)}>Thử lại</Button></div> :
+      error ? <>{outline}<div className={styles.empty} role="alert">{error} <Button onClick={() => rebuild(n => n+1)}>Thử lại</Button></div></> :
       !doc.parts.length && !sketches.some(s=>s.strokes.length) ? <div className={styles.empty}>{sketches.length ? sketches.map(s=>
         <Button key={s.id} onClick={()=>setSketch(s.id)}>{s.name} · {s.plane.label} · {s.strokes.length} nét</Button>) :
         "Chọn mặt phẳng và + Sketch để vẽ hoặc + Chi tiết để tạo khối."}</div> :
       built?.doc===doc && panel==="sheet" && selected ? <TechnicalSheet key={revision} doc={doc} items={built.items}
         save={sheet=>update({...doc,sheet})} close={()=>setPanel(null)}/> :
       built?.doc === doc ? <ModelPane path={path} hidden={hidden} project={built.items} decoded={decoded} thumbnail={thumbnail}
-        sketches={showProfiles?doc.sketches:built.visible} onSketch={addSketch} /> :
-      <div className={styles.empty}>Đang dựng {doc.parts.length} chi tiết…</div>}
+        sketches={showProfiles?doc.sketches:built.visible} onSketch={addSketch} onBack={toList} actions={actions} outline={outline} /> :
+      <div className={styles.empty}><Spinner />Đang dựng {doc.parts.length} chi tiết…</div>}
   </section>;
 }

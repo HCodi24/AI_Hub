@@ -1,28 +1,35 @@
 import { useEffect, useState } from "react";
+import { ZodError } from "zod";
 import { Button } from "@/components/button/button";
-import { compileProgram, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
+import { canRepair, repairProgram, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
 import { projections } from "@/lib/cad/technical";
-import { cadPayload, cadPrompt, legacyProposal, canApplyCad } from "@/lib/cad/ai-cad";
+import { cadPayload, cadPrompt, canApplyCad } from "@/lib/cad/ai-cad";
 import { buildSolid, solidRequest, projectSchema, type History, type Part } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
-import { ModelPane } from "../preview/model-pane";
-import { previewStoreFor } from "../preview/preview-file-store";
+import { cadAction, compileCad } from "../preview/cad-session";
+import { previewStoreFor, recordCadTurn, updateCadFile } from "../preview/preview-file-store";
 import type { BuiltPart } from "./project-pane";
 import styles from "./project-pane.module.css";
 
-export function AiCadPane({path,storeId,history,selected,close,apply,hidden,cached,draft}:{
+function reason(e:unknown){
+  if(e instanceof ZodError)return "Lệnh AI không hợp lệ ở "+(e.issues[0]?.path.join(".")||"dữ liệu gốc")+". Hãy gửi lại yêu cầu.";
+  return e instanceof Error?e.message:"Không dựng được bản vẽ.";
+}
+
+export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
   draft?:import("../preview/preview-file-store").CadDraft;
-  path:string;storeId:string|null;history:History;selected?:Part;close:()=>void;hidden:boolean;
-  apply:(doc:History["current"],items:BuiltPart[],focus:string)=>void;
+  path:string;storeId:string|null;history:History;selected?:Part;
+  applied:()=>void;
   cached:(key:string)=>BuiltPart['solid']|undefined;
 }){
   const {send}=useChat();
   const [request,setRequest]=useState(draft?.request??"");
   const [error,setError]=useState("");
   const [job,setJob]=useState<AbortController>();
-  const [preview,setPreview]=useState<{doc:History["current"];items:BuiltPart[];focus:string;summary:string}>();
   const [base]=useState({history,selected});
+  const source=draft?.base??history.current;
+  const file=previewStoreFor(storeId).getState().files.find(f=>f.path===path);
   const stale=base.history!==history || base.selected!==selected;
   useEffect(()=>()=>job?.abort(),[job]);
   function current(){
@@ -37,18 +44,27 @@ export function AiCadPane({path,storeId,history,selected,close,apply,hidden,cach
   },[draft,initialReview]);
   async function propose(parameters?:Record<string,number>,incoming?:typeof draft){
     const controller=new AbortController();
+    let replyToken=incoming?.token??crypto.randomUUID();
     const {signal}=controller;
     setError("");setJob(controller);
     function check(){
       signal.throwIfAborted();
       if(!current())throw new DOMException("Dự án đã thay đổi.","AbortError");
     }
+    // Parameter edits have no chat reply to report on.
+    function report(text:string,failed=false,saved=false){
+      if(!parameters)recordCadTurn(storeId,replyToken,{path,text:text.slice(0,300),failed,saved});
+    }
+    function chatReady(){
+      const chat=useChatStore.getState();
+      return storeId!==null && chat.id===storeId && !chat.streaming;
+    }
     async function ask(feedback:string){
       check();
-      const chat=useChatStore.getState();
-      if(storeId===null || chat.id!==storeId || chat.streaming)throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
+      if(!chatReady())throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
       const token=crypto.randomUUID();
-      const prompt=cadPrompt(history.current,selected,request+"\n"+feedback,token);
+      replyToken=token;
+      const prompt=cadPrompt(source,selected,request+"\n"+feedback,token);
       if(!(await send(prompt,true))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
@@ -57,9 +73,7 @@ export function AiCadPane({path,storeId,history,selected,close,apply,hidden,cach
     }
     async function review(command:unknown){
       check();
-      const plan=command && typeof command==="object" && "op" in command && command.op==="program"
-        ?compileProgram(history.current,command,x=>projectSchema.parse(x))
-        :{...legacyProposal(history.current,selected,command),expected:undefined};
+      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,file,command,selected?.id);
       const doc=projectSchema.parse(plan.doc);
       const items:BuiltPart[]=[];
       const built=new Map<string,BuiltPart["solid"]>();
@@ -74,37 +88,55 @@ export function AiCadPane({path,storeId,history,selected,close,apply,hidden,cach
       const measured=verifyGeometry(items,bounds,plan.expected);
       return {doc,items,focus:plan.part.id,summary:plan.summary+" · "+measured};
     }
+    // One automatic repair per chat command. A reopened tab sees the recorded failure and does not ask again.
+    const repairable=!!incoming?.token && !incoming.restored && !incoming.repaired
+      && !previewStoreFor(storeId).getState().turns[incoming.token]?.failed;
+    async function reviewChat(draft:NonNullable<typeof incoming>){
+      try{return await review(draft.command);}
+      catch(e){
+        if(signal.aborted || !repairable || !canRepair(draft.command,e) || !chatReady())throw e;
+        report(reason(e)+" Đã nhờ AI sửa một lần.",true);
+        const command=await repairProgram(ask,draft.command,e);
+        check();
+        // The corrected command becomes this tab's draft: the pane remounts on its token and builds it.
+        recordCadTurn(storeId,replyToken,{path});
+        updateCadFile(storeId,path,{cadDraft:{...draft,command,token:replyToken,repaired:true}});
+      }
+    }
     try{
-      const result=incoming?await review(incoming.command):
-        parameters?await review({op:"program",parameters}):await reviewProgram(ask,review);
+      const result=incoming?await reviewChat(incoming):
+        parameters?await review({op:"program",parameters}):await reviewProgram(ask,async command=>{
+          // Report each attempt under its own reply: a repair starts a new one.
+          try{return await review(command);}catch(e){if(!signal.aborted)report(reason(e),true);throw e;}
+        });
+      if(!result)return;
       check();
-      setPreview(result);
+      if(!incoming?.restored){
+        await cadAction(storeId,path,{op:"stage",proposal:{
+          token:replyToken,request,doc:result.doc,focus:result.focus
+        }},file);
+        check();
+      }
+      // Every chat command is saved once it builds. "Hoàn tác" takes it back.
+      const token=incoming?.restored?.token??replyToken;
+      if(!await cadAction(storeId,path,{op:"apply",token})) throw Error("Dự án đã đổi nên chưa lưu được.");
+      report(result.summary,false,true);
+      applied();
     }catch(e){
-      if(!controller.signal.aborted) setError(e instanceof Error && e.name!=="ZodError"?e.message:"Lệnh AI không hợp lệ. Hãy nêu rõ kích thước.");
+      if(!controller.signal.aborted){setError(reason(e));report(reason(e),true);}
     }finally{setJob(undefined);}
   }
   return <section className={styles.pane} aria-label="AI CAD">
     <div className={styles.row}>
       <strong>AI CAD · {selected?.name??"Chi tiết mới"}</strong>
-      <Button onClick={close}>Đóng</Button>
     </div>
-    {stale?<p role="alert">Dự án đã đổi. Đóng và tạo lại đề xuất.</p>:preview?<>
-      <div className={styles.row}>
-        <span style={{overflowWrap:"anywhere"}}>Xem trước · {preview.summary}</span>
-        <Button onClick={()=>setPreview(undefined)}>Sửa yêu cầu</Button>
-        <Button onClick={()=>{
-          if(!current()) return setError("Dự án đã thay đổi. Hãy tạo lại đề xuất.");
-          apply(preview.doc,preview.items,preview.focus);
-        }}>Áp dụng</Button>
-      </div>
-      <ModelPane path={path} project={preview.items} hidden={hidden}/>
-    </>:<div className={styles.ai}>
+    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:<div className={styles.ai}>
       <label htmlFor="cad-request">Tạo mô hình hoặc chỉnh sửa dự án</label>
       <textarea id="cad-request" value={request} disabled={!!job} maxLength={2000} rows={4}
         placeholder="Tạo ghế 450 × 480 × 850 mm, mặt ngồi cao 450 mm, tựa lưng 5 nan."
         onChange={e=>setRequest(e.target.value)}/>
-      <small>Yêu cầu và cấu trúc dự án sẽ được gửi vào chat hiện tại. Nếu chương trình dựng lỗi, AI có thể nhận thêm một lượt để sửa.</small>
-      <Button disabled={!!job || !request.trim()} onClick={()=>propose()}>{job?"Đang tạo đề xuất…":"Gửi AI và xem trước"}</Button>
+      <small>Yêu cầu và cấu trúc dự án sẽ được gửi vào chat hiện tại. Bản dựng được sẽ tự lưu; nếu chương trình dựng lỗi, AI có thể nhận thêm một lượt để sửa.</small>
+      <Button disabled={!!job || !request.trim()} onClick={()=>propose()}>{job?"Đang vẽ…":"Gửi AI và vẽ"}</Button>
       {Object.keys(history.current.parameters??{}).length>0&&<form onSubmit={e=>{
         e.preventDefault();
         const entries=Array.from(new FormData(e.currentTarget),([k,v])=>[k,Number(v)]);
@@ -114,7 +146,7 @@ export function AiCadPane({path,storeId,history,selected,close,apply,hidden,cach
         {Object.entries(history.current.parameters??{}).map(([k,v])=><label key={k} className={styles.row}>
           {k}<input name={k} type="number" required step="any" defaultValue={v} disabled={!!job}/>
         </label>)}
-        <button type="submit" disabled={!!job}>Xem trước thay đổi</button>
+        <button type="submit" disabled={!!job}>Đổi tham số</button>
       </form>}
     </div>}
     {error && <p role="alert">{error}</p>}

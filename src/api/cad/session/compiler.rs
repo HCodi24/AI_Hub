@@ -1,0 +1,467 @@
+use super::{contains, expression::evaluate, validate};
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::{json, Map, Value as V};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+fn list(v: &V) -> Result<&[V]> {
+    if v.is_null() {
+        return Ok(&[]);
+    }
+    Ok(v.as_array().context("Expected list")?)
+}
+fn fields(v: &V, allowed: &str) -> Result<()> {
+    for k in v.as_object().context("Expected object")?.keys() {
+        ensure!(
+            allowed.split_whitespace().any(|x| x == k),
+            "Unsupported field {k}"
+        );
+    }
+    Ok(())
+}
+fn merge(v: &mut V, data: &V) -> Result<()> {
+    v.as_object_mut()
+        .context("Invalid destination")?
+        .extend(data.as_object().context("Invalid patch")?.clone());
+    Ok(())
+}
+#[derive(Default)]
+struct Bindings {
+    vars: Map<String, V>,
+    old: HashMap<(String, String), V>,
+    next: Vec<V>,
+    touched: HashSet<String>,
+}
+impl Bindings {
+    fn resolve(
+        &mut self,
+        v: &mut V,
+        id: &str,
+        path: &str,
+        index: usize,
+        existing: bool,
+    ) -> Result<()> {
+        ensure!(path.len() <= 100, "Invalid binding path");
+        match v {
+            V::Object(obj) => {
+                for (key, child) in obj {
+                    ensure!(
+                        key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                            && !matches!(key.as_str(), "__proto__" | "prototype" | "constructor"),
+                        "Invalid field"
+                    );
+                    let name = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    self.resolve(child, id, &name, index, existing)?;
+                }
+            }
+            V::Array(a) => {
+                for (i, child) in a.iter_mut().enumerate() {
+                    self.resolve(child, id, &format!("{path}.{i}"), index, existing)?
+                }
+            }
+            _ => {
+                let (expr, i) = if existing {
+                    let Some(b) = self.old.get(&(id.to_owned(), path.to_owned())) else {
+                        return Ok(());
+                    };
+                    if !v.is_number() || v.as_f64() != b["last"].as_f64() {
+                        return Ok(());
+                    }
+                    (
+                        b["expression"].as_str().context("Binding")?,
+                        b["index"].as_u64().context("Index")? as usize,
+                    )
+                } else if let Some(expr) = v.as_str().filter(|x| x.starts_with('=')) {
+                    (expr, index)
+                } else {
+                    return Ok(());
+                };
+                let n = evaluate(expr, &self.vars, i)?;
+                if existing && Some(n) != v.as_f64() {
+                    self.touched.insert(id.into());
+                }
+                ensure!(self.next.len() < 3000, "Too many bindings");
+                self.next
+                    .push(json!({"id":id,"field":path,"expression":expr,"index":i,"last":n}));
+                *v = if n.fract() == 0.0 {
+                    json!(n as i64)
+                } else {
+                    json!(n)
+                };
+            }
+        }
+        Ok(())
+    }
+}
+// The model rounds angled normals (0.866, 0.5), the project schema wants unit length within 1e-5.
+fn unit_normal(normal: &mut V) -> Result<()> {
+    let n = list(normal)?
+        .iter()
+        .map(|x| x.as_f64().context("Invalid plane normal"))
+        .collect::<Result<Vec<_>>>()?;
+    let length = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+    ensure!(n.len() == 3 && length > 1e-6, "Invalid plane normal");
+    if (length - 1.0).abs() >= 1e-6 {
+        *normal = json!(n.iter().map(|x| x / length).collect::<Vec<_>>());
+    }
+    Ok(())
+}
+fn program(mut doc: V, cmd: &V) -> Result<V> {
+    fields(cmd, "op parameters parts sketches expect")?;
+    let mut b = Bindings::default();
+    for vars in [&doc["parameters"], &cmd["parameters"]] {
+        if vars.is_null() {
+            continue;
+        }
+        for (k, n) in vars.as_object().context("Invalid parameters")? {
+            ensure!(
+                k != "i"
+                    && k.len() <= 32
+                    && k.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    && n.as_f64().is_some_and(|x| x.abs() <= 1e7),
+                "Invalid parameter"
+            );
+            b.vars.insert(k.clone(), n.clone());
+        }
+    }
+    ensure!(b.vars.len() <= 64, "Too many parameters");
+    for binding in list(&doc["bindings"])? {
+        b.old.insert(
+            (
+                binding["id"].as_str().context("id")?.into(),
+                binding["field"].as_str().context("field")?.into(),
+            ),
+            binding.clone(),
+        );
+    }
+    let mut refs = HashMap::new();
+    for kind in ["sketches", "parts"] {
+        let sketch = kind == "sketches";
+        if doc[kind].is_null() {
+            doc[kind] = json!([])
+        }
+        let items = doc[kind].as_array_mut().context("Invalid project")?;
+        for item in items.iter_mut() {
+            let id = item["id"].as_str().context("Missing id")?.to_owned();
+            b.resolve(item, &id, "", 0, true)?;
+        }
+        ensure!(list(&cmd[kind])?.len() <= 100, "Too many operations");
+        for raw in list(&cmd[kind])? {
+            fields(
+                raw,
+                if sketch {
+                    "key id name plane strokes constraints"
+                } else {
+                    "id name folder color xyz yaw shape features append repeat"
+                },
+            )?;
+            let prior = if raw.get("id").is_some() {
+                Some(
+                    items
+                        .iter()
+                        .position(|p| p["id"] == raw["id"])
+                        .context("Unknown project ID")?,
+                )
+            } else {
+                None
+            };
+            let repeat = raw
+                .get("repeat")
+                .map_or(Some(1), V::as_u64)
+                .context("Invalid repeat")? as usize;
+            ensure!(
+                (1..=100).contains(&repeat)
+                    && if prior.is_some() {
+                        repeat == 1
+                    } else {
+                        items.len() + repeat <= 100
+                    },
+                "Invalid repeat or project limit"
+            );
+            for i in 0..repeat {
+                let mut data = raw.clone();
+                let map = data.as_object_mut().unwrap();
+                map.remove("repeat");
+                map.remove("id");
+                map.remove("key");
+                let mut item = if let Some(pos) = prior {
+                    items[pos].clone()
+                } else if sketch {
+                    json!({"id":Uuid::new_v4(),"name":format!("Sketch {}",items.len()+1),"plane":{"label":"XY","origin":[0,0,0],"normal":[0,0,1]}})
+                } else {
+                    json!({"id":Uuid::new_v4(),"shape":null,"folder":"","color":"#7796aa","xyz":[0,0,0],"yaw":0})
+                };
+                let id = item["id"].as_str().context("id")?.to_owned();
+                if let Some(key) = raw.get("key") {
+                    let key = key.as_str().context("Invalid sketch key")?;
+                    ensure!(
+                        !key.is_empty()
+                            && !items.iter().any(|x| x["id"] == key)
+                            && refs.insert(key, id.clone()).is_none(),
+                        "Duplicate sketch key"
+                    );
+                }
+                if let Some(strokes) = data.get_mut("strokes") {
+                    let strokes = strokes.as_array_mut().context("Invalid strokes")?;
+                    ensure!(strokes.len() <= 1000, "Too many strokes");
+                    for s in strokes {
+                        let mut d = json!({"construction":false,"sides":6,"width":1,"sweep":90});
+                        merge(&mut d, s)?;
+                        *s = d;
+                    }
+                }
+                if item["mount"]["fixed"] == true {
+                    ensure!(
+                        data.get("xyz").is_none() && data.get("yaw").is_none(),
+                        "Fixed part"
+                    )
+                }
+                if item["shape"].is_object() && data["shape"].is_object() {
+                    merge(&mut item["shape"], &data["shape"])?;
+                    data["shape"] = item["shape"].clone();
+                }
+                if data.get("features").is_some() || data.get("append").is_some() {
+                    let mut fs = list(data.get("features").unwrap_or(&item["features"]))?.to_vec();
+                    fs.extend_from_slice(list(&data["append"])?);
+                    ensure!(fs.len() <= 32, "Too many features");
+                    for f in &mut fs {
+                        ensure!(f.is_object(), "Invalid feature");
+                        if f["axis"].is_null() {
+                            f["axis"] = json!(0)
+                        }
+                        if f["count"].is_null() {
+                            f["count"] = json!(2)
+                        }
+                        if f["value"].is_null() {
+                            if f["kind"] == "cut" && f["support"] == "through" {
+                                f["value"] = json!(-1)
+                            } else if matches!(
+                                f["kind"].as_str(),
+                                Some("mirror" | "loft" | "sweep")
+                            ) {
+                                f["value"] = json!(0)
+                            }
+                        }
+                        for k in ["sketch", "second"] {
+                            if let Some(uid) = f[k].as_str().and_then(|x| refs.get(x)) {
+                                f[k] = json!(uid)
+                            }
+                        }
+                    }
+                    data["features"] = V::Array(fs);
+                    data.as_object_mut().unwrap().remove("append");
+                }
+                if repeat > 1 {
+                    data["name"] = json!(format!(
+                        "{} {}",
+                        raw["name"].as_str().unwrap_or("Part"),
+                        i + 1
+                    ))
+                }
+                b.next.retain(|x| {
+                    if x["id"] != id {
+                        return true;
+                    }
+                    let mut keys = x["field"].as_str().unwrap_or("").split('.');
+                    let root = keys.next().unwrap_or("");
+                    if root == "shape" && raw["shape"].is_object() {
+                        return raw["shape"].get(keys.next().unwrap_or("")).is_none();
+                    }
+                    raw.get(root).is_none()
+                });
+                b.resolve(&mut data, &id, "", i, false)?;
+                b.touched.insert(id);
+                merge(&mut item, &data)?;
+                if let Some(pos) = prior {
+                    items[pos] = item
+                } else {
+                    items.push(item)
+                }
+            }
+        }
+    }
+    for sketch in doc["sketches"].as_array_mut().into_iter().flatten() {
+        unit_normal(&mut sketch["plane"]["normal"])?;
+    }
+    doc["parameters"] = V::Object(b.vars);
+    doc["bindings"] = V::Array(b.next);
+    let parts = list(&doc["parts"])?;
+    let expected = &cmd["expect"];
+    if !expected.is_null() {
+        fields(expected, "size count")?;
+    }
+    if let Some(count) = expected.get("count") {
+        ensure!(
+            count.as_u64() == Some(parts.len() as u64),
+            "Unexpected part count"
+        )
+    }
+    if let Some(size) = expected.get("size") {
+        ensure!(
+            list(size)?.len() == 3
+                && list(size)?
+                    .iter()
+                    .all(|x| x.as_f64().is_some_and(|v| v > 0.0)),
+            "Invalid expected size"
+        )
+    }
+    for p in parts {
+        let mut copies = 1u64;
+        for f in list(&p["features"])? {
+            if f["kind"] == "pattern" {
+                let n = f["count"].as_u64().context("Invalid count")?;
+                ensure!(
+                    (2..=64).contains(&n) && copies * n <= 1000,
+                    "Too many copies"
+                );
+                copies *= n;
+            }
+            for key in ["sketch", "second"] {
+                if let Some(r) = f.get(key) {
+                    ensure!(
+                        list(&doc["sketches"])?.iter().any(|s| s["id"] == *r),
+                        "Unknown sketch"
+                    );
+                    if b.touched.contains(r.as_str().context("Invalid reference")?) {
+                        b.touched.insert(p["id"].as_str().unwrap().into());
+                    }
+                }
+            }
+        }
+    }
+    let changed = parts
+        .iter()
+        .filter(|p| b.touched.contains(p["id"].as_str().unwrap_or("")))
+        .collect::<Vec<_>>();
+    let focus = &changed.first().context("No affected part")?["id"];
+    Ok(json!({"doc":doc,"focus":focus,"expected":expected["size"],"changed":changed.len()}))
+}
+
+fn legacy(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
+    match cmd["op"].as_str() {
+        Some("plate") => {
+            fields(cmd, "op name length width thickness diameter margin radius")?;
+            let dimension = |key: &str| {
+                cmd[key]
+                    .as_f64()
+                    .filter(|n| (0.001..=1e6).contains(n))
+                    .context("Invalid dimension")
+            };
+            let (l, w, t) = (
+                dimension("length")?,
+                dimension("width")?,
+                dimension("thickness")?,
+            );
+            let r = if cmd.get("radius").is_some() {
+                dimension("radius")?
+            } else {
+                0.
+            };
+            let half = l.min(w) / 2.;
+            ensure!(r < half, "Invalid radius");
+            let mut sketches = vec![];
+            let mut features = vec![];
+            let mut add = |x: f64, y: f64, d: f64| {
+                let hole = d > 0.;
+                let key = format!("profile{}", sketches.len());
+                let end = if hole { [x + d / 2., y] } else { [l, w] };
+                sketches.push(json!({"key":key,"plane":{"label":"XY","normal":[0,0,1],"origin":[0,0,if hole{t}else{0.}]},
+                    "strokes":[{"kind":if hole{"circle"}else{"rect"},"a":[x,y],"b":end}]}));
+                features.push(json!({"kind":if hole{"cut"}else{"extrude"},"value":if hole{-t}else{t},"support":if hole{"through"}else{"fixed"},"sketch":key}));
+            };
+            add(0., 0., 0.);
+            if cmd.get("diameter").is_some() || cmd.get("margin").is_some() {
+                let (m, d) = (dimension("margin")?, dimension("diameter")?);
+                ensure!(
+                    m > d / 2.
+                        && m + d / 2. < half
+                        && (m >= r || std::f64::consts::SQRT_2 * (r - m) + d / 2. < r),
+                    "Invalid hole clearance"
+                );
+                for x in [m, l - m] {
+                    for y in [m, w - m] {
+                        add(x, y, d)
+                    }
+                }
+            }
+            if r > 0. {
+                features.push(json!({"kind":"fillet","vertical":true,"value":r}));
+            }
+            Ok(
+                json!({"op":"program","sketches":sketches,"parts":[{"name":cmd["name"],"color":"#a6b0bb","features":features}]}),
+            )
+        }
+        Some("edit") => {
+            fields(cmd, "op changes name color dimensions")?;
+            let uid = selected.context("Select a part")?;
+            ensure!(contains(doc, uid), "Unknown part");
+            let p = list(&doc["parts"])?
+                .iter()
+                .find(|p| p["id"] == uid.to_string())
+                .unwrap();
+            let mut patch = json!({"id":uid});
+            for key in ["name", "color"] {
+                if let Some(v) = cmd.get(key) {
+                    patch[key] = v.clone();
+                }
+            }
+            if let Some(d) = cmd.get("dimensions") {
+                fields(d, "length width height radius")?;
+                for (key, n) in d.as_object().unwrap() {
+                    ensure!(
+                        p["shape"].get(key).is_some() && n.as_f64().is_some_and(|x| x > 0.),
+                        "Invalid shape dimension"
+                    );
+                }
+                patch["shape"] = d.clone();
+            }
+            if cmd.get("changes").is_some() {
+                let mut features = list(&p["features"])?.to_vec();
+                for c in list(&cmd["changes"])? {
+                    fields(c, "step count value")?;
+                    let i = c["step"]
+                        .as_u64()
+                        .and_then(|x| x.checked_sub(1))
+                        .context("Invalid step")?;
+                    let f = features.get_mut(i as usize).context("Unknown feature")?;
+                    if let Some(n) = c.get("count") {
+                        ensure!(f["kind"] == "pattern", "Not a pattern");
+                        f["count"] = n.clone();
+                    }
+                    if let Some(n) = c.get("value") {
+                        ensure!(
+                            n.is_number()
+                                && f["support"] != "through"
+                                && !matches!(f["kind"].as_str(), Some("mirror" | "loft" | "sweep")),
+                            "Invalid value"
+                        );
+                        f["value"] = n.clone();
+                    }
+                }
+                patch["features"] = V::Array(features);
+            }
+            Ok(json!({"op":"program","parts":[patch]}))
+        }
+        Some("error") => bail!("{}", cmd["message"].as_str().unwrap_or("CAD error")),
+        _ => bail!("Unsupported operation"),
+    }
+}
+pub(super) fn compile(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
+    ensure!(cmd.to_string().len() <= 512000, "Command too large");
+    let result = if cmd["op"] == "program" {
+        program(doc.clone(), cmd)?
+    } else {
+        program(doc.clone(), &legacy(doc, cmd, selected)?)?
+    };
+    validate(&result["doc"]).map_err(|_| anyhow::anyhow!("Invalid CAD project"))?;
+    ensure!(
+        result["doc"]["parts"] != doc["parts"] || result["doc"]["sketches"] != doc["sketches"],
+        "No geometry changes"
+    );
+    Ok(result)
+}

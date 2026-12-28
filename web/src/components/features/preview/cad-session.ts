@@ -1,0 +1,56 @@
+import {historySchema,projectSchema,type Project} from "@/lib/cad/mscad";
+import {previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
+
+type Action =
+  | {op:"compile";command:unknown;selected?:string}
+  | {op:"open"}
+  | {op:"select";selected?:string;face?:string}
+  | {op:"stage";proposal:CadReview}
+  | {op:"apply";token:string}
+  | {op:"cancel"|"redo"}
+  | {op:"undo";chatUndo?:boolean}
+  | {op:"change";doc:Project;selected?:string};
+
+async function request(id:string|null,file:PreviewFile,action:Action|{op:"intent";text:string;face:boolean}){
+  const response=await fetch("/api/cad/session",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({chat:id||null,project:file.path.split(":").at(-1),revision:file.sessionRevision,
+      ...action,...(action.op==="open"?{history:file.project}:{})})
+  });
+  if(response.status===409)throw Error("Phiên CAD đã thay đổi. Đóng và mở lại bản vẽ để đồng bộ.",{cause:"service"});
+  if(!response.ok)throw Error("Không cập nhật được phiên CAD ("+response.status+"). Kiểm tra phiên bản backend MutiS.",{cause:"service"});
+  return response.json();
+}
+
+export async function cadIntent(id:string,file:PreviewFile,text:string,face:boolean):Promise<{action:"chat"|"confirm"|"undo"|"redo"|"cancel"|"edit"|"context";context?:{pending:boolean;lastRequest?:string;selected?:string;face?:string}}>{
+  return request(id,file,{op:"intent",text,face});
+}
+
+export async function compileCad(id:string|null,file:PreviewFile|undefined,command:unknown,selected?:string){
+  if(!file?.sessionRevision)throw Error("Phiên CAD chưa sẵn sàng.",{cause:"service"});
+  const data=await request(id,file,{op:"compile",command,selected});
+  if(data.error)throw Error(data.error);
+  return {doc:projectSchema.parse(data.doc),part:{id:String(data.focus)},expected:data.expected??undefined,
+    summary:data.changed+" chi tiết thay đổi"};
+}
+
+export async function cadAction(id:string|null,path:string,action:Exclude<Action,{op:"compile"}>,expected?:PreviewFile){
+  const current=()=>previewStoreFor(id).getState().files.find(f=>f.path===path);
+  const file=current();
+  if(!file?.project || (expected && expected.sessionRevision!==file.sessionRevision) ||
+      (action.op!=="open" && !file.sessionRevision))throw Error("Phiên CAD chưa sẵn sàng hoặc đã đổi.");
+  const data=await request(id,file,action);
+  if(current()?.project!==file.project || current()?.sessionRevision!==file.sessionRevision)return;
+  const review:CadReview|undefined=data.pending?{...data.pending,doc:projectSchema.parse(data.pending.doc)}:undefined;
+  const patch:Partial<PreviewFile>={sessionRevision:data.revision,selectedId:data.selected??undefined,
+    faceNote:data.face??undefined,review};
+  if(action.op!=="select" && action.op!=="stage" && action.op!=="cancel"){
+    patch.project=historySchema.parse(data.history);
+    patch.cadDraft=action.op==="open" ? (review
+      ? {request:review.request,token:review.token,command:null,restored:review}
+      : data.history.current.parts.length || data.history.past.length || data.history.future.length ? undefined : file.cadDraft)
+      : undefined;
+  }
+  updateCadFile(id,path,patch);
+  return patch;
+}

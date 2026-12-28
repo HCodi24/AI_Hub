@@ -2,7 +2,7 @@ use crate::config::McpServerConfig;
 
 /// An installed CAD app is not a request to use it. Ignore names in project data.
 pub fn select_servers(servers: &mut Vec<McpServerConfig>, text: &str) {
-    let internal = text.trim_start().starts_with(crate::features::addons::cad::PREFIX)
+    let internal = crate::features::addons::cad::internal(text.trim_start())
         || text.trim_start().starts_with("Chỉ đề xuất lệnh MutiS CAD.");
     let requested = |name: &str| !internal && text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|word| word.eq_ignore_ascii_case(name));

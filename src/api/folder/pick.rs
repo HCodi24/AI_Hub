@@ -8,6 +8,8 @@ pub(crate) enum PickMode {
     Folder,
     Document,
     Model,
+    /// A model file, or the folder of a STEP assembly, from one dialog.
+    ModelOrFolder,
 }
 
 /// Native "choose folder" dialog on the machine running the app. `{"path": null}` when the user cancels.
@@ -47,6 +49,47 @@ pub(crate) async fn pick_model() -> ApiResult<Json<Value>> {
         StatusCode::NOT_IMPLEMENTED,
         "Chỉ hỗ trợ trên Windows",
     ))
+}
+
+/// Native dialog that opens a model file or a whole folder; `assembly` marks a folder.
+pub(crate) async fn pick_cad() -> ApiResult<Json<Value>> {
+    #[cfg(windows)]
+    {
+        let picked = tokio::task::spawn_blocking(|| pick_windows(PickMode::ModelOrFolder))
+            .await
+            .map_err(|_| model_dialog_error())?
+            .map_err(|_| model_dialog_error())?;
+        match picked {
+            Some(raw) => Ok(Json(resolve_picked_cad(Path::new(&raw))?)),
+            None => Ok(Json(json!({ "path": null }))),
+        }
+    }
+    #[cfg(not(windows))]
+    Err(ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "Chỉ hỗ trợ trên Windows",
+    ))
+}
+
+/// A name that does not exist is the dialog's placeholder: the user meant the folder it is showing.
+fn resolve_picked_cad(path: &Path) -> ApiResult<Value> {
+    let folder = match path.exists() {
+        true => Some(path).filter(|p| p.is_dir()),
+        false => path.parent().filter(|p| p.is_dir()),
+    };
+    let Some(folder) = folder else {
+        let (path, name) = validate_picked_model(path)?;
+        return Ok(json!({ "path": path, "name": name }));
+    };
+    let real = std::fs::canonicalize(folder)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Không mở được thư mục"))?;
+    let real = crate::core::text::strip_verbatim(real)
+        .to_string_lossy()
+        .into_owned();
+    let name = folder
+        .file_name()
+        .map_or_else(|| real.clone(), |n| n.to_string_lossy().into_owned());
+    Ok(json!({ "path": real, "name": name, "assembly": true }))
 }
 
 fn validate_picked_model(path: &Path) -> ApiResult<(String, String)> {
@@ -103,7 +146,10 @@ pub(crate) fn pick_windows(mode: PickMode) -> Result<Option<String>, ()> {
             },
             UI::{
                 HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
-                Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH},
+                Shell::{
+                    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOVALIDATE, FOS_PICKFOLDERS,
+                    SIGDN_FILESYSPATH,
+                },
                 WindowsAndMessaging::{
                     CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE,
                     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -130,6 +176,8 @@ pub(crate) fn pick_windows(mode: PickMode) -> Result<Option<String>, ()> {
     const SET_FILE_TYPES: usize = 4;
     const SET_OPTIONS: usize = 9;
     const GET_OPTIONS: usize = 10;
+    const SET_FILE_NAME: usize = 15;
+    const SET_TITLE: usize = 17;
     const GET_RESULT: usize = 20;
     // IShellItem inherits IUnknown; GetDisplayName is its fourth method.
     const GET_DISPLAY_NAME: usize = 5;
@@ -244,8 +292,27 @@ pub(crate) fn pick_windows(mode: PickMode) -> Result<Option<String>, ()> {
         let set_options: unsafe extern "system" fn(*mut c_void, u32) -> i32 =
             method(dialog.0, SET_OPTIONS);
         let flags = if mode == PickMode::Folder { FOS_PICKFOLDERS } else { 0 };
-        if set_options(dialog.0, options | flags | FOS_FORCEFILESYSTEM) < 0 {
+        let mut options = options | flags | FOS_FORCEFILESYSTEM;
+        // shortcut: Windows has no file-or-folder dialog. A placeholder name lets "Open" accept the
+        // shown folder; add an IFileDialogCustomize button if users miss that.
+        if mode == PickMode::ModelOrFolder {
+            options = options & !FOS_FILEMUSTEXIST | FOS_NOVALIDATE;
+        }
+        if set_options(dialog.0, options) < 0 {
             return Err(());
+        }
+        if mode == PickMode::ModelOrFolder {
+            let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+            for (index, text) in [
+                (SET_FILE_NAME, "(cả thư mục này)"),
+                (SET_TITLE, "Chọn file mô hình, hoặc vào thư mục cụm STEP rồi bấm Open"),
+            ] {
+                let set_text: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
+                    method(dialog.0, index);
+                if set_text(dialog.0, wide(text).as_ptr()) < 0 {
+                    return Err(());
+                }
+            }
         }
         if mode != PickMode::Folder {
             // COMDLG_FILTERSPEC: a label and a pattern, both NUL-terminated UTF-16.
@@ -258,7 +325,7 @@ pub(crate) fn pick_windows(mode: PickMode) -> Result<Option<String>, ()> {
                     (wide("PDF (*.pdf)"), wide("*.pdf")),
                     (wide("Word (*.docx)"), wide("*.docx")),
                 ],
-                PickMode::Model => vec![
+                PickMode::Model | PickMode::ModelOrFolder => vec![
                     (
                         wide("Mô hình 3D (*.step;*.stp;*.iges;*.igs;*.stl;*.glb;*.obj)"),
                         wide("*.step;*.stp;*.iges;*.igs;*.stl;*.glb;*.obj"),
@@ -321,7 +388,7 @@ pub(crate) fn pick_windows(mode: PickMode) -> Result<Option<String>, ()> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_picked_model;
+    use super::{resolve_picked_cad, validate_picked_model};
 
     #[test]
     fn validates_picked_model_paths() {
@@ -338,6 +405,14 @@ mod tests {
         assert!(validate_picked_model(&txt).is_err());
         assert!(validate_picked_model(&dir).is_err());
         assert!(validate_picked_model(&dir.join("missing.stl")).is_err());
+
+        assert!(resolve_picked_cad(&step).unwrap()["assembly"].is_null());
+        assert!(resolve_picked_cad(&txt).is_err());
+        for whole in [dir.clone(), dir.join("(cả thư mục này)")] {
+            let picked = resolve_picked_cad(&whole).unwrap();
+            assert_eq!(picked["assembly"], true);
+            assert_eq!(picked["name"], dir.file_name().unwrap().to_str().unwrap());
+        }
 
         std::fs::remove_dir_all(dir).unwrap();
     }

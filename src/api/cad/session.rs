@@ -1,0 +1,408 @@
+mod compiler;
+mod expression;
+#[cfg(test)]
+mod tests;
+use super::{AppState, Json, State, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, StatusCode>;
+const BAD: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+const STALE: StatusCode = StatusCode::CONFLICT;
+const IO: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct History {
+    past: Vec<Value>,
+    current: Value,
+    future: Vec<Value>,
+}
+impl History {
+    fn commit(&mut self, doc: Value) {
+        self.past.push(std::mem::replace(&mut self.current, doc));
+        if self.past.len() > 20 {
+            self.past.remove(0);
+        }
+        self.future.clear();
+    }
+    fn step(&mut self, redo: bool) -> Result<()> {
+        if redo {
+            if self.future.is_empty() {
+                return Err(STALE);
+            }
+            let rest = self.future.split_off(1);
+            let next = self.future.remove(0);
+            self.commit(next);
+            self.future = rest;
+        } else {
+            let prev = self.past.pop().ok_or(STALE)?;
+            self.future
+                .insert(0, std::mem::replace(&mut self.current, prev));
+            self.future.truncate(20);
+        }
+        Ok(())
+    }
+}
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Proposal {
+    token: Uuid,
+    doc: Value,
+    focus: Uuid,
+    request: String,
+}
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Session {
+    revision: Uuid,
+    history: History,
+    selected: Option<Uuid>,
+    face: Option<String>,
+    pending: Option<Proposal>,
+    applied: bool,
+    #[serde(default)]
+    last_request: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub(crate) enum Action {
+    Compile {
+        command: Value,
+        selected: Option<Uuid>,
+    },
+    Intent {
+        text: String,
+        face: bool,
+    },
+    Open {
+        history: History,
+    },
+    Select {
+        selected: Option<Uuid>,
+        face: Option<String>,
+    },
+    Stage {
+        proposal: Proposal,
+    },
+    Apply {
+        token: Uuid,
+    },
+    Cancel,
+    Change {
+        doc: Value,
+        selected: Option<Uuid>,
+    },
+    Undo {
+        #[serde(default, rename = "chatUndo")]
+        chat: bool,
+    },
+    Redo,
+}
+#[derive(Deserialize)]
+pub(crate) struct Input {
+    chat: Option<Uuid>,
+    project: Uuid,
+    revision: Option<Uuid>,
+    #[serde(flatten)]
+    action: Action,
+}
+fn intent(text: &str, face: bool) -> &'static str {
+    let s = crate::features::addons::cad::normalize(text);
+    let has = |terms: &str| {
+        terms
+            .split('|')
+            .any(|term| s.contains(&format!(" {term} ")))
+    };
+    if text.starts_with('/') || has("soma|solidcraft|logo|tranh|code|website|loi|tep|file|van ban|bai viet|font|css|giao dien|hinh anh|anh chup"){return "chat"}
+    if text.contains('?') {
+        return "context";
+    }
+    let words = s.trim();
+    let words = ["ok ", "oke ", "okay ", "dong y "]
+        .iter()
+        .find_map(|lead| words.strip_prefix(lead))
+        .unwrap_or(words);
+    match words.strip_suffix(" di").unwrap_or(words) {
+        "bo de xuat" | "huy de xuat" => return "cancel",
+        _ => {}
+    }
+    match words {
+        "hoan tac" | "hoan tac cad" | "undo" => return "undo",
+        "lam lai cad" | "redo" => return "redo",
+        "lam tiep" | "tiep tuc" | "ve tiep" | "sua lai" | "lam lai" => return "edit",
+        _ => {}
+    }
+    if ["", " di", " luon", " de xuat", " ban ve"]
+        .iter()
+        .any(|suffix| {
+            matches!(
+                words.strip_suffix(suffix),
+                Some(
+                    "thuc hien"
+                        | "ap dung"
+                        | "lam"
+                        | "dong y"
+                        | "xac nhan"
+                        | "ok"
+                        | "oke"
+                        | "apply"
+                        | "go ahead"
+                )
+            )
+        })
+    {
+        return "confirm";
+    }
+    if has("duc|khoan|cat|bo|vat|tang|giam|doi|sua|them|bot|xoa|xoay|di chuyen|keo dai|thu nho|phong to|lam day|lam mong|resize")
+        && (face || has("mm|cm|do|lo|mat|canh|goc|mau|chieu|duong kinh|ban kinh|do day|chi tiet|thanh ly|chan ban|kich thuoc|khoi|tam nay")
+        || words.split_whitespace().any(|w|["mm","cm"].iter().any(|u|w.strip_suffix(u).is_some_and(|n| n.parse::<f64>().is_ok())))){
+        return "edit"
+    }
+    "context"
+}
+
+fn validate(doc: &Value) -> Result<()> {
+    if !doc["name"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty() && s.chars().count() <= 80)
+    {
+        return Err(BAD);
+    }
+    for key in ["parts", "sketches"] {
+        if key == "sketches" && doc.get(key).is_none() {
+            continue;
+        }
+        let items = doc[key].as_array().ok_or(BAD)?;
+        let mut ids = std::collections::HashSet::new();
+        if items.len() > 100 {
+            return Err(BAD);
+        }
+        for item in items {
+            if !ids.insert(Uuid::parse_str(item["id"].as_str().ok_or(BAD)?).map_err(|_| BAD)?) {
+                return Err(BAD);
+            }
+            if key == "parts"
+                && (!item["name"].is_string()
+                    || !item["xyz"]
+                        .as_array()
+                        .is_some_and(|a| a.len() == 3 && a.iter().all(Value::is_number))
+                    || item["features"].as_array().is_some_and(|a| a.len() > 32))
+            {
+                return Err(BAD);
+            }
+        }
+    }
+    Ok(())
+}
+fn contains(doc: &Value, id: Uuid) -> bool {
+    let id = id.to_string();
+    doc["parts"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|p| p["id"] == id))
+}
+impl Session {
+    fn mutate(&mut self, action: Action) -> Result<()> {
+        match action {
+            Action::Stage { proposal } => {
+                validate(&proposal.doc)?;
+                if !contains(&proposal.doc, proposal.focus) || proposal.request.len() > 192000 {
+                    return Err(BAD);
+                }
+                self.pending = Some(proposal);
+            }
+            Action::Cancel => {
+                self.pending = None;
+                self.face = None;
+                self.selected = self
+                    .selected
+                    .filter(|id| contains(&self.history.current, *id));
+            }
+            Action::Select { selected, face } => {
+                if selected.is_some_and(|id| {
+                    !contains(
+                        self.pending
+                            .as_ref()
+                            .map_or(&self.history.current, |p| &p.doc),
+                        id,
+                    )
+                }) || face.as_ref().is_some_and(|s| s.len() > 48000)
+                {
+                    return Err(BAD);
+                }
+                self.selected = selected;
+                self.face = face;
+            }
+            Action::Apply { token } => {
+                let p = self
+                    .pending
+                    .take()
+                    .filter(|p| p.token == token)
+                    .ok_or(STALE)?;
+                self.last_request = Some(p.request);
+                self.history.commit(p.doc);
+                self.selected = Some(p.focus);
+                self.face = None;
+                self.applied = true;
+            }
+            Action::Change { doc, selected } => {
+                if self.pending.is_some() {
+                    return Err(STALE);
+                }
+                validate(&doc)?;
+                if selected.is_some_and(|id| !contains(&doc, id)) {
+                    return Err(BAD);
+                }
+                self.history.commit(doc);
+                self.selected = selected;
+                self.face = None;
+                self.last_request = None;
+                self.applied = false;
+            }
+            Action::Undo { .. } | Action::Redo => {
+                if self.pending.is_some()
+                    || (matches!(action, Action::Undo { chat: true }) && !self.applied)
+                {
+                    return Err(STALE);
+                }
+                self.history.step(matches!(action, Action::Redo))?;
+                self.face = None;
+                self.selected = None;
+                self.last_request = None;
+                self.applied = false;
+            }
+            _ => return Err(BAD),
+        }
+        self.revision = Uuid::new_v4();
+        Ok(())
+    }
+}
+
+fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
+    // Serialize read/compare/replace, including two tabs submitting the same revision.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().map_err(|_| IO)?;
+    let dir = root.join("cad-sessions").join(
+        input
+            .chat
+            .map_or_else(|| "local".into(), |id| id.to_string()),
+    );
+    let path = dir.join(format!("{}.json", input.project));
+    let existing = match std::fs::read(&path) {
+        Ok(data) => Some(serde_json::from_slice::<Session>(&data).map_err(|_| IO)?),
+        // An unsent chat acquires its UUID on the first message. Adopt that
+        // draft only with its exact revision, never on an unrelated open.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && input.chat.is_some()
+                && input.revision.is_some()
+                && !matches!(input.action, Action::Open { .. }) =>
+        {
+            let local = root
+                .join("cad-sessions")
+                .join("local")
+                .join(format!("{}.json", input.project));
+            match std::fs::read(local) {
+                Ok(data) => Some(serde_json::from_slice(&data).map_err(|_| IO)?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err(IO),
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(IO),
+    };
+    let session = match input.action {
+        Action::Compile { command, selected } => {
+            let session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if input.revision != Some(session.revision) {
+                return Err(STALE);
+            }
+            let doc = session
+                .pending
+                .as_ref()
+                .map_or(&session.history.current, |p| &p.doc);
+            return Ok(
+                compiler::compile(doc, &command, selected.or(session.selected))
+                    .unwrap_or_else(|e| json!({"error":e.to_string()})),
+            );
+        }
+        Action::Intent { text, face } => {
+            let session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if input.revision != Some(session.revision) {
+                return Err(STALE);
+            }
+            let pending = session.pending.as_ref();
+            let doc = pending.map_or(&session.history.current, |p| &p.doc);
+            let request = pending
+                .map(|p| &p.request)
+                .or(session.last_request.as_ref());
+            let mut action = intent(&text, face);
+            if action == "context"
+                && pending.is_none()
+                && !face
+                && doc["parts"].as_array().is_none_or(Vec::is_empty)
+            {
+                action = "chat"
+            }
+            return Ok(json!({"action":action, "context":{
+                "revision":session.revision,"pending":pending.is_some(),
+                "lastRequest":request.map(|s|s.split("Preview selection ").next().unwrap_or("").chars().take(800).collect::<String>()),
+                "selected":session.selected.or_else(||pending.map(|p|p.focus)),
+                "face":session.face
+            }}));
+        }
+        Action::Open { history } => {
+            if let Some(existing) = existing {
+                return serde_json::to_value(existing).map_err(|_| IO);
+            }
+            if history.past.len() > 20 || history.future.len() > 20 {
+                return Err(BAD);
+            }
+            for doc in history
+                .past
+                .iter()
+                .chain(&history.future)
+                .chain([&history.current])
+            {
+                validate(doc)?;
+            }
+            Session {
+                revision: Uuid::new_v4(),
+                history,
+                selected: None,
+                face: None,
+                pending: None,
+                applied: false,
+                last_request: None,
+            }
+        }
+        action => {
+            let mut session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if Some(session.revision) != input.revision {
+                return Err(STALE);
+            }
+            session.mutate(action)?;
+            session
+        }
+    };
+    let data = serde_json::to_vec(&session).map_err(|_| IO)?;
+    if data.len() > 16 * 1024 * 1024 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    std::fs::create_dir_all(&dir).map_err(|_| IO)?;
+    crate::core::fs::write_atomic(&path, &data, true).map_err(|_| IO)?;
+    serde_json::to_value(session).map_err(|_| IO)
+}
+pub(crate) async fn handle(
+    State(state): State<AppState>,
+    Json(input): Json<Input>,
+) -> Result<Json<Value>> {
+    if let Action::Intent { text, face } = &input.action {
+        if input.revision.is_none() || intent(text, *face) == "chat" {
+            return Ok(Json(json!({"action":intent(text,*face)})));
+        }
+    }
+    let root = crate::core::paths::data_dir(&state.config_path).map_err(|_| IO)?;
+    tokio::task::spawn_blocking(move || transact(&root, input))
+        .await
+        .map_err(|_| IO)?
+        .map(Json)
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculate,compileProgram,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
+import {calculate,canRepair,compileProgram,repairProgram,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
 import {cadPayload,cadPrompt,canApplyCad} from "../src/lib/cad/ai-cad.ts";
 import {start,change,projectSchema,serialize,deserialize,buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
@@ -57,6 +57,25 @@ test("one repair keeps the initial target even if omitted",async()=>{
   assert.equal(calls,2);
   const fixed=await reviewProgram(async feedback=>feedback?chair:{...chair,parts:chair.parts.slice(1)},async x=>compile(x));
   assert.equal(fixed.doc.parts.length,19);
+});
+test("a repair is asked only for faults in the program and keeps the original target",async()=>{
+  assert.ok(canRepair(chair,Error("Invalid plane normal")));
+  for(const [command,e] of [[chair,new TypeError("Failed to fetch")],[chair,Error("busy",{cause:"service"})],
+    [chair,new DOMException("stop","AbortError")],[{op:"error"},Error("x")],[{op:"edit"},Error("x")],[null,Error("x")]])
+    assert.ok(!canRepair(command,e));
+  let asked="";
+  const fixed=await repairProgram(async text=>{asked=text;return {...chair,expect:{size:[1,1,1],count:1}};},chair,Error("Đo được 460"));
+  assert.match(asked,/^Repair the entire previous program.*Đo được 460/);
+  assert.deepEqual(fixed.expect,chair.expect);
+  await assert.rejects(repairProgram(async()=>({op:"error",message:"no"}),chair,Error("x")));
+});
+test("build service faults are marked, rejected geometry is not",async t=>{
+  let status;
+  t.mock.method(globalThis,"fetch",async()=>new Response(null,{status}));
+  for(const [code,cause] of [[503,"service"],[501,"service"],[400,undefined],[422,undefined]]){
+    status=code;
+    await assert.rejects(buildSolid(doc.parts[0],new AbortController().signal),e=>e.cause===cause);
+  }
 });
 test("native chair, archive, four primitives and twelve features",{skip:!process.env.MUTIS_CAD_TEST_URL},async t=>{
   const native=globalThis.fetch;

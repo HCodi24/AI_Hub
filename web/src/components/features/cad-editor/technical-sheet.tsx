@@ -4,6 +4,7 @@ import {projections,dxf,pageFor,pdfFromJpeg,type Page} from "@/lib/cad/technical
 import type {Project} from "@/lib/cad/mscad";
 import type {BuiltPart} from "./project-pane";
 import {downloadFile} from "./assembly-tools";
+import {SaveNameButton} from "./save-name-button";
 import styles from "./project-pane.module.css";
 
 type Sheet=NonNullable<Project["sheet"]>;
@@ -53,8 +54,8 @@ export function TechnicalSheet({doc,items,save,close}:{doc:Project;items:BuiltPa
       }}>Cắt giữa</Button>}
       <label><input type="checkbox" checked={draft.dimensions} onChange={e=>set({...draft,dimensions:e.target.checked})}/>Kích thước bao</label>
       <Button onClick={()=>save(draft)}>Lưu khung và mặt cắt</Button>
-      {page && <><Button onClick={()=>exportPdf(page,doc.name)}>PDF</Button>
-        <Button onClick={()=>downloadFile(doc.name+".dxf",dxf(page),"application/dxf")}>DXF A4</Button></>}
+      {page && <><SaveNameButton label="PDF" initial={draft.title} save={name=>exportPdf(page,name)}/>
+        <SaveNameButton label="DXF A4" initial={draft.title} save={name=>downloadFile(name+".dxf",dxf(page),"application/dxf")}/></>}
     </div></div>
     {page?<div className={styles.sheet}>
       <svg viewBox="0 0 297 210" role="img" aria-label="Bản vẽ kỹ thuật A4">

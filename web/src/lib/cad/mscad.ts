@@ -65,7 +65,7 @@ export const projectSchema = z.object({
   (!p.sketches || new Set(p.sketches.map(s=>s.id)).size === p.sketches.length));
 export type Part = z.infer<typeof partSchema>;
 export type Project = z.infer<typeof projectSchema>;
-const historySchema = z.object({
+export const historySchema = z.object({
   past: z.array(projectSchema).max(20), current: projectSchema, future: z.array(projectSchema).max(20),
 }).strict();
 export type History = z.infer<typeof historySchema>;
@@ -166,10 +166,11 @@ export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketc
   });
   if (!response.ok) throw Error([404,405,501].includes(response.status) ? "Cần backend MutiS có OCCT Native." :
     response.status===400 ? "Kiểm tra thông số, thứ tự lệnh và phiên bản backend." :
-    "Không dựng được " + part.name + ". Kiểm tra biên kín, hướng đùn, giao nhau và kích thước.");
+    "Không dựng được " + part.name + ". Kiểm tra biên kín, hướng đùn, giao nhau và kích thước.",
+    [400,422].includes(response.status) ? undefined : { cause: "service" });
   const n = Number(response.headers.get("x-step-size"));
   const bytes = await response.arrayBuffer();
-  if (!Number.isSafeInteger(n) || n <= 0 || n >= bytes.byteLength) throw Error("Dữ liệu hình học không hợp lệ.");
+  if (!Number.isSafeInteger(n) || n <= 0 || n >= bytes.byteLength) throw Error("Dữ liệu hình học không hợp lệ.", { cause: "service" });
   const volume=Number(response.headers.get("x-volume-mm3"));
   return { step: bytes.slice(0,n), packet: bytes.slice(n),volume:volume>0?volume:undefined };
 }

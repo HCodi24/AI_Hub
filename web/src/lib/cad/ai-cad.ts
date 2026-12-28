@@ -30,10 +30,10 @@ export function nativeCadRequest(text:string,attachments:readonly {mime:string}[
   return standardPart.test(s) || /\b(cad|mscad|3d|ghe|ban go|ban an|ban lam viec|tu go|tam inox|mat bich|truc|banh rang|khoi hop|hinh tru|ong thep|khung thep|mm|cum lap rap|ban le|chi tiet co khi|cum truc|tam thep|tam nhom|gia do|khoi tru|hop so|dong co)\b|\dmm\b/.test(s);
 }
 
-export function cadPrompt(doc:Project,selected:Part|undefined,request:string,token:string,hasReferenceImage=false) {
-  const context={...doc,selected:selected?.id,sketches:doc.sketches?.map(s=>({...s,outline:undefined}))};
+export function cadPrompt(doc:Project,selected:Part|undefined,request:string,token:string,hasReferenceImage=false,faceNote?:string,session?:{pending:boolean;lastRequest?:string|null}) {
+  const context={...doc,session,selected:selected?.id,faceNote,sketches:doc.sketches?.map(s=>({...s,outline:undefined}))};
   const prompt=[
-    "Propose MutiS CAD commands only. Do not run tools or edit files. In the user's language, describe the proposal, key dimensions and structure or changes in 1–2 sentences. Never claim to have measured, saved or applied it. Then output CAD_"+token+" on its own line and one JSON object on the next line. No code fences. Use mm.",
+    (session?"MutiS CAD conversation. Only for modeling requests, follow this protocol.":"Propose MutiS CAD commands only.")+" Do not run tools or edit files. In the user's language, state in 1–2 sentences what this command creates or changes, with key dimensions. Do not call it a proposal or ask for confirmation: the app saves it once it builds. Never claim to have measured, saved or applied it. Then output CAD_"+token+" on its own line and one JSON object on the next line. No code fences. Use mm.",
     'XY plate with four optional through holes and optional corner rounds: {"op":"plate","name":"Stainless plate","length":500,"width":300,"thickness":5,"diameter":10,"margin":20,"radius":15}. Omit diameter and margin for no holes, radius for square corners. Measure margin to hole centers.',
     'Edit selection: {"op":"edit","changes":[{"step":1,"value":30}],"color":"#aaaaaa","name":"New name","dimensions":{"height":30}}. Send changed fields only. step indexes features from 1. Use count for patterns and dimensions only for the base shape.',
     'For assemblies like chairs, choose reasonable missing dimensions and use program. Two legs: {"op":"program","parameters":{"H":420},"parts":[{"name":"Leg","repeat":2,"xyz":["=i*390",0,0],"shape":{"kind":"box","length":40,"width":40,"height":"=H"},"features":[{"kind":"fillet","value":3}]}],"expect":{"size":[430,40,420],"count":2}}. Include expect when known: overall XYZ size and total part count after edits.',
@@ -53,8 +53,9 @@ export function cadPrompt(doc:Project,selected:Part|undefined,request:string,tok
 export function cadChatText(text:string,user:boolean,streaming:boolean){
   if(user){
     // Keep previously saved conversations readable.
-    const legacy=!text.includes("Propose MutiS CAD commands only.");
-    const prompt=legacy?"Chỉ đề xuất lệnh MutiS CAD.":"Propose MutiS CAD commands only.";
+    const current=text.includes("MutiS CAD conversation.")?"MutiS CAD conversation.":"Propose MutiS CAD commands only.";
+    const legacy=!text.includes(current);
+    const prompt=legacy?"Chỉ đề xuất lệnh MutiS CAD.":current;
     const start=text.indexOf(prompt);
     const label=legacy?"\nYêu cầu: ":"\nRequest: ";
     const request=text.indexOf(label,start);
@@ -94,8 +95,12 @@ export function cadChatText(text:string,user:boolean,streaming:boolean){
 
 const cadMarker=/^[ \t]*CAD_([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\r?$/im;
 
+export function cadToken(reply:string){
+  return cadMarker.exec(reply)?.[1];
+}
+
 export function replayCad(reply:string){
-  const token=cadMarker.exec(reply)?.[1];
+  const token=cadToken(reply);
   if(!token)return;
   try{
     const data=cadPayload(reply,token);
@@ -108,6 +113,12 @@ export function replayCad(reply:string){
   }catch{ /* Incomplete replies cannot be reopened. */ }
 }
 
+export function optionalCadPayload(reply:string,token:string){
+  if(!reply.split(/\r?\n/).some(line=>line.trim()==="CAD_"+token))return;
+  const command=cadPayload(reply,token);
+  if(!command || typeof command!=="object" || !("op" in command))throw Error("Lệnh CAD không hợp lệ.");
+  return command.op==="error"?undefined:command;
+}
 export function cadPayload(reply:string,token:string) {
   const raw=reply.replaceAll("\r","").split("CAD_"+token+"\n")[1]?.trim().replace(/^```(?:json)?\s*/,"").split(/\n(?:```|<memory>)/)[0];
   if(!raw) throw Error("Không nhận được lệnh CAD của lượt này.");

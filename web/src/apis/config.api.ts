@@ -38,4 +38,14 @@ export const configApi = {
     if (!parsed.path) return null;
     return { path: parsed.path, name: parsed.name || parsed.path.split(/[\\/]/).pop() || parsed.path };
   },
+  /** One native dialog for a model file or a STEP assembly folder; resolves to null when cancelled. */
+  async pickCad() {
+    const data = await (await http.request("/pick-cad", { method: "POST" })).json();
+    const parsed = parseResponse(
+      z.object({ path: z.string().nullable(), name: z.string().optional(), assembly: z.boolean().optional() }),
+      data,
+    );
+    if (!parsed.path) return null;
+    return { path: parsed.path, name: parsed.name || parsed.path, assembly: parsed.assembly };
+  },
 };

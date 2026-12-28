@@ -1,0 +1,232 @@
+use super::*;
+#[test]
+fn follow_up() {
+    for (text, expected) in [
+        ("Thực hiện đi!", "confirm"),
+        ("OK", "confirm"),
+        ("Đồng ý", "confirm"),
+        ("oke thực hiện đi", "confirm"),
+        ("Ok, áp dụng", "confirm"),
+        ("ok hoàn tác", "undo"),
+        ("bỏ đề xuất", "cancel"),
+        ("Hủy đề xuất đi!", "cancel"),
+        ("bỏ đề xuất các lỗ 5mm", "edit"),
+        ("oke nhưng không thực hiện", "context"),
+        ("ok tăng thêm 5mm", "edit"),
+        ("Tăng lên 20 lỗ", "edit"),
+        ("ở thành này đục các lỗ tam giác thành mảng", "edit"),
+        ("tăng thêm 5mm", "edit"),
+        ("làm tiếp", "edit"),
+        ("hoàn tác", "undo"),
+        ("redo", "redo"),
+        ("không thực hiện đi", "context"),
+        ("đổi màu giao diện", "chat"),
+        ("sửa lỗi 123", "chat"),
+        ("tăng thêm 5 mm bằng Soma", "chat"),
+        ("vì sao?", "context"),
+    ] {
+        assert_eq!(intent(text, false), expected, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn cad_session_api() {
+    let root = std::env::temp_dir().join(format!("qa-cad-{}", Uuid::new_v4()));
+    let state = AppState::new(
+        crate::config::Config::seeded(),
+        root.join("config.json"),
+        root.join("chats"),
+        None,
+        0,
+    );
+    let chat = Uuid::new_v4();
+    let project = Uuid::new_v4();
+    let part = Uuid::new_v4();
+    let token = Uuid::new_v4();
+    let call = |mut body: Value| {
+        let state = state.clone();
+        body["project"] = json!(project);
+        if body.get("chat").is_none() {
+            body["chat"] = json!(chat);
+        }
+        async move {
+            use axum::{
+                body::{to_bytes, Body},
+                handler::Handler,
+                http::Request,
+            };
+            let request = Request::post("/api/cad/session")
+                .header("Content-Type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = handle.call(request, state).await;
+            if response.status() != StatusCode::OK {
+                return Err(response.status());
+            }
+            let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
+                .await
+                .unwrap();
+            Ok(serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+    let empty = json!({"name":"QA","parts":[]});
+    let open = json!({"op":"open","history":{"current":empty,"past":[],"future":[]}});
+    let initial = call(open.clone()).await.unwrap();
+    assert_eq!(
+        call(json!({"op":"intent","text":"thực hiện đi","face":false}))
+            .await
+            .unwrap()["action"],
+        "confirm"
+    );
+    assert_eq!(call(json!({"op":"unknown"})).await, Err(BAD));
+    let doc = json!({"name":"QA","parts":[{"id":part,"name":"Plate","xyz":[0,0,0],"folder":"","color":"#123456","yaw":0,"shape":{"kind":"box","length":10,"width":10,"height":5}}]});
+    let stage = json!({"op":"stage","revision":initial["revision"],"proposal":{"token":token,"focus":part,"doc":doc,"request":"test"}});
+    let staged = call(stage.clone()).await.unwrap();
+    assert_eq!(call(stage.clone()).await, Err(STALE));
+    assert_eq!(call(open.clone()).await.unwrap(), staged);
+    let select = call(
+        json!({"op":"select","revision":staged["revision"],"selected":part,"face":"STEP #12"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(select["face"], "STEP #12");
+    let edit=call(json!({"op":"compile","revision":select["revision"],"command":{"op":"edit","dimensions":{"height":12}}})).await.unwrap();
+    assert_eq!(edit["doc"]["parts"][0]["shape"]["height"], 12);
+    assert_eq!(edit["focus"], part.to_string());
+    assert_eq!(call(open.clone()).await.unwrap(), select);
+    assert_eq!(
+        call(json!({"op":"compile","revision":staged["revision"],"command":{"op":"edit"}})).await,
+        Err(STALE)
+    );
+    for text in [
+        "tôi muốn nó tròn quanh ly và xếp gần với nhau",
+        "vẽ cho tôi đi",
+        "ly chứa được bao nhiêu nước?",
+    ] {
+        let reply =
+            call(json!({"op":"intent","revision":select["revision"],"text":text,"face":false}))
+                .await
+                .unwrap();
+        assert_eq!(reply["action"], "context");
+        assert_eq!(reply["context"]["face"], "STEP #12");
+        assert_eq!(reply["context"]["lastRequest"], "test");
+        assert_eq!(reply["context"]["pending"], true);
+    }
+    let apply = json!({"op":"apply","revision":select["revision"],"token":token});
+    let mut wrong = apply.clone();
+    wrong["token"] = json!(Uuid::new_v4());
+    assert_eq!(call(wrong).await, Err(STALE));
+    let mut other = apply.clone();
+    other["chat"] = json!(Uuid::new_v4());
+    assert_eq!(call(other).await, Err(StatusCode::NOT_FOUND));
+    let (a, b) = tokio::join!(call(apply.clone()), call(apply));
+    assert_ne!(a.is_ok(), b.is_ok());
+    let applied = a.or(b).unwrap();
+    assert_eq!(applied["history"]["current"], doc);
+    assert!(applied["pending"].is_null() && applied["face"].is_null());
+    let undo = call(json!({"op":"undo","chatUndo":true,"revision":applied["revision"]}))
+        .await
+        .unwrap();
+    assert_eq!(undo["history"]["current"], empty);
+    let redo = call(json!({"op":"redo","revision":undo["revision"]}))
+        .await
+        .unwrap();
+    assert_eq!(redo["history"]["current"], doc);
+    assert_eq!(
+        call(json!({"op":"change","revision":redo["revision"],"doc":{}})).await,
+        Err(BAD)
+    );
+    assert_eq!(call(open.clone()).await.unwrap(), redo);
+    let mut next = stage.clone();
+    next["revision"] = redo["revision"].clone();
+    let proposal = call(next).await.unwrap();
+    let cancelled = call(json!({"op":"cancel","revision":proposal["revision"]}))
+        .await
+        .unwrap();
+    assert!(cancelled["pending"].is_null());
+    assert_eq!(
+        call(json!({"op":"apply","token":token,"revision":cancelled["revision"]})).await,
+        Err(STALE)
+    );
+    let mut local = open;
+    local["chat"] = Value::Null;
+    let draft = call(local).await.unwrap();
+    let adopted=call(json!({"op":"change","chat":Uuid::new_v4(),"revision":draft["revision"],"doc":doc,"selected":part})).await.unwrap();
+    assert_eq!(adopted["selected"], part.to_string());
+    assert_eq!(adopted["history"]["past"][0], empty);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn history_trims_and_discards_redo_on_branch() {
+    let mut history = History {
+        past: vec![],
+        current: json!(0),
+        future: vec![],
+    };
+    for i in 1..=25 {
+        history.commit(json!(i));
+    }
+    assert_eq!(history.past.len(), 20);
+    for _ in 0..20 {
+        history.step(false).unwrap();
+    }
+    assert_eq!(history.current, 5);
+    assert_eq!(history.step(false), Err(STALE));
+    history.step(true).unwrap();
+    assert_eq!(history.current, 6);
+    history.commit(json!(42));
+    assert_eq!(history.step(true), Err(STALE));
+}
+
+#[test]
+fn cad_compiler_checks_limits_and_rebuilds() {
+    let empty = json!({"name":"QA","parts":[]});
+    let create = json!({"op":"program","parameters":{"H":110},"parts":[{"name":"Cup","repeat":2,
+        "shape":{"kind":"cylinder","radius":42,"height":"=H"},"xyz":["=i*(H+5)",0,0]}],"expect":{"count":2}});
+    let mut doc = compiler::compile(&empty, &create, None).unwrap()["doc"].clone();
+    assert_eq!(doc["parts"][1]["xyz"][0], 115);
+    doc["parts"][0]["shape"]["height"] = json!(100);
+    let changed =
+        compiler::compile(&doc, &json!({"op":"program","parameters":{"H":120}}), None).unwrap();
+    assert_eq!(changed["doc"]["parts"][0]["shape"]["height"], 100);
+    assert_eq!(changed["doc"]["parts"][1]["shape"]["height"], 120);
+    assert_eq!(changed["doc"]["parts"][1]["xyz"][0], 125);
+    for expr in ["=1/0", "=H.x", "=alert(1)", "=undefined", "=10000001"] {
+        let mut invalid = create.clone();
+        invalid["parts"][0]["shape"]["height"] = json!(expr);
+        assert!(compiler::compile(&empty, &invalid, None).is_err());
+    }
+    let mut invalid = create;
+    invalid["parts"][0]["repeat"] = json!(101);
+    assert!(compiler::compile(&empty, &invalid, None).is_err());
+    let plate=compiler::compile(&empty,&json!({"op":"plate","name":"Plate","length":500,"width":300,"thickness":5,"margin":20,"diameter":10,"radius":15}),None).unwrap();
+    let p = &plate["doc"]["parts"][0];
+    assert_eq!(p["features"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        p["features"][1]["sketch"],
+        plate["doc"]["sketches"][1]["id"]
+    );
+    assert_eq!(p["features"][5]["kind"], "fillet");
+}
+
+#[test]
+fn rounded_plane_normals_become_unit_vectors() {
+    let empty = json!({"name":"QA","parts":[]});
+    let cut = |normal: Value| {
+        json!({"op":"program","sketches":[{"key":"s","plane":{"label":"P30","origin":[0,0,0],"normal":normal},
+            "strokes":[{"kind":"rect","a":[0,0],"b":[5,5]}]}],
+            "parts":[{"name":"Cup","features":[{"kind":"extrude","value":5,"sketch":"s"}]}]})
+    };
+    for normal in [json!([0.9659, 0.2588, 0]), json!([0.866, 0.5, 0]), json!([1, 1, 0])] {
+        let out = compiler::compile(&empty, &cut(normal), None).unwrap();
+        let n = out["doc"]["sketches"][0]["plane"]["normal"].as_array().unwrap();
+        let length = n.iter().map(|x| x.as_f64().unwrap().powi(2)).sum::<f64>().sqrt();
+        assert!((length - 1.0).abs() < 1e-9);
+    }
+    let exact = compiler::compile(&empty, &cut(json!([0, -1, 0])), None).unwrap();
+    assert_eq!(exact["doc"]["sketches"][0]["plane"]["normal"], json!([0, -1, 0]));
+    for normal in [json!([0, 0, 0]), json!([1, 0]), json!(["x", 0, 1]), Value::Null] {
+        assert!(compiler::compile(&empty, &cut(normal), None).is_err());
+    }
+}

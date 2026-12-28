@@ -10,9 +10,12 @@ import { chatApi } from "@/apis/chat.api";
 import { configApi } from "@/apis/config.api";
 import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
-import { clearChatPreview, openCadDraft } from "../preview/preview-file-store";
-import { nativeCadRequest, cadPrompt, cadPayload } from "@/lib/cad/ai-cad";
+import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
+import { cadAction, cadIntent } from "../preview/cad-session";
+import { nativeCadRequest, cadPrompt, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
+import { splitPreviewSelectionText } from "@/lib/preview-selection";
+import { notify } from "@/components/toast/toast";
 import { chatText } from "@/text/chat";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { mutisApi } from "@/apis/mutis.api";
@@ -23,6 +26,21 @@ const WORKING_EVENTS = new Set(["log", "diff", "files", "tasks", "task_snapshot"
 const DONE_QUICK_MAX_MS = 8_000;
 const DONE_LONG_MIN_MS = 60_000;
 const controllers = new Map<string, AbortController>();
+async function cadContext(id:string,text:string){
+  const file=activeCad(id);
+  if(!file?.project || text.startsWith("Propose MutiS CAD commands only."))return;
+  const {text:request,selections}=splitPreviewSelectionText(text);
+  const notes=selections.filter(s=>s.text.split(/\r?\n/)[0]==="Mô hình 3D: "+file.path);
+  if(notes.length!==selections.length)return;
+  const {action,context}=await cadIntent(id,file,request,notes.length>0);
+  if(action==="chat" || (action==="context" && !notes.length && nativeCadRequest(request)))return;
+  if(activeCad(id)!==file || !file.sessionRevision)throw Error("Phiên CAD đã thay đổi. Vui lòng thử lại.");
+  const doc=file.review?.doc??file.project.current;
+  const faceNote=notes.length?notes.map(n=>n.text).join("\n"):context?.face??file.faceNote;
+  const partId=faceNote?.match(/^- Part ID: (.+)$/m)?.[1];
+  const selected=doc.parts.find(p=>p.id===(partId??context?.selected??file.review?.focus??file.selectedId))??doc.parts[0];
+  return {file,action,context,doc,faceNote,selected,invalid:!!partId && selected?.id!==partId};
+}
 export function useChat() {
   const client = useQueryClient();
   const deleting = useRef(false);
@@ -32,17 +50,67 @@ export function useChat() {
   async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = []) {
     const state = useChatStore.getState();
     if (deleting.current || useCardStore.getState().running) return false;
+    if(text.includes("Preview selection ") && !text.startsWith("Propose MutiS CAD commands only.")){
+      const active=activeCad(state.id);
+      const stale=splitPreviewSelectionText(text).selections.some(({text:note})=>
+        note.startsWith("Mô hình 3D: mscad:v1:") && note.split(/\r?\n/)[0]!=="Mô hình 3D: "+active?.path);
+      if(stale){notify("Hãy mở lại đúng tab CAD chứa mặt đã chọn.");return false;}
+    }
+    let context;
+    try{
+      context=await cadContext(state.id,text);
+      if(useChatStore.getState().id!==state.id || useChatStore.getState().streaming!==state.streaming)return false;
+    }catch(e){notify(String(e));return false;}
+    if(context?.invalid){notify("Chi tiết đã thay đổi. Hãy chọn lại mặt.");return false;}
+    if(context && state.streaming){notify("Đợi lượt hiện tại kết thúc rồi gửi lại lệnh CAD.");return false;}
+    // A draft that failed to build must stay correctable from the chat.
+    if(context?.action==="edit" && context.file.cadDraft && !context.file.review &&
+        !previewStoreFor(state.id).getState().turns[context.file.cadDraft.token??""]?.failed){
+      notify("Hãy đợi bản xem trước dựng xong rồi gửi lại.");return false;
+    }
+    if(context && !attachments.length && context.action!=="edit" && context.action!=="context"){
+      const {file,action}=context;
+      const last=state.messages.at(-1);
+      const explicit=/\bcad\b/i.test(text);
+      if(last?.content.includes("CAD_") || last?.model==="MutiS CAD" || explicit){
+        try{
+          if(action==="confirm"){
+            const token=file.review?.token;
+            if(!token || last?.role!=="assistant" || last.error ||
+               !last.content.split(/\r?\n/).some(line=>line.trim()==="CAD_"+token)){
+              notify("Không có gì chờ áp dụng: bản vẽ dựng được đã tự lưu.");return false;
+            }
+            await cadAction(state.id,file.path,{op:"apply",token},file);
+          }else if(action==="cancel"){
+            if(!file.review && !file.cadDraft){notify("Bản vẽ đã tự lưu. Nhắn “hoàn tác” để quay lại bước trước.");return false;}
+            await cadAction(state.id,file.path,{op:"cancel"},file);
+            updateCadFile(state.id,file.path,{cadDraft:undefined});
+          }else{
+            await cadAction(state.id,file.path,action==="undo"?{op:"undo",chatUndo:!explicit}:{op:"redo"},file);
+          }
+        }catch(e){notify(String(e));return false;}
+        if(useChatStore.getState().id===state.id && useChatStore.getState().messages===state.messages){
+          state.begin(text,[],"","MutiS CAD");
+          state.event("delta",{text:action==="confirm"
+            ?"Đã áp dụng đề xuất vào "+file.name+". Bạn có thể nhắn “hoàn tác” để quay lại."
+            :action==="cancel"?"Đã bỏ đề xuất trong "+file.name+"."
+            :action==="undo"?"Đã hoàn tác một bước trong "+file.name+".":"Đã làm lại một bước trong "+file.name+"."});
+          state.finish();
+        }
+        return true;
+      }
+    }
     // A run is in progress: the message waits in line and is sent when the run ends (all sources, same rule).
     if (state.streaming) { state.enqueue({ text, attachments }); return true; }
     let debate = false;
     try { debate = ["1", "true"].includes(localStorage.getItem("debateMode") || ""); } catch { /* Storage unavailable. */ }
-    if (state.settings.folder.trim() && !direct && !attachments.length && debate && !nativeCadRequest(text)) {
+    if (state.settings.folder.trim() && !direct && !attachments.length && debate && !context && !nativeCadRequest(text)) {
       const refreshHistory = () => { void client.invalidateQueries({ queryKey: ["chats"] }); };
       await startDebate(text, refreshHistory);
       refreshHistory();
       return true;
     }
-    return sendMessage(text, attachments);
+    return sendMessage(text, attachments,undefined,undefined,context);
   }
   function retryTurn(chatId: string, index: number) {
     const state = useChatStore.getState();
@@ -52,7 +120,7 @@ export function useChat() {
     return sendMessage(message.content, message.attachments, undefined, index);
   }
 
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number) {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -63,8 +131,26 @@ export function useChat() {
       store.setState({ error: chatText.selectRequired }); companionReact("error"); return false;
     }
     const source = config.data?.providers.find(item => item.id === settings.provider_id);
-    const draft=nativeCadRequest(text,attachments)
-      ? {token:crypto.randomUUID(),project:start({name:"Thiết kế mới",parts:[]})} : undefined;
+    let session:Awaited<ReturnType<typeof cadContext>>;
+    try{
+      const context=routed??(retryFrom!==undefined || queuedChatId?await cadContext(state.id,text):undefined);
+      if((context?.action==="edit" || context?.action==="context") && attachments.every(a=>a.mime.startsWith("image/"))){
+        if(context.invalid)throw Error("Vùng chọn CAD không còn hợp lệ.");
+        if(context.faceNote!==context.file.faceNote){
+          await cadAction(state.id,context.file.path,{op:"select",selected:context.selected?.id,face:context.faceNote},context.file);
+          const file=activeCad(state.id);
+          if(file?.path!==context.file.path || file.project!==context.file.project)throw Error("Đã đổi dự án CAD.");
+          context.file=file;
+        }
+        session=context;
+      }
+      if(store.getState().id!==state.id || store.getState().streaming!==state.streaming)return false;
+    }catch(e){
+      if(queuedChatId)releaseRunningChat(queuedChatId,"failed");
+      notify(String(e));return false;
+    }
+    const draft=session || nativeCadRequest(text,attachments)
+      ? {token:crypto.randomUUID(),project:session?.file.project??start({name:"Thiết kế mới",parts:[]})} : undefined;
     state.begin(text, attachments, source?.kind || "", settings.model.trim(), retryFrom);
     const current = store.getState();
     const id = current.id;
@@ -85,7 +171,7 @@ export function useChat() {
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
         chat_id: id, messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
-            ? {...message,content:cadPrompt(draft.project.current,undefined,text,draft.token,attachments.length>0)} : message)
+            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,text,draft.token,attachments.length>0,session?.faceNote,session?.context)} : message)
       }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
         if (refreshHistory) {
@@ -109,8 +195,10 @@ export function useChat() {
       });
       const answer=chatStoreFor(id)?.getState().messages.at(-1);
       if(draft && !controller.signal.aborted && answer?.role==="assistant" && !answer.error){
-        const command=cadPayload(answer.content,draft.token);
-        openCadDraft(id,draft.token,{request:text,command},draft.project);
+        const command=session?optionalCadPayload(answer.content,draft.token):cadPayload(answer.content,draft.token);
+        if(session){
+          if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc},session.selected?.id,session.faceNote);
+        }else openCadDraft(id,draft.token,{request:text,command},draft.project);
       }
       chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {

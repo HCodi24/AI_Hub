@@ -15,7 +15,7 @@ import { ApiError, http, parseResponse } from "@/lib/http";
 import { MODEL_FILE } from "@/lib/cad/load-model";
 import { registerLocalModel } from "@/lib/cad/local-model-cache";
 import { PrimitiveDialog } from "../cad-editor/primitive-dialog";
-import { ProjectDialog, ProjectPane, openProjectFile, openProject } from "../cad-editor/project-pane";
+import { ProjectList, ProjectPane, openProjectFile, openProject, projectsPath } from "../cad-editor/project-pane";
 import { start } from "@/lib/cad/mscad";
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
@@ -311,19 +311,11 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
   };
   const storeId = standalone ? null : chatId;
   const [creating, setCreating] = useState(false);
-  const [projects, setProjects] = useState(false);
-  const openModelDialog = useCallback(async (assembly = false) => {
+  const openModelDialog = useCallback(async () => {
     if (pickingModel) return;
     setPickingModel(true);
     try {
-      if (assembly) {
-        const path = await configApi.pickFolder();
-        if (path) previewStoreFor(storeId).getState().openFile({
-          path, name: path.split(/[\\/]/).pop() || path, assembly: true,
-        });
-        return;
-      }
-      const picked = await configApi.pickModel();
+      const picked = await configApi.pickCad();
       if (picked) previewStoreFor(storeId).getState().openFile(picked);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) notify(t.model.backendOutdated);
@@ -399,8 +391,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} onCreate={() => setCreating(true)} onProject={() => setProjects(true)} />
-      {projects && <ProjectDialog storeId={storeId} close={() => setProjects(false)} />}
+      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} onCreate={() => setCreating(true)} onProject={() => previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" })} />
       {creating && <PrimitiveDialog key={storeId} close={() => setCreating(false)}
         savePart={part => openProject(storeId, start({ name: part.name, parts: [part] }))} />}
       <div className={styles.page} hidden={active !== null}>
@@ -456,7 +447,9 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           </div>}
       </div>
       {/* Keep the viewer and its in-flight reader alive until the model tab closes. */}
-      {files.map(file => file.project ? (
+      {files.map(file => file.path === projectsPath ? (
+        file.path === active && <ProjectList key={file.path} storeId={storeId} />
+      ) : file.project ? (
         <ProjectPane key={file.path} storeId={storeId} history={file.project} path={file.path} hidden={file.path !== active} draft={file.cadDraft} />
       ) : (file.path === active || file.assembly || MODEL_FILE.test(file.path)) && (
         <FilePane key={file.path} path={file.path} assembly={file.assembly} hidden={file.path !== active}

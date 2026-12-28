@@ -41,7 +41,7 @@ pub(super) async fn expand_message(
     content: &str,
     provider_kind: &str,
 ) -> ApiResult<Option<String>> {
-    if content.starts_with(addons::cad::PREFIX) {
+    if addons::cad::internal(content) {
         let path = state.config_path.clone();
         let prompt = content.to_owned();
         return tokio::task::spawn_blocking(move || addons::cad::expand(&path, &prompt))

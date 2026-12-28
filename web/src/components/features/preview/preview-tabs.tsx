@@ -8,8 +8,13 @@ import { WordIcon } from "@/components/icons/word-icon";
 import { previewText as t } from "@/text/preview";
 import type { PreviewState } from "./preview-file-store";
 import styles from "./preview-tabs.module.css";
+import { projectsPath } from "../cad-editor/project-pane";
+import { drawingName } from "./preview-file-store";
 
-export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onCreate, onProject }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: (assembly: boolean) => void; onCreate: () => void; onProject: () => void }) {
+// The app's own mark, the same file the sidebar shows.
+const appLogo = <img className={styles.tabIcon} src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />;
+
+export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onCreate, onProject }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: () => void; onCreate: () => void; onProject: () => void }) {
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
@@ -73,7 +78,8 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
         const index = i + 1;
         const selected = active === file.path;
         const cad = cadFileKind(file.name);
-        const fileIcon = file.assembly ? <FolderOpen size={16} className={styles.tabIcon} /> : cad
+        const label = file.project ? drawingName(file.project.current) : file.name;
+        const fileIcon = file.project || file.path === projectsPath ? appLogo : file.assembly ? <FolderOpen size={16} className={styles.tabIcon} /> : cad
           ? <CadFileIcon kind={cad} size={16} className={styles.tabIcon} aria-hidden="true" />
           : /\.pdf$/i.test(file.name)
             ? <PdfIcon size={16} style={{ color: "#dc2626" }} className={styles.tabIcon} aria-hidden="true" />
@@ -87,13 +93,13 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
             role="tab"
             aria-selected={selected}
             tabIndex={activeIndex === index ? 0 : -1}
-            title={file.path}
+            title={file.project || file.path === projectsPath ? label : file.path}
             className={styles.tab}
             onClick={() => setActive(file.path)}
             onKeyDown={handleKeyDown(index, file.path)}
           >
             {fileIcon}
-            <span className={styles.tabName}>{file.name}</span>
+            <span className={styles.tabName}>{label}</span>
             <button
               type="button"
               className={styles.tabClose}
@@ -127,16 +133,13 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
         </button>
         <div id={menuId} ref={menu} popover="auto" className={styles.openMenu}>
           <button type="button" onClick={() => { menu.current?.hidePopover(); onProject(); }}>
-            <FolderOpen size={16} />Dự án .mscad
+            {appLogo}MSCAD
           </button>
           <button type="button" onClick={() => { menu.current?.hidePopover(); onCreate(); }}>
             <Plus size={16} />Tạo khối 3D
           </button>
-          <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(false); }}>
+          <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(); }}>
             <Box size={16} />{t.model.openModel}
-          </button>
-          <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(true); }}>
-            <FolderOpen size={16} />Mở cụm STEP từ thư mục
           </button>
         </div>
     </div>

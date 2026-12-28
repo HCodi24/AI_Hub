@@ -1,9 +1,17 @@
 import { createStore, type StoreApi } from "zustand";
 
-export type CadDraft={request:string;command:unknown};
-export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: import("@/lib/cad/mscad").History; cadDraft?:CadDraft };
+import type { History, Project } from "@/lib/cad/mscad";
+
+export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean};
+export type CadReview={token:string;request:string;doc:Project;focus:string};
+export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: History; cadDraft?:CadDraft;
+  selectedId?:string; faceNote?:string; review?:CadReview; sessionRevision?:string };
+
+/** Which drawing a chat reply belongs to, and how building it went. Keyed by the reply's CAD token. */
+export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean};
 
 type PreviewView = {
+  turns: Record<string,CadTurn>;
   files: PreviewFile[];
   active: string | null;
   open: boolean;
@@ -18,9 +26,10 @@ export type PreviewState = PreviewView & {
   setUrl: (url: string) => void;
 };
 
-const emptyPreview: PreviewView = { files: [], active: null, open: false, url: "" };
+const emptyPreview: PreviewView = { turns: {}, files: [], active: null, open: false, url: "" };
 const stores = new Map<string | null, StoreApi<PreviewState>>();
 const openKey = (id: string | null) => id === null ? "ai-hub-preview-open" : `ai-hub-chat-preview-open:${id}`;
+const turnsKey = (id: string | null) => `ai-hub-chat-cad-turns:${id ?? ""}`;
 const urlKey = (id: string | null) => id === null ? "ai-hub-preview-url:" : `ai-hub-chat-preview-url:${id}`;
 
 // null is the standalone Preview screen, while an empty id is the unsent chat.
@@ -31,7 +40,8 @@ export function previewStoreFor(id: string | null) {
   let initial = emptyPreview;
   if (id !== "") {
     try {
-      initial = { ...emptyPreview, open: localStorage.getItem(openKey(id)) === "1", url: localStorage.getItem(urlKey(id)) ?? "" };
+      initial = { ...emptyPreview, open: localStorage.getItem(openKey(id)) === "1", url: localStorage.getItem(urlKey(id)) ?? "",
+        turns: JSON.parse(localStorage.getItem(turnsKey(id)) ?? "{}") };
     } catch { /* Storage unavailable. */ }
   }
   const store = createStore<PreviewState>((set) => ({
@@ -56,6 +66,7 @@ export function previewStoreFor(id: string | null) {
     try {
       if (state.open !== previous.open) localStorage.setItem(openKey(id), state.open ? "1" : "0");
       if (state.url !== previous.url) localStorage.setItem(urlKey(id), state.url);
+      if (state.turns !== previous.turns) localStorage.setItem(turnsKey(id), JSON.stringify(state.turns));
     } catch { /* Storage unavailable. */ }
   });
   stores.set(id, store);
@@ -64,16 +75,60 @@ export function previewStoreFor(id: string | null) {
 
 export const cadDraftPath=(id:string,token:string)=>"mscad:v1:"+id+":"+token;
 
-export function openCadDraft(id:string,token:string,draft:CadDraft,project:NonNullable<PreviewFile["project"]>){
+export function activeCad(id:string){
+  const state=previewStoreFor(id).getState();
+  return state.files.find(f=>f.path===state.active && f.project);
+}
+
+export function updateCadFile(id:string|null,path:string,patch:Partial<PreviewFile>){
+  previewStoreFor(id).setState(state=>({
+    files:state.files.map(f=>f.path===path?{...f,...patch}:f)
+  }));
+}
+
+/** Every chat drawing starts with the same project name, so it goes by its first part instead. */
+export const drawingName=({name,parts}:Project)=>name==="Thiết kế mới"&&parts.length?parts[0].name:name;
+
+/** The drawing list and what it opens share one tab: the just-opened file takes the place of `from`. */
+export function takeTab(id:string|null,from:string){
+  previewStoreFor(id).setState(({files,active})=>{
+    const next=files.find(f=>f.path===active);
+    if(!next || next.path===from || !files.some(f=>f.path===from))return {};
+    return {files:files.filter(f=>f!==next).map(f=>f.path===from?next:f)};
+  });
+}
+
+export function recordCadTurn(id:string|null,token:string,turn:CadTurn){
+  previewStoreFor(id).setState(state=>({turns:{...state.turns,[token]:{...state.turns[token],...turn}}}));
+}
+
+export function continueCad(id:string,base:PreviewFile,draft:CadDraft,selectedId?:string,faceNote?:string){
+  const current=activeCad(id);
+  if(!current?.project || current.path!==base.path || current.project!==base.project ||
+    current.sessionRevision!==base.sessionRevision || current.cadDraft!==base.cadDraft || current.selectedId!==base.selectedId)
+    throw Error("Dự án hoặc vùng chọn đã đổi. Hãy gửi lại yêu cầu CAD.");
+  // The last proposal stays: the backend builds on it until a new one is staged.
+  updateCadFile(id,base.path,{cadDraft:draft,selectedId,faceNote});
+  if(draft.token)recordCadTurn(id,draft.token,{path:base.path});
+  previewStoreFor(id).getState().setOpen(true);
+}
+
+// An empty tab without a draft is reopened, so the backend can restore its pending proposal.
+export function openCadFile(id:string,file:PreviewFile & {project:History}){
   const store=previewStoreFor(id);
-  const path=cadDraftPath(id,token);
-  const existing=store.getState().files.find(f=>f.path===path);
-  const applied=project.current.parts.length>0 || project.past.length>0 || project.future.length>0;
+  const existing=store.getState().files.find(f=>f.path===file.path);
   if(existing?.project && !existing.cadDraft && !existing.project.current.parts.length &&
       !existing.project.past.length && !existing.project.future.length && !existing.project.current.sketches?.length){
-    store.getState().closeFile(path);
+    store.getState().closeFile(file.path);
   }
-  store.getState().openFile({path,name:project.current.name+".mscad",project,cadDraft:applied?undefined:draft});
+  store.getState().openFile(file);
+}
+
+export function openCadDraft(id:string,token:string,draft:CadDraft,project:NonNullable<PreviewFile["project"]>){
+  const path=cadDraftPath(id,token);
+  const applied=project.current.parts.length>0 || project.past.length>0 || project.future.length>0;
+  recordCadTurn(id,token,{path});
+  openCadFile(id,{path,name:project.current.name+".mscad",project,cadDraft:applied?undefined:{...draft,token}});
 }
 
 export function clearChatPreview(id: string) {
@@ -82,6 +137,7 @@ export function clearChatPreview(id: string) {
     try {
       localStorage.removeItem(openKey(id));
       localStorage.removeItem(urlKey(id));
+      localStorage.removeItem(turnsKey(id));
     } catch { /* Storage unavailable. */ }
   }
 }

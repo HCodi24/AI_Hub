@@ -1,6 +1,7 @@
 //! Opens the SolidCraft window with its control port, so a chat's AI draws where the user is watching.
 mod apps;
 pub(crate) mod mscad;
+pub(crate) mod session;
 pub(crate) mod native_step;
 pub(crate) async fn solve_sketch(
     axum::Json(input): axum::Json<mutis_cad::solver::Input>,

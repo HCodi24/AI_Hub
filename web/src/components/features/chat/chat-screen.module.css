@@ -152,3 +152,7 @@
   .shell[data-model-mode] .messages { --chat-dock-height: 0px; }
   .shell:is([data-model-mode="model"], [data-model-mode="collapsed"]) .workspace { visibility: hidden; }
 }
+
+.cadBuilt, .cadFailed { margin: var(--space-2) 0; font-size: var(--font-small); overflow-wrap: anywhere; }
+.cadBuilt { color: var(--muted); }
+.cadFailed { color: var(--danger); }
