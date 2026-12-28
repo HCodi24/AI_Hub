@@ -86,6 +86,11 @@ pub(super) async fn run(
                     if !state.final_reply.is_empty() { crate::providers::emit_text(events,"delta","\n\n".into()).await?; }
                     state.final_reply.push_str(text);
                     crate::providers::emit_text(events,"delta",text.into()).await?;
+                } else if item["type"] == "mcpToolCall" && item["server"] == crate::config::SPACE_SERVER {
+                    let tool = item["tool"].as_str().unwrap_or_default();
+                    if crate::config::SPACE_TOOLS.contains(&tool) {
+                        crate::providers::emit_text(events, "log", format!("MCP spacesift › {tool}")).await?;
+                    }
                 } else if item["type"] == "commandExecution" {
                     let command = item["command"].as_str().unwrap_or("");
                     crate::providers::emit_text(events,"log",format!("Command: {}",crate::core::text::truncate_chars(command,220))).await?;

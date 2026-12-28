@@ -2,6 +2,7 @@ mod delegate;
 mod record;
 mod resolve;
 mod rules;
+mod spacesift;
 mod stream;
 
 use self::delegate::{build_provider, select_delegate};
@@ -45,6 +46,7 @@ pub(crate) async fn chat_handler(
         file_tools,
         agent,
         mcp,
+        space_prompt,
     } = resolve_request(&state, &mut request).await?;
     let dev_preamble = dev_chat.then(|| crate::api::dev::dev_chat_preamble(&folder));
     let latest = &request
@@ -157,6 +159,9 @@ pub(crate) async fn chat_handler(
         if let Some(message) = provider_request.messages.last_mut() {
             message.content = content;
         }
+    }
+    if let Some(message) = provider_request.messages.last_mut() {
+        spacesift::inject(&mut message.content, &space_prompt, &provider_request.mcp);
     }
     let docs_enabled = provider_request.mcp.iter().any(|server| server.name == crate::config::DOCS_SERVER);
     for message in &mut provider_request.messages {

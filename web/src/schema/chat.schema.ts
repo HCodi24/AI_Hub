@@ -33,6 +33,7 @@ export const ChatRequestSchema = z.object({
   chat_id: z.string().uuid(), provider_id: z.string().min(1), model: z.string(), folder: z.string(),
   permission: PermissionSchema, effort: EffortSchema, file_tools: FileToolsSchema,
   dev_chat: z.boolean(), messages: z.array(ChatMessageSchema),
+  earlier_image_ids: z.array(z.string().uuid()).optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 export type ChatAttachmentInput = Pick<ChatMessage["attachments"][number], "id" | "mime"> & { name?: string };

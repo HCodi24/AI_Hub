@@ -77,13 +77,16 @@ impl Provider for AnthropicProvider {
             );
         }
         if files || !request.mcp.is_empty() {
-            let mcp = super::mcp::McpTools::start(
+            let start = super::mcp::McpTools::start(
                 &request.mcp,
                 &request.folder,
                 request.permission != crate::chat::Permission::Read,
                 &events,
-            )
-            .await;
+            );
+            let mcp = tokio::select! {
+                _ = cancel.cancelled() => return Ok(()),
+                tools = start => tools,
+            };
             let root = if files {
                 let root = PathBuf::from(&request.folder)
                     .canonicalize()

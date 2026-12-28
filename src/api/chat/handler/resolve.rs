@@ -25,6 +25,7 @@ pub(super) struct Resolved {
     pub(super) file_tools: chat::FileTools,
     pub(super) agent: Option<chat::Permission>,
     pub(super) mcp: Vec<McpServerConfig>,
+    pub(super) space_prompt: String,
 }
 
 pub(super) async fn resolve_request(
@@ -80,7 +81,10 @@ pub(super) async fn resolve_request(
         let provider = crate::config::resolve_provider_id(&config.providers, &request.provider_id)
             .cloned()
             .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy nhà cung cấp"))?;
-        let mcp = config.mcp_servers.iter().filter(|server| server.enabled).cloned().collect::<Vec<_>>();
+        // scope() removes disabled SpaceSift and can tell the model that no depth is available.
+        let mcp = config.mcp_servers.iter()
+            .filter(|server| server.enabled || server.name == crate::config::SPACE_SERVER)
+            .cloned().collect::<Vec<_>>();
         (provider, mcp)
     };
     let latest = request.messages.last().expect("validated user message");
@@ -101,6 +105,8 @@ pub(super) async fn resolve_request(
             state, &request.chat_id, &message.attachments,
         )?;
     }
+    let space_prompt = super::spacesift::scope(&mut mcp, request, &provider_config.kind);
+    let has_space = mcp.iter().any(|s| s.name == crate::config::SPACE_SERVER);
     let docs_files: Vec<_> = request.messages.iter().filter(|message| message.role == "user")
         .flat_map(|message| &message.attachments).filter(|file| file.is_document()).collect();
     let mut has_docs = false;
@@ -130,12 +136,15 @@ pub(super) async fn resolve_request(
         provider_config.kind = "deepseek_agent".into();
     } else if provider_config.kind == "openai_compat"
         && !mcp.is_empty()
-        && (has_docs || request.messages.last().is_none_or(|message| {
+        && (has_docs || has_space || request.messages.last().is_none_or(|message| {
             !message.attachments.iter().any(chat::ChatAttachment::is_image)
         }))
     {
         // MCP servers enabled in the app: this key-based source runs the tool loop (MCP tools only, no file tools).
-        // Images alone keep the plain chat path. PDFs need the tool loop, including on follow-up turns.
+        // A picture on its own used to run without tools. Grant just its reader.
+        if has_space && !has_docs {
+            mcp.retain(|s| s.name == crate::config::SPACE_SERVER);
+        }
         provider_config.kind = "mcp_agent".into();
     }
     Ok(Resolved {
@@ -149,5 +158,6 @@ pub(super) async fn resolve_request(
         file_tools,
         agent,
         mcp,
+        space_prompt,
     })
 }

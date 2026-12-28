@@ -45,6 +45,10 @@ pub(super) async fn open(
             server["default_tools_approval_mode"] = json!("approve");
         }
     }
+    if let Some(server) = mcp.get_mut(crate::config::SPACE_SERVER) {
+        server["enabled_tools"] = json!(crate::config::SPACE_TOOLS);
+        server["default_tools_approval_mode"] = json!("approve");
+    }
     // Downloads Python packages: not offered rather than approved unasked.
     if let Some(server) = mcp.get_mut("soma") {
         server["disabled_tools"] = json!(["install_packages"]);

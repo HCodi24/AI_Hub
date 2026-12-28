@@ -67,6 +67,8 @@ pub struct ChatRequest {
     pub effort: Option<String>,
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
+    pub earlier_image_ids: Vec<String>,
+    #[serde(default)]
     pub plan_id: Option<String>,
     #[serde(default)]
     pub task_id: Option<String>,

@@ -26,6 +26,27 @@ pub const MAX_MCP_SERVERS: usize = 20;
 
 /// The document reader every role gets: it only reads, so it is safe for a checker or a read-only source.
 pub const DOCS_SERVER: &str = "docsift";
+pub const SPACE_SERVER: &str = "spacesift";
+pub const SPACE_TOOLS: [&str; 3] = ["analyze_image", "inspect_region", "compare_regions"];
+
+/// Opt-in local Rust checkout. Never replace a saved command or a disabled entry.
+pub(crate) fn register_spacesift(servers: &mut Vec<McpServerConfig>, root: &std::path::Path) {
+    if !root.is_absolute() || servers.len() >= MAX_MCP_SERVERS
+        || servers.iter().any(|s| s.name == SPACE_SERVER)
+    {
+        return;
+    }
+    let binary = root.join("target/release").join(format!("spacesift{}", std::env::consts::EXE_SUFFIX));
+    if binary.is_file() {
+        servers.push(McpServerConfig {
+            name: SPACE_SERVER.into(),
+            command: binary.to_string_lossy().into_owned(),
+            args: vec!["serve".into(), "--model".into(), root.join("models/model.onnx").to_string_lossy().into_owned()],
+            enabled: true,
+            ..Default::default()
+        });
+    }
+}
 
 /// The CAD servers and the tools that run without asking. Enabling a server in the app is the user's consent.
 /// SOMA's `install_packages` is left out: it downloads Python packages.
@@ -95,6 +116,9 @@ pub fn validate_mcp_servers(servers: &[McpServerConfig]) -> Result<()> {
             bail!("Tên MCP chỉ gồm a-z, 0-9, - và _ (tối đa 32 ký tự): {}", server.name);
         }
         ensure!(seen.insert(server.name.as_str()), "Tên MCP bị trùng: {}", server.name);
+        if server.name == SPACE_SERVER {
+            ensure!(!server.args.iter().any(|arg| arg == "--image" || arg == "--review"), "Ảnh SpaceSift do MutiS cấp theo từng lượt");
+        }
         ensure!(!server.command.trim().is_empty(), "MCP {} chưa có lệnh chạy", server.name);
         ensure!(server.args.len() <= 50 && server.env.len() <= 50, "MCP {} có quá nhiều tham số", server.name);
     }

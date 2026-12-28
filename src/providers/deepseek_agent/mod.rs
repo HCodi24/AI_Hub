@@ -104,10 +104,13 @@ impl Provider for DeepSeekAgentProvider {
         }
         // Only the explicit "mcp_agent" source may use every MCP server; the file agent gets just the document reader and CAD.
         let mut file_servers: Vec<_> = crate::config::docs_server(&request.mcp, &request.folder).into_iter().collect();
-        file_servers.extend(request.mcp.iter().filter(|server| crate::config::is_cad_server(&server.name)).cloned());
+        file_servers.extend(request.mcp.iter().filter(|server| crate::config::is_cad_server(&server.name)
+            || server.name == crate::config::SPACE_SERVER).cloned());
         let mcp_servers = if files { &file_servers[..] } else { &request.mcp[..] };
-        let mcp =
-            super::mcp::McpTools::start(mcp_servers, &request.folder, can_write, &events).await;
+        let mcp = tokio::select! {
+            _ = cancel.cancelled() => return Ok(()),
+            tools = super::mcp::McpTools::start(mcp_servers, &request.folder, can_write, &events) => tools,
+        };
         let mut agent_tools = AgentTools::new(
             root,
             request.permission,
@@ -117,6 +120,9 @@ impl Provider for DeepSeekAgentProvider {
         )
         .with_scope(request.write_scope.clone());
         let tools = agent_tools.openai_definitions();
+        if tools.is_empty() && !files && request.mcp.iter().any(|s| s.name == crate::config::SPACE_SERVER) {
+            return super::openai_compat::OpenAiCompatibleProvider.run(request, events, cancel).await;
+        }
         if tools.is_empty() {
             bail!("Không có công cụ nào dùng được (kiểm tra MCP trong Cài đặt)");
         }

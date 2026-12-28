@@ -165,6 +165,7 @@ impl Debate {
                 file_tools: Default::default(),
                 effort: None,
                 messages: Vec::new(),
+                earlier_image_ids: Vec::new(),
                 plan_id: None,
                 task_id: None,
                 task_kind: None,

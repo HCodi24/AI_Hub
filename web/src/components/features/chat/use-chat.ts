@@ -176,9 +176,11 @@ export function useChat() {
       // A picture sent before the "which tool" answer is still the reference for a new drawing.
       const reference=draw?referenceImages(current.messages.slice(0,-1)):[];
       // A change asked in words alone: an API model has not seen the drawing's picture since then. CLI sessions keep it.
-      const earlier=session && !attachments.length && !source?.kind.endsWith("_cli")?drawingPictures(current.messages.slice(0,-1)):[];
+      const pictures=session && !attachments.length?drawingPictures(current.messages.slice(0,-1)):[];
+      const earlier=source?.kind.endsWith("_cli")?[]:pictures;
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
-        chat_id: id, messages: current.messages.slice(0, -1).map((message,i)=>
+        chat_id: id, earlier_image_ids: pictures.length && !earlier.length ? pictures.map(p=>p.id) : undefined,
+        messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
             ? {...message,attachments:message.attachments?.length?message.attachments:earlier.length?earlier:reference,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
               earlier.length?"earlier":attachments.length>0 || reference.length>0,session?.faceNote,session?.context)} : message)

@@ -1,0 +1,119 @@
+use crate::{
+    chat::{ChatAttachment, ChatMessage, ChatRequest},
+    config::{McpServerConfig, SPACE_SERVER},
+};
+use std::path::Path;
+
+#[cfg(test)]
+mod tests;
+
+const REVIEW: &str = "\nReview the built drawing: the last attached picture";
+
+/// Adapt only the generated CAD protocol on the provider copy. Never rewrite the
+/// user's request, the serialized project or the ordinary MUTIS_DRAW routing rule.
+pub(super) fn inject(content: &mut String, prompt: &str, servers: &[McpServerConfig]) {
+    if prompt.is_empty() {
+        return;
+    }
+    if !crate::features::addons::cad::internal(content) {
+        content.push_str(prompt);
+        return;
+    }
+    let end = content.find('\n').unwrap_or(content.len());
+    let mut protocol = content[..end].to_owned();
+    if servers.iter().any(|s| s.enabled && s.name == SPACE_SERVER) {
+        protocol = protocol.replacen(
+            "not run tools or edit files.",
+            "not edit files. The only allowed tools while modeling are SpaceSift analyze_image, inspect_region and compare_regions.",
+            1,
+        );
+        protocol.push_str("\nStudy the original first. Preserve its silhouette, curves, trim, openings, part counts and proportions. Use depth only for uncertain overlaps. Keep scale assumptions explicit within the CAD format.");
+        if content.contains(REVIEW) {
+            protocol.push_str("\nThe last image is a four-view render, never a depth reference. review_2d lists projected width/height changes (%) and mean edge gaps (% of span) vs original. Check the top-down bands against the closest camera visually. Perspective, shadows and background can mislead. Fix only confirmed errors in one review, otherwise use the no-change reply.");
+        }
+    }
+    protocol.push_str(prompt);
+    content.replace_range(..end, &protocol);
+}
+
+// cadReviewFeedback sends the four-view render last. Resolution strips image names,
+// so never identify a render by its filename (a user's file may have the same name).
+fn references(message: &ChatMessage) -> &[ChatAttachment] {
+    if message.role != "user" || message.plan_id.is_some() || message.debate_id.is_some() {
+        return &[];
+    }
+    let files = &message.attachments;
+    if message.content.contains(REVIEW) {
+        &files[..files.len().saturating_sub(1)]
+    } else {
+        files
+    }
+}
+
+/// Run only after resolve_message_attachments. Never grant a directory or use a client path.
+pub(super) fn scope(
+    servers: &mut Vec<McpServerConfig>,
+    request: &ChatRequest,
+    kind: &str,
+) -> String {
+    let Some(index) = servers.iter().position(|s| s.name == SPACE_SERVER) else {
+        return String::new();
+    };
+    let mut server = servers.remove(index);
+    // Even a manually edited, invalid configuration must not forward a second static grant.
+    servers.retain(|s| s.name != SPACE_SERVER);
+    let Some((latest, history)) = request.messages.split_last() else {
+        return String::new();
+    };
+    let mut images: Vec<_> = references(latest).iter().filter(|f| f.is_image()).collect();
+    // A resumed CLI already has the original picture. The editor identifies the
+    // drawing's references, but only images present in this chat can be granted.
+    if latest.attachments.is_empty() && latest.role == "user" && kind.ends_with("_cli") {
+        for id in request.earlier_image_ids.iter().take(4) {
+            if let Some(file) = history
+                .iter()
+                .rev()
+                .flat_map(references)
+                .find(|f| f.is_image() && f.id == *id)
+            {
+                images.push(file);
+            }
+        }
+    }
+    if images.is_empty() {
+        return String::new();
+    }
+    // Antigravity writes a shared on-disk MCP configuration across chats.
+    // Only pass grants to adapters with per-run configuration.
+    let supported = matches!(
+        kind,
+        "openai_compat" | "mcp_agent" | "deepseek_agent" | "anthropic" | "codex_cli" | "claude_cli"
+    );
+    let valid_args = matches!(server.args.as_slice(), [serve] if serve == "serve")
+        || matches!(server.args.as_slice(), [serve, flag, model]
+            if serve == "serve" && flag == "--model" && Path::new(model).is_absolute() && Path::new(model).is_file());
+    if !server.enabled
+        || !supported
+        || !valid_args
+        || !Path::new(&server.command).is_absolute()
+        || !Path::new(&server.command).is_file()
+    {
+        return "\n\nSpaceSift unavailable. Use the original images only. Relative depth is unknown.".into();
+    }
+    let mut ids = Vec::new();
+    for image in images {
+        if !ids.contains(&image.id.as_str()) && ids.len() < 4 {
+            ids.push(image.id.as_str());
+            server
+                .args
+                .extend(["--image".into(), image.id.clone(), image.path.clone()]);
+        }
+    }
+    if latest.content.contains(REVIEW) {
+        if let Some(render) = latest.attachments.last().filter(|f| f.is_image()) {
+            server.args.extend(["--review".into(), render.path.clone()]);
+        }
+    }
+    servers.push(server);
+    format!("\n\nSpaceSift reference image_id(s) in order: {}. Call analyze_image once per needed reference without preview. At most one follow-up per image using analysis_id: compare_regions (a,b plus optional extra array of [a,b] pairs, 8 total) or inspect_region for one unclear detail. Boxes [left,top,right,bottom] in 0..1. Depth is relative, never mm or hidden geometry. On failure or unknown use original, no retry or external upload.", ids.join(", "))
+}

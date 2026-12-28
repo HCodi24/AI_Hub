@@ -120,12 +120,21 @@ impl McpClient {
 
     /// Runs one tool and returns its text (an error result is returned as text starting with `error:`).
     pub async fn call(&mut self, tool: &str, arguments: Value) -> Result<String> {
+        self.call_with_timeout(tool, arguments, CALL_TIMEOUT).await
+    }
+
+    pub(crate) async fn call_with_timeout(&mut self, tool: &str, arguments: Value, limit: Duration) -> Result<String> {
         let result = timeout(
-            CALL_TIMEOUT,
+            limit,
             self.request("tools/call", json!({"name": tool, "arguments": arguments})),
         )
         .await
-        .map_err(|_| anyhow!("Công cụ MCP chạy quá {} giây", CALL_TIMEOUT.as_secs()))??;
+        .map_err(|_| {
+            if self.name == crate::config::SPACE_SERVER {
+                let _ = self._child.start_kill();
+            }
+            anyhow!("Công cụ MCP chạy quá {} giây", limit.as_secs())
+        })??;
         self.images.extend(result_images(&result));
         self.images.truncate(MAX_IMAGES);
         Ok(result_text(&result))
@@ -219,7 +228,13 @@ impl McpTools {
                 Ok((client, tools)) => {
                     let index = found.clients.len();
                     found.clients.push(client);
-                    for tool in tools.into_iter().filter(|tool| can_write || tool.read_only) {
+                    for tool in tools.into_iter().filter(|tool| {
+                        if server.name == crate::config::SPACE_SERVER {
+                            tool.read_only && crate::config::SPACE_TOOLS.contains(&tool.name.as_str())
+                        } else {
+                            can_write || tool.read_only
+                        }
+                    }) {
                         found.tools.push(ToolRef {
                             function: function_name(&server.name, &tool.name),
                             server: server.name.clone(),
