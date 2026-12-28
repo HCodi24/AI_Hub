@@ -10,6 +10,16 @@ const program=z.object({
   expect:z.object({size:z.tuple([z.number().positive(),z.number().positive(),z.number().positive()]).optional(),
     count:z.number().int().positive().optional()}).strict().optional()
 }).strict();
+// A member between two points, its thickness set per end: splayed or tapered legs, raked posts, struts, handles.
+const value=z.union([z.number(),z.string().max(128)]), place=z.tuple([value,value,value]);
+const rodSpec=z.object({from:place,to:place,radius:value,radius2:value.optional()}).strict();
+/** Normal of a rod's two end sections. Within 20° of a world axis they are cut flat to it, so splayed feet stand flat. */
+function endNormal(axis:number[]){
+  const length=Math.hypot(...axis);
+  if(!(length>=.001))throw Error("Hai đầu thanh phải ở hai chỗ khác nhau.");
+  const unit=axis.map(v=>v/length), main=unit.findIndex(v=>Math.abs(v)>=Math.cos(Math.PI/9));
+  return main<0?unit:[0,1,2].map(i=>i===main?1:0);
+}
 type Binding=NonNullable<Project["bindings"]>[number];
 type Dict=Record<string,unknown>;
 
@@ -103,11 +113,17 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
     }
     if(data.strokes)data.strokes=objects(data.strokes).map(s=>({construction:false,sides:6,width:1,sweep:90,...s}));
     patch(data,uid,0);
+    // The schema wants an exact unit normal; a tilted one written with a few decimals is off by more than it allows.
+    const plane=data.plane as {normal?:unknown}|undefined, n=plane?.normal;
+    if(Array.isArray(n)&&n.every(v=>typeof v==="number")){
+      const length=Math.hypot(...n);
+      if(length>0)plane!.normal=n.map(v=>v/length);
+    }
     if(prior)Object.assign(prior,data);
     else sketches.push({id:uid,name:"Sketch "+(sketches.length+1),plane:{label:"XY",origin:[0,0,0],normal:[0,0,1]},...data} as Sketch);
   }
   for(const raw of spec.parts){
-    checkFields(raw,"id name folder color xyz yaw shape features append repeat");
+    checkFields(raw,"id name folder color xyz yaw shape features append repeat rod");
     const repeat=z.number().int().min(1).max(100).parse(raw.repeat??1);
     const prior=parts.find(p=>p.id===raw.id);
     if(raw.id!==undefined&&(!prior||repeat!==1))throw Error("Không thể lặp hoặc tìm chi tiết cần sửa.");
@@ -116,6 +132,32 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
       const data=structuredClone(raw);
       delete data.repeat;delete data.id;
       const id=prior?.id??crypto.randomUUID();
+      // A rod is stored as two round sketches and a loft between them, so it stays editable like any other part.
+      if(data.rod!==undefined){
+        const rod=rodSpec.parse(data.rod), num=(v:number|string)=>typeof v==="number"?v:calculate(v,parameters,i);
+        const moved=Array.isArray(data.xyz)?data.xyz.some(v=>v!==0):data.xyz!==undefined;
+        if(data.shape||moved||(data.yaw!==undefined&&data.yaw!==0))throw Error("Thanh (rod) đặt bằng from/to, không dùng shape, xyz hay yaw.");
+        const normal=endNormal(rod.to.map((v,k)=>num(v)-num(rod.from[k])));
+        const old=prior?.features?.[0]?.kind==="loft"?prior.features:undefined;
+        const title=String(data.name??prior?.name??"Thanh").slice(0,60)+(repeat>1?" "+(i+1):"");
+        const [first,second]=([["from","sketch",rod.radius],["to","second",rod.radius2??rod.radius]] as const).map(([end,ref,radius])=>{
+          if(!(num(radius)>0))throw Error("Bán kính thanh phải lớn hơn 0.");
+          const shared=parts.some(p=>p!==prior&&p.features?.some(f=>f.sketch===old?.[0][ref]||f.second===old?.[0][ref]));
+          const found=shared?undefined:sketches.find(s=>s.id===old?.[0][ref]);
+          if(!found&&sketches.length>=100)throw Error("Mỗi thanh dùng 2 Sketch, tối đa 100 Sketch: hãy bớt thanh.");
+          const section:Dict={name:title+(end==="from"?" · đầu 1":" · đầu 2"),plane:{label:"Đầu thanh",origin:[...rod[end]],normal:[...normal]},
+            strokes:[{kind:"circle",a:[0,0],b:[radius,0],construction:false,sides:6,width:1,sweep:90}]};
+          const uid=found?.id??crypto.randomUUID();
+          patch(section,uid,i);
+          if(found){delete found.constraints;delete found.outline;Object.assign(found,section);}
+          else sketches.push({id:uid,...section} as Sketch);
+          return uid;
+        });
+        // Operations given with the rod (or kept from before) apply after the loft.
+        data.features=[{kind:"loft",sketch:first,second},...(data.features!==undefined?objects(data.features):old?.slice(1)??[])];
+        data.shape=null;
+        delete data.rod;delete data.xyz;delete data.yaw;
+      }
       if(prior?.shape && data.shape)data.shape={...prior.shape,...fields.parse(data.shape)};
       if(prior?.mount?.fixed&&(data.xyz||data.yaw!==undefined))throw Error("Chi tiết đã cố định.");
       if(data.features!==undefined||data.append!==undefined){

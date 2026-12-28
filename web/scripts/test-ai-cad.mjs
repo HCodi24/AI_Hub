@@ -6,7 +6,7 @@ import {projections} from "../src/lib/cad/technical.ts";
 import {compileProgram} from "../src/lib/cad/cad-program.ts";
 import {projectSchema} from "../src/lib/cad/mscad.ts";
 import {activeCad,continueCad,drawingName,takeTab,openCadDraft,openCadFile,previewStoreFor,recordCadTurn,updateCadFile} from "../src/components/features/preview/preview-file-store.ts";
-import {optionalCadPayload,cadProposal,cadPrompt,canApplyCad,cadPayload,cadChatText,drawBrief,cadRepairNote,cadReviewFeedback} from "../src/lib/cad/ai-cad.ts";
+import {optionalCadPayload,cadProposal,cadPrompt,canApplyCad,cadPayload,cadChatText,drawBrief,cadRepairNote,cadReviewFeedback,referenceImages,drawingPictures,hasEarlierPicture} from "../src/lib/cad/ai-cad.ts";
 
 test("conversation allows plain answers and only consumes this turn's CAD command",()=>{
   const request="tôi muốn nó tròn quanh ly và xếp gần với nhau";
@@ -304,4 +304,47 @@ test("a lattice is one stroke: compiled, kept compact and drawn as all its copie
   assert.deepEqual(instances(mirror(stroke,0)).at(-1).a,[70,-30]);
   assert.ok(!projectSchema.safeParse({...doc,sketches:[{...doc.sketches[0],strokes:[{...stroke,kind:"line"}]}]}).success);
   assert.ok(cadPrompt(doc,undefined,"thêm lỗ","abc").includes('"grid":[4,2,20,20]'));
+});
+
+test("a memory block in the wrong case does not hide the draw signal or break the command",()=>{
+  assert.equal(drawBrief('MUTIS_DRAW: ghế ăn\n<memorY>{"title":"x"}</memorY>'),"ghế ăn");
+  assert.deepEqual(cadPayload('CAD_abc\n{"op":"edit"}\n<Memory>{"title":"x"}</Memory>',"abc"),{op:"edit"});
+});
+
+test("the reference picture goes with the follow-ups, not the app's own screenshot or an old one",()=>{
+  const say=(content,...mimes)=>({role:"user",content,attachments:mimes.map((mime,i)=>({id:content+i,mime}))});
+  const review=cadPrompt({name:"Ghế",parts:[]},undefined,"ghế\n"+cadReviewFeedback("1 Part"),"abc");
+  const chat=[say("vẽ ghế này","image/png","application/pdf"),say("MSCAD"),{...say(review,"image/webp"),content:review}];
+  assert.deepEqual(referenceImages(chat).map(a=>a.id),["vẽ ghế này0"]);
+  assert.deepEqual(referenceImages([say("ảnh lỗi","image/png"),say("câu khác"),say("vẽ cái bàn")]),[]);
+});
+
+test("a change asked in words gets the picture its drawing was made from, marked as the app's",()=>{
+  const user=(content,...mimes)=>({role:"user",content,attachments:mimes.map((mime,i)=>({id:content+i,mime}))});
+  const ai=(content)=>({role:"assistant",content,attachments:[]});
+  const drawn=ai("Ghế\nCAD_00000000-0000-4000-8000-000000000001\n{}");
+  const chat=[user("vẽ ghế","image/png"),drawn,user("đổi màu"),ai("Xong\nCAD_00000000-0000-4000-8000-000000000002\n{}"),user("cảm ơn"),ai("Không có gì"),user("sửa chân")];
+  assert.deepEqual(drawingPictures(chat).map(a=>a.id),["vẽ ghế0"]);
+  assert.deepEqual(drawingPictures([user("ảnh lỗi","image/png"),ai("Đã xem")]),[]);
+  const sent=cadPrompt({name:"Ghế",parts:[]},undefined,"sửa chân cho giống ảnh","abc","earlier");
+  assert.ok(hasEarlierPicture(sent) && !sent.includes("Use the images attached"));
+  assert.equal(cadChatText(sent,true,false),"sửa chân cho giống ảnh");
+  assert.ok(!hasEarlierPicture(cadPrompt({name:"Ghế",parts:[]},undefined,"vẽ ghế","abc",true)));
+});
+
+test("a memory block placed before the signal or the command does not hide it",()=>{
+  const memory='<memory>\n{"items":[]}\n</memory>';
+  assert.equal(drawBrief("Ghế KIKA.\n\n```mermaid\ngraph LR\n```\n\n"+memory+"\n\nMUTIS_DRAW: ghế ăn"),"ghế ăn");
+  assert.equal(drawBrief("Được.\nMUTIS_DRAW: cái bàn\n"+memory),"cái bàn");
+  assert.equal(drawBrief("Được.\n<memory>\nMUTIS_DRAW: trong ghi nhớ"),undefined);
+  const token="00000000-0000-4000-8000-000000000001", command='{"op":"error","message":"x"}';
+  for(const reply of [memory+"\nCAD_"+token+"\n"+command,"CAD_"+token+"\n"+memory+"\n"+command,"CAD_"+token+"\n"+command+"\n"+memory])
+    assert.deepEqual(cadPayload(reply,token),JSON.parse(command));
+});
+
+test("a remark after the command does not break it",()=>{
+  const token="00000000-0000-4000-8000-000000000001", command={op:"error",message:'a } " { b'};
+  const reply="Ghế.\nCAD_"+token+"\n"+JSON.stringify(command)+"\n\nGiả định: chân Ø30 mm {đều}.";
+  assert.deepEqual(cadPayload(reply,token),command);
+  assert.throws(()=>cadPayload("CAD_"+token+'\n{"op":"program"',token));
 });

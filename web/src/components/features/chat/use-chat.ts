@@ -12,7 +12,7 @@ import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
 import { cadAction, cadIntent } from "../preview/cad-session";
-import { drawBrief, cadPrompt, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { drawBrief, cadPrompt, drawingPictures, referenceImages, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { notify } from "@/components/toast/toast";
@@ -173,12 +173,15 @@ export function useChat() {
         const leadSource = config.data?.providers.find(item => item.id === lead.provider_id);
         chatStoreFor(id)?.getState().event("status", { provider_kind: leadSource?.kind, model: (lead.model || leadSource?.models[0] || "").trim() });
       }
+      // A picture sent before the "which tool" answer is still the reference for a new drawing.
+      const reference=draw?referenceImages(current.messages.slice(0,-1)):[];
+      // A change asked in words alone: an API model has not seen the drawing's picture since then. CLI sessions keep it.
+      const earlier=session && !attachments.length && !source?.kind.endsWith("_cli")?drawingPictures(current.messages.slice(0,-1)):[];
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
         chat_id: id, messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
-            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
-              // A picture sent before the "which tool" answer is still the reference for a new drawing.
-              attachments.length>0 || (!!draw && current.messages.some(m=>m.role==="user" && m.attachments?.some(a=>a.mime.startsWith("image/")))),session?.faceNote,session?.context)} : message)
+            ? {...message,attachments:message.attachments?.length?message.attachments:earlier.length?earlier:reference,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
+              earlier.length?"earlier":attachments.length>0 || reference.length>0,session?.faceNote,session?.context)} : message)
       }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
         if (refreshHistory) {

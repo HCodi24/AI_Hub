@@ -62,19 +62,21 @@ fn format_stamp(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 pub fn strip_blocks(text: &str) -> (String, Option<String>) {
+    // Models sometimes write the tag as <memorY>. ASCII folding keeps every byte position.
+    let folded = text.to_ascii_lowercase();
     let mut clean = String::new();
-    let mut rest = text;
+    let mut at = 0;
     let mut last = None;
-    while let Some(start) = rest.find("<memory>") {
-        clean.push_str(&rest[..start]);
-        rest = &rest[start + 8..];
-        let Some(end) = rest.find("</memory>") else {
+    while let Some(start) = folded[at..].find("<memory>").map(|found| at + found) {
+        clean.push_str(&text[at..start]);
+        let body = start + 8;
+        let Some(end) = folded[body..].find("</memory>").map(|found| body + found) else {
             return (clean, last);
         };
-        last = Some(rest[..end].to_owned());
-        rest = &rest[end + 9..];
+        last = Some(text[body..end].to_owned());
+        at = end + 9;
     }
-    clean.push_str(rest);
+    clean.push_str(&text[at..]);
     (clean, last)
 }
 pub const INSTRUCTION: &str = concat!(

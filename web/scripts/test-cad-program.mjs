@@ -130,3 +130,27 @@ test("native chair, archive, four primitives and twelve features",{skip:!process
     parts:[...features.map(f=>({name:f.at(-1).kind,features:f})),...["sphere","cylinder","cone"].map(kind=>({name:kind,shape:kind==="sphere"?{kind,radius:5}:{kind,radius:5,height:10}}))]});
   assert.equal((await build(other.doc)).length,15);
 });
+
+test("a rod becomes two editable sketches and a loft, flat ended when nearly upright",()=>{
+  const {doc,part}=compile({op:"program",parameters:{H:400},parts:[{name:"Leg",repeat:2,
+    rod:{from:["=i*300",0,0],to:["=i*300+20",0,"=H"],radius:12,radius2:18},features:[{kind:"fillet",value:2}]}]});
+  assert.equal(doc.parts.length,2);
+  assert.deepEqual(part.features.map(f=>f.kind),["loft","fillet"]);
+  const [low,high]=[part.features[0].sketch,part.features[0].second].map(id=>doc.sketches.find(s=>s.id===id));
+  assert.deepEqual([low.plane.origin,high.plane.origin,high.plane.normal],[[0,0,0],[20,0,400],[0,0,1]]);
+  assert.deepEqual([low.strokes[0].b,high.strokes[0].b],[[12,0],[18,0]]);
+  // Parameters still drive it, and editing it again reuses its sketches.
+  const taller=compile({op:"program",parameters:{H:500}},doc).doc;
+  assert.equal(taller.sketches.find(s=>s.id===high.id).plane.origin[2],500);
+  const edited=compile({op:"program",parts:[{id:part.id,rod:{from:[0,0,0],to:[200,0,200],radius:10}}]},doc).doc;
+  assert.equal(edited.sketches.length,4);
+  const slant=edited.sketches.find(s=>s.id===high.id).plane.normal;
+  assert.ok(Math.abs(slant[0]-Math.SQRT1_2)<1e-9 && Math.abs(slant[2]-Math.SQRT1_2)<1e-9);
+  assert.deepEqual(edited.parts[0].features.map(f=>f.kind),["loft","fillet"]);
+  assert.throws(()=>compile({op:"program",parts:[{name:"X",rod:{from:[0,0,0],to:[0,0,0],radius:5}}]}),/khác nhau/);
+  assert.throws(()=>compile({op:"program",parts:[{name:"X",xyz:[1,0,0],rod:{from:[0,0,0],to:[0,0,9],radius:5}}]}),/from\/to/);
+  // A tilted sketch plane written with a few decimals is accepted.
+  const tilted=compile({op:"program",sketches:[{key:"s",plane:{label:"Back",origin:[0,0,0],normal:[0,-0.99,0.14]},strokes:[{kind:"rect",a:[0,0],b:[10,10]}]}],
+    parts:[{name:"Panel",features:[{kind:"extrude",value:5,sketch:"s"}]}]}).doc;
+  assert.ok(Math.abs(Math.hypot(...tilted.sketches[0].plane.normal)-1)<1e-9);
+});

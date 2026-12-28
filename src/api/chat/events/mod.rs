@@ -21,8 +21,9 @@ fn turn_provider(kind: &str) -> Option<&str> {
 /// Strip memory protocol blocks from assistant messages on disk while preserving the in-memory record.
 /// Saves the record; the error text (already readable, e.g. "Ổ đĩa đầy: …") when it could not be saved.
 fn persist_clean(store: &ChatStore, record: &mut ChatRecord) -> Option<String> {
-    let has_memory_block =
-        |message: &ChatMessage| message.role == "assistant" && message.content.contains("<memory>");
+    let has_memory_block = |message: &ChatMessage| {
+        message.role == "assistant" && message.content.to_ascii_lowercase().contains("<memory>")
+    };
     let result = if record.messages.iter().any(has_memory_block) {
         let mut clean = record.clone();
         for message in clean

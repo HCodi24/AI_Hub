@@ -4,7 +4,7 @@ import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
 import { canRepair, repairProgram, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
 import { projections } from "@/lib/cad/technical";
-import { cadPayload, cadPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { cadPayload, cadPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, referenceImages } from "@/lib/cad/ai-cad";
 import { http } from "@/lib/http";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
@@ -64,11 +64,13 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       const chat=useChatStore.getState();
       return storeId!==null && chat.id===storeId && !chat.streaming;
     }
-    // With a picture attached the reply may have no command: the drawing is fine as it is.
-    async function ask(feedback:string,attachments?:ChatAttachmentInput[]){
+    // With a picture of the build attached the reply may have no command: the drawing is fine as it is.
+    async function ask(feedback:string,shot?:ChatAttachmentInput){
       check();
       if(!chatReady())throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
-      setStep(attachments?"look":feedback?"repair":undefined);
+      setStep(shot?"look":feedback?"repair":undefined);
+      // A follow-up is judged against the same pictures the drawing was asked from.
+      const attachments=[...(feedback?referenceImages(useChatStore.getState().messages):[]),...(shot?[shot]:[])];
       const token=crypto.randomUUID();
       replyToken=token;
       const prompt=cadPrompt(source,selected,request+"\n"+feedback,token);
@@ -76,7 +78,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
       if(state.id!==storeId || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
-      return attachments?optionalCadPayload(answer.content,token):cadPayload(answer.content,token);
+      return shot?optionalCadPayload(answer.content,token):cadPayload(answer.content,token);
     }
     async function review(command:unknown){
       check();
@@ -103,7 +105,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
         const data=await reviewShot(built.doc,built.items.map(x=>x.solid),signal);
         const upload=await http.request("/attachments",{method:"POST",body:JSON.stringify({chat_id:storeId,data}),signal});
         const {id,mime}=z.object({id:z.string(),mime:z.string()}).parse(await upload.json());
-        const command=await ask(cadReviewFeedback(built.summary),[{id,mime,name:"ban-ve.webp"}]);
+        const command=await ask(cadReviewFeedback(built.summary),{id,mime,name:"ban-ve.webp"});
         if(command)return await review(command);
       }catch(e){
         if(signal.aborted)throw e;

@@ -111,5 +111,8 @@ fn strip_blocks_and_instruction_size() {
     let (text, last) = strip_blocks("a<memory>none</memory>b<memory>{\"x\":1}</memory>c<memory>unfinished");
     assert_eq!((text.as_str(), last.as_deref()), ("abc", Some("{\"x\":1}")));
     assert_eq!(strip_blocks("plain"), ("plain".into(), None));
+    // A tag in the wrong case is still the block, not part of the reply.
+    let (text, last) = strip_blocks("vẽ ghế\n<memorY>{\"x\":\"đ\"}</memorY>");
+    assert_eq!((text.as_str(), last.as_deref()), ("vẽ ghế\n", Some("{\"x\":\"đ\"}")));
     assert!(INSTRUCTION.chars().count() <= 700 && stamp().len() == 20);
 }

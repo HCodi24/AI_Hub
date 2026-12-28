@@ -3,7 +3,7 @@ import { Virtuoso } from "react-virtuoso";
 import { EmptyState } from "@/components/empty-state/empty-state";
 import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
-import { cadChatText, cadRepairNote, cadToken, replayCad } from "@/lib/cad/ai-cad";
+import { cadChatText, hasEarlierPicture, cadRepairNote, cadToken, replayCad } from "@/lib/cad/ai-cad";
 import { deserialize, start } from "@/lib/cad/mscad";
 import { cadDraftPath, openCadDraft, openCadFile, previewStoreFor } from "../preview/preview-file-store";
 import { useStore } from "zustand";
@@ -56,6 +56,8 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
   const message = useMemo(() => {
     if (!raw) return raw;
     const content = cadChatText(raw.content, raw.role === "user", streaming);
+    // The app sent the drawing's picture along again: do not show it as if the user had attached it here.
+    if (raw.role === "user" && hasEarlierPicture(raw.content)) return { ...raw, content, attachments: [] };
     return content === raw.content ? raw : { ...raw, content };
   }, [raw, streaming]);
   const latest = useChatStore(s => index === s.messages.length - 1);

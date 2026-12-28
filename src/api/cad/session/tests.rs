@@ -235,3 +235,40 @@ fn rounded_plane_normals_become_unit_vectors() {
         assert!(compiler::compile(&empty, &cut(normal), None).is_err());
     }
 }
+
+#[test]
+fn a_rod_becomes_two_editable_sketches_and_a_loft() {
+    let empty = json!({"name":"Test","parts":[]});
+    let legs = json!({"op":"program","parameters":{"H":400},"parts":[{"name":"Leg","repeat":2,
+        "rod":{"from":["=i*300",0,0],"to":["=i*300+20",0,"=H"],"radius":12,"radius2":18},
+        "features":[{"kind":"fillet","value":2}]}]});
+    let doc = compiler::compile(&empty, &legs, None).unwrap()["doc"].clone();
+    let part = &doc["parts"][1];
+    assert_eq!(part["features"][0]["kind"], "loft");
+    assert_eq!(part["features"][1]["kind"], "fillet");
+    let sketch = |doc: &serde_json::Value, id: &serde_json::Value| {
+        doc["sketches"].as_array().unwrap().iter().find(|s| s["id"] == *id).unwrap().clone()
+    };
+    let top = part["features"][0]["second"].clone();
+    assert_eq!(sketch(&doc, &top)["plane"]["origin"], json!([320, 0, 400]));
+    assert_eq!(sketch(&doc, &top)["plane"]["normal"], json!([0.0, 0.0, 1.0]));
+    assert_eq!(sketch(&doc, &top)["strokes"][0]["b"], json!([18, 0]));
+    // Parameters still drive it, and editing it again reuses its sketches.
+    let taller = json!({"op":"program","parameters":{"H":500}});
+    let taller = compiler::compile(&doc, &taller, None).unwrap()["doc"].clone();
+    assert_eq!(sketch(&taller, &top)["plane"]["origin"][2], 500);
+    let lean = json!({"op":"program","parts":[{"id":part["id"],
+        "rod":{"from":[0,0,0],"to":[200,0,200],"radius":10}}]});
+    let edited = compiler::compile(&doc, &lean, None).unwrap()["doc"].clone();
+    assert_eq!(edited["sketches"].as_array().unwrap().len(), 4);
+    let slant = sketch(&edited, &top)["plane"]["normal"][0].as_f64().unwrap();
+    assert!((slant - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9);
+    assert_eq!(edited["parts"][1]["features"].as_array().unwrap().len(), 2);
+    for bad in [
+        json!({"name":"X","rod":{"from":[0,0,0],"to":[0,0,0],"radius":5}}),
+        json!({"name":"X","xyz":[1,0,0],"rod":{"from":[0,0,0],"to":[0,0,9],"radius":5}}),
+    ] {
+        let cmd = json!({"op":"program","parts":[bad]});
+        assert!(compiler::compile(&empty, &cmd, None).is_err());
+    }
+}
