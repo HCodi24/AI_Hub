@@ -54,6 +54,9 @@ export const sketchSchema = z.object({
 export type Sketch = z.infer<typeof sketchSchema>;
 export type Stroke = z.infer<typeof stroke>;
 export const projectSchema = z.object({
+  parameters:z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/),axis).optional(),
+  bindings:z.array(z.object({id:z.string().uuid(),field:z.string().max(100),
+    expression:z.string().max(128),index:z.number().int().min(0).max(99),last:axis})).max(3000).optional(),
   sheet:z.object({title:z.string().max(80),author:z.string().max(80),code:z.string().max(40),
     cut:axis,dimensions:z.boolean()}).strict().optional(),
   name, parts: z.array(partSchema).max(100),
@@ -102,7 +105,7 @@ export async function unpack(data: Blob): Promise<History> {
   return deserialize(await (await archive("open", data)).text());
 }
 
-export type Solid = { step: ArrayBuffer; packet: ArrayBuffer };
+export type Solid = { step: ArrayBuffer; packet: ArrayBuffer; volume?:number };
 export function assemblyTransform(part:Part,parts:Part[],sketches:Sketch[]=[]){
   const seen=new Set<string>();
   function frame(p:Part){
@@ -167,7 +170,8 @@ export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketc
   const n = Number(response.headers.get("x-step-size"));
   const bytes = await response.arrayBuffer();
   if (!Number.isSafeInteger(n) || n <= 0 || n >= bytes.byteLength) throw Error("Dữ liệu hình học không hợp lệ.");
-  return { step: bytes.slice(0,n), packet: bytes.slice(n) };
+  const volume=Number(response.headers.get("x-volume-mm3"));
+  return { step: bytes.slice(0,n), packet: bytes.slice(n),volume:volume>0?volume:undefined };
 }
 export async function pack(history: History, solids: Map<string, Solid>, png?: Blob) {
   const chunks: BlobPart[] = [];

@@ -3,6 +3,11 @@ import { Virtuoso } from "react-virtuoso";
 import { EmptyState } from "@/components/empty-state/empty-state";
 import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
+import { cadChatText, replayCad } from "@/lib/cad/ai-cad";
+import { deserialize, start } from "@/lib/cad/mscad";
+import { cadDraftPath, openCadDraft } from "../preview/preview-file-store";
+import { Button } from "@/components/button/button";
+import { Box } from "lucide-react";
 import { parseChatQuestions } from "@/lib/chat-questions";
 import { chatApi } from "@/apis/chat.api";
 import { notify } from "@/components/toast/toast";
@@ -39,13 +44,18 @@ const SCROLL_COMPONENTS = { Scroller, Footer };
 type MessageListActions = { send: SendReply; retryTurn: (chatId: string, index: number) => void; taskBoardEnabled: boolean };
 
 const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardEnabled }: MessageListActions & { index: number }) {
-  const message = useChatStore(s => s.messages[index]);
+  const raw = useChatStore(s => s.messages[index]);
   const idle = useChatStore(s => !s.streaming);
   const id = useChatStore(s => s.id);
   const canRetry = useChatStore(s => s.messages[index]?.role === "user" && failedTurnIndex(s) === index);
   const retrying = useChatStore(s => s.retryingIndex === index);
   const cardRunning = useCardStore(s => Boolean(s.running));
   const streaming = useChatStore(s => s.streaming && index === s.messages.length - 1);
+  const message = useMemo(() => {
+    if (!raw) return raw;
+    const content = cadChatText(raw.content, raw.role === "user", streaming);
+    return content === raw.content ? raw : { ...raw, content };
+  }, [raw, streaming]);
   const latest = useChatStore(s => index === s.messages.length - 1);
   const status = useChatStore(s => s.streaming && index === s.messages.length - 1 ? s.status : undefined);
   const questions = useMemo(() => message?.role === "assistant" ? parseChatQuestions(message.content).questions : [], [message?.role, message?.content]);
@@ -54,6 +64,18 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
   const denied = useChatStore(s => latest && !s.streaming ? s.denied : null);
   const approval = useChatStore(s => latest ? s.approval : null);
   const askedText = useChatStore(s => s.messages[index - 1]?.role === "user" ? s.messages[index - 1].content : "");
+  const cad = useMemo(() => !streaming && raw?.role === "assistant" && !raw.error
+    ? replayCad(raw.content) : undefined, [raw, streaming]);
+  function reopenCad() {
+    if (!cad) return;
+    try {
+      const saved = localStorage.getItem(cadDraftPath(id, cad.token));
+      const project = saved ? deserialize(saved) : start({ name: "Thiết kế mới", parts: [] });
+      openCadDraft(id, cad.token, { command: cad.command, request: cadChatText(askedText, true, false) }, project);
+    } catch {
+      notify("Không đọc được bản nháp đã lưu. MutiS đã giữ nguyên dữ liệu.");
+    }
+  }
   const nextUserMessage = useChatStore(s => s.messages[index + 1]?.role === "user" ? s.messages[index + 1].content : undefined);
   const hideQuestion = latest && canReply && !approval && !(denied && askedText)
     && questions.length === 0 && desktopGrant.kind === "none" && chatChoices(message.content).length > 0;
@@ -69,6 +91,7 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     }
   };
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
+    cadAction={cad && <div><Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button></div>}
     hideQuestion={hideQuestion} onRetry={canRetry || retrying ? () => retryTurn(id, index) : undefined} retryDisabled={retrying || cardRunning}
     replies={message.role === "assistant" && approval ? <ApprovalCard key={approval.id} id={approval.id} command={approval.command} />
       : message.role === "assistant" && denied && askedText ? <PermissionRetry key={`${id}:${index}:denied`} need={denied} text={askedText} send={send} />

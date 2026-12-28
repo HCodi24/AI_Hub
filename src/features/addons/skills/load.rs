@@ -71,7 +71,7 @@ pub(crate) fn load_skill(
         .transpose()
 }
 
-fn read_skill(file: PathBuf, directory: PathBuf) -> Result<LoadedSkill> {
+pub(super) fn read_skill(file: PathBuf, directory: PathBuf) -> Result<LoadedSkill> {
     let mut bytes = Vec::new();
     fs::File::open(&file)
         .and_then(|file| file.take(MAX_SKILL_BYTES + 1).read_to_end(&mut bytes))

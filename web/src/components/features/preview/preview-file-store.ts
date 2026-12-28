@@ -1,6 +1,7 @@
 import { createStore, type StoreApi } from "zustand";
 
-export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: import("@/lib/cad/mscad").History };
+export type CadDraft={request:string;command:unknown};
+export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: import("@/lib/cad/mscad").History; cadDraft?:CadDraft };
 
 type PreviewView = {
   files: PreviewFile[];
@@ -59,6 +60,20 @@ export function previewStoreFor(id: string | null) {
   });
   stores.set(id, store);
   return store;
+}
+
+export const cadDraftPath=(id:string,token:string)=>"mscad:v1:"+id+":"+token;
+
+export function openCadDraft(id:string,token:string,draft:CadDraft,project:NonNullable<PreviewFile["project"]>){
+  const store=previewStoreFor(id);
+  const path=cadDraftPath(id,token);
+  const existing=store.getState().files.find(f=>f.path===path);
+  const applied=project.current.parts.length>0 || project.past.length>0 || project.future.length>0;
+  if(existing?.project && !existing.cadDraft && !existing.project.current.parts.length &&
+      !existing.project.past.length && !existing.project.future.length && !existing.project.current.sketches?.length){
+    store.getState().closeFile(path);
+  }
+  store.getState().openFile({path,name:project.current.name+".mscad",project,cadDraft:applied?undefined:draft});
 }
 
 export function clearChatPreview(id: string) {

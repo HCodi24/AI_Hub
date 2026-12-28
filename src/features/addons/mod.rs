@@ -4,6 +4,7 @@ mod claude;
 mod github;
 mod paths;
 mod skills;
+pub(crate) use skills::cad;
 
 pub(crate) use claude::personal_claude_home;
 pub use claude::{

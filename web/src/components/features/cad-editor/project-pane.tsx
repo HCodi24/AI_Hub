@@ -82,14 +82,21 @@ export function ProjectDialog({ storeId, close }: { storeId: string | null; clos
   </dialog>;
 }
 
-export function ProjectPane({ path, history, storeId, hidden }: {
+export function ProjectPane({ path, history, storeId, hidden, draft }: {
+  draft?:import("../preview/preview-file-store").CadDraft;
   path: string; history: History; storeId: string | null; hidden: boolean;
 }) {
   const doc = history.current;
   const [planeIndex,setPlane] = useState(0);
   const [shift,setShift] = useState("0");
   const [feature,setFeature] = useState<boolean|number>(false);
-  const [ai,setAi] = useState(false);
+  const [ai,setAi] = useState(!!draft);
+  function closeAi(){
+    if(draft)previewStoreFor(storeId).setState(state=>({
+      files:state.files.map(f=>f.path===path?{...f,cadDraft:undefined}:f)
+    }));
+    setAi(false);
+  }
   const [panel,setPanel]=useState<"assembly"|"sheet"|null>(null);
   const [showProfiles,toggleProfiles] = useState(false);
   const [sketchId,setSketch] = useState("");
@@ -171,9 +178,9 @@ export function ProjectPane({ path, history, storeId, hidden }: {
   const folders = [...new Set(doc.parts.map(p => p.folder))];
   if(ai) return <section className={styles.pane} hidden={hidden}>
     <AiCadPane path={path} hidden={hidden} storeId={storeId} history={history} selected={selected}
-      close={()=>setAi(false)} apply={(next,{part,solid})=>{
-        cache.current.set(solidRequest(part,next.sketches,next.parts),solid);
-        update(next);select(part.id);setAi(false);
+      draft={draft} cached={key=>cache.current.get(key)} close={closeAi} apply={(next,items,focus)=>{
+        for(const {part,solid} of items)cache.current.set(solidRequest(part,next.sketches,next.parts),solid);
+        update(next);select(focus);closeAi();
       }}/>
   </section>;
   return <section className={styles.pane} hidden={hidden}>

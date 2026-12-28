@@ -5,7 +5,9 @@
 .row select { max-width: min(200px, 100%); min-height: 32px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .empty { margin: auto; padding: 16px; color: var(--muted); }
-.ai { margin: auto; width: min(100%, 560px); padding: 16px; display: grid; gap: 12px; }
+.ai { margin: auto; width: min(100%, 560px); padding: 16px; display: grid; gap: 12px; overflow: auto; }
+.ai form { display: grid; gap: 8px; }
+.ai form input { margin-left: auto; min-width: 0; }
 .ai textarea { font: inherit; color: inherit; background: var(--bg); padding: 12px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
 .ai small { color: var(--muted); }
 .tools { max-height: 40vh; overflow: auto; flex: none; font-size: 13px; }

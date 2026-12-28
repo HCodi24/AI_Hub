@@ -41,6 +41,15 @@ pub(super) async fn expand_message(
     content: &str,
     provider_kind: &str,
 ) -> ApiResult<Option<String>> {
+    if content.starts_with(addons::cad::PREFIX) {
+        let path = state.config_path.clone();
+        let prompt = content.to_owned();
+        return tokio::task::spawn_blocking(move || addons::cad::expand(&path, &prompt))
+            .await
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không đọc được skill CAD"))?
+            .map(Some)
+            .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e.to_string()));
+    }
     let leading = slash_command(content).is_some();
     let names = match slash_command(content) {
         Some(name) if addons::valid_skill_name(name) => vec![name.to_owned()],

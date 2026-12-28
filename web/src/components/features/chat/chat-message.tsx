@@ -79,7 +79,7 @@ function CopyMessageButton({ text }: { text: string }) {
   </IconButton>;
 }
 
-export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
+export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, cadAction, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; cadAction?: ReactNode; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
   const user = message.role === "user";
   const folder = useChatStore((state) => state.settings.folder);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
@@ -156,6 +156,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}
       </section>}
     </> : <AiMessageText chatId={chatId} content={own?.text ?? message.content} streaming={streaming} hideQuestion={hideQuestion} />}
+    {cadAction}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
       {message.attachments.map(attachment => {
         const docKind = attachment.mime === PDF_MIME ? "pdf" : attachment.mime === DOCX_MIME ? "docx" : null;

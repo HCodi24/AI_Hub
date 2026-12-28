@@ -5,7 +5,7 @@ type Sheet=NonNullable<Project["sheet"]>;
 export type Page={lines:Line[];texts:[number,number,string][]};
 
 // Single-solid packet produced by mutis_primitive. Ignore triangle diagonals within a face.
-export function projections(packets:ArrayBuffer[],cut:number){
+export function projections(packets:ArrayBuffer[],cut:number|null){
   const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
   const views:Line[][]=[[],[],[],[]];
   const axes=[[0,2],[0,1],[1,2]];
@@ -25,6 +25,15 @@ export function projections(packets:ArrayBuffer[],cut:number){
       const pos=i;
       i+=size+normals;
       const end=i+indices;
+      if(cut===null){
+        for(let j=0;j<size;j++){
+          const d=j%3,v=floats[pos+j];
+          min[d]=Math.min(min[d],v);
+          max[d]=Math.max(max[d],v);
+        }
+        i=end;
+        continue;
+      }
       const vertex=(id:number):P=>{
         const start=pos+id*3;
         return [floats[start],floats[start+1],floats[start+2]];

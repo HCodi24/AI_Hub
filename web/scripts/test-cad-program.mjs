@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {calculate,compileProgram,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
+import {cadPayload,cadPrompt,canApplyCad} from "../src/lib/cad/ai-cad.ts";
+import {start,change,projectSchema,serialize,deserialize,buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {projections} from "../src/lib/cad/technical.ts";
+
+const empty={name:"Ghế",parts:[]};
+const compile=(input,doc=empty)=>compileProgram(doc,input,x=>projectSchema.parse(x));
+const box=(name,x,y,z,length,width,height,repeat=1,value=3)=>({
+  name,xyz:[x,y,z],shape:{kind:"box",length,width,height},repeat,features:[{kind:"fillet",value}]
+});
+const chair={op:"program",parameters:{H:420},expect:{size:[450,480,850],count:19},parts:[
+  box("Mặt",0,0,"=H",450,440,30,1,12),
+  box("Chân","=20+i*370",24,0,40,40,"=H",2),
+  box("Trụ","=20+i*370",440,0,40,40,850,2),
+  box("Đà","=27+i*370",64,"=H-70",26,376,70,2),
+  box("Giằng","=29+i*370",64,155,22,376,30,2),
+  box("Đà ngang",60,"=31+i*416","=H-70",330,26,70,2),
+  box("Giằng ngang",51,244,155,348,22,30),
+  box("Tựa trên",60,443,776,330,34,74,1,6),
+  box("Tựa dưới",60,445,505,330,30,35,1,4),
+  box("Nan","=96+i*54",450,540,42,20,236,5,6)
+]};
+const {doc}=compile(cadPayload("CAD_123\n"+JSON.stringify(chair,null,2)+"\n<memory>none</memory>","123"));
+test("chair, multi-edit, manual override, parameter rebuild, undo and redo",()=>{
+  assert.equal(doc.parts.length,19);
+  const original=start(doc);
+  const prompt=cadPrompt(doc,doc.parts[1],"Đổi chân","123");
+  assert.ok(prompt.includes('"selected":"'+doc.parts[1].id+'"')&&prompt.includes(doc.parts[18].id));
+  const edited=compile({op:"program",parts:doc.parts.slice(1,3).map(p=>({id:p.id,shape:{width:39}}))},doc).doc;
+  edited.parts[1].shape.height=400;
+  const result=compile({op:"program",parameters:{H:430}},edited).doc;
+  assert.deepEqual(result.parts.slice(1,3).map(p=>[p.shape.width,p.shape.height]),[[39,400],[39,430]]);
+  assert.equal(result.parts[0].xyz[2],430);
+  const applied=change(original,result);
+  assert.equal(canApplyCad(original,applied),false);
+  const undo=change(deserialize(serialize(applied)),"undo");
+  assert.deepEqual(undo.current,doc);
+  assert.deepEqual(change(undo,"redo").current,result);
+});
+test("reject unsafe or oversized instructions",()=>{
+  assert.equal(calculate("=(H-2)*3/2+i",{H:10},2),14);
+  for(const expr of ["=eval(1)","=this.x","=constructor","=1/0","=i++","=NaN"])assert.throws(()=>calculate(expr,{},0));
+  assert.throws(()=>compile({...chair,parts:[{...chair.parts[0],repeat:101}]}));
+  assert.throws(()=>compile({...chair,expect:{count:20}}));
+  assert.throws(()=>compile({op:"program",parts:[{name:"A",features:[{kind:"extrude",sketch:"bad",value:2}]}]}));
+});
+test("one repair keeps the initial target even if omitted",async()=>{
+  let calls=0;
+  const ask=async feedback=>{
+    if(++calls===1)return {...chair,expect:{size:[450,480,850],count:20}};
+    assert.match(feedback,/19/);
+    return {...chair,expect:undefined};
+  };
+  await assert.rejects(reviewProgram(ask,async x=>compile(x)),/20/);
+  assert.equal(calls,2);
+  const fixed=await reviewProgram(async feedback=>feedback?chair:{...chair,parts:chair.parts.slice(1)},async x=>compile(x));
+  assert.equal(fixed.doc.parts.length,19);
+});
+test("native chair, archive, four primitives and twelve features",{skip:!process.env.MUTIS_CAD_TEST_URL},async t=>{
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(url,opts)=>native(new URL(url,process.env.MUTIS_CAD_TEST_URL),opts));
+  async function build(project){
+    const items=[];
+    for(const part of project.parts){
+      const solid=await buildSolid(part,new AbortController().signal,project.sketches,project.parts);
+      assert.ok(solid.volume>0,part.name);
+      items.push({part,solid});
+    }
+    return items;
+  }
+  const items=await build(doc);
+  const bounds=projections(items.map(i=>i.solid.packet),null);
+  t.diagnostic(verifyGeometry(items,bounds,chair.expect.size));
+  assert.throws(()=>verifyGeometry(items,bounds,[450,480,851]));
+  const archive=await pack(start(doc),new Map(items.map(i=>[i.part.id,i.solid])));
+  const reopened=(await unpack(archive)).current;
+  assert.deepEqual(reopened,doc);
+  const taller=compile({op:"program",parameters:{H:430}},reopened).doc;
+  const seat=await buildSolid(taller.parts[0],new AbortController().signal,taller.sketches,taller.parts);
+  assert.equal(projections([seat.packet],null).max[2],460);
+  let attempts=0;
+  const measured=await reviewProgram(async feedback=>{
+    attempts++;
+    if(feedback)assert.match(feedback,/460 × 480 × 850/);
+    return feedback?chair:{...chair,parts:[{...chair.parts[0],shape:{...chair.parts[0].shape,length:460}},...chair.parts.slice(1)]};
+  },async spec=>{
+    const candidate=compile(spec);
+    const draft=await build(candidate.doc);
+    return verifyGeometry(draft,projections(draft.map(i=>i.solid.packet),null),candidate.expected);
+  });
+  assert.equal(attempts,2);
+  assert.match(measured,/19 Part/);
+  const sketch=(key,kind,a,b,z=0,normal=[0,0,1])=>({key,plane:{label:key,origin:[0,0,z],normal},strokes:[{kind,a,b}]});
+  const base={kind:"extrude",sketch:"rect",value:20};
+  const features=[[base],[{kind:"revolve",value:360,sketch:"rect"}],[{kind:"loft",sketch:"rect",second:"top"}],
+    [{kind:"sweep",sketch:"disk",second:"path"}],
+    ...["cut","fuse","common"].map((kind,i)=>[base,{kind,value:[-20,10,-10][i],sketch:"hole"}]),
+    ...["fillet","chamfer","shell","pattern","mirror"].map(kind=>[base,{kind,axis:kind==="shell"?2:0,value:kind==="pattern"?110:kind==="mirror"?0:2}])];
+  const other=compile({op:"program",sketches:[sketch("rect","rect",[0,0],[100,50]),sketch("top","rect",[0,0],[100,50],20),
+    sketch("hole","circle",[50,25],[55,25],20),sketch("disk","circle",[0,0],[5,0]),sketch("path","line",[0,0],[0,20],0,[0,-1,0])],
+    parts:[...features.map(f=>({name:f.at(-1).kind,features:f})),...["sphere","cylinder","cone"].map(kind=>({name:kind,shape:kind==="sphere"?{kind,radius:5}:{kind,radius:5,height:10}}))]});
+  assert.equal((await build(other.doc)).length,15);
+});

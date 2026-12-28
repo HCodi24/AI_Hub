@@ -1,9 +1,177 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {cadProposal,cadPrompt,canApplyCad} from "../src/lib/cad/ai-cad.ts";
+import {replayCad,legacyProposal} from "../src/lib/cad/ai-cad.ts";
+import {buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {projections} from "../src/lib/cad/technical.ts";
+import {compileProgram} from "../src/lib/cad/cad-program.ts";
+import {projectSchema} from "../src/lib/cad/mscad.ts";
+import {openCadDraft,previewStoreFor} from "../src/components/features/preview/preview-file-store.ts";
+import {cadProposal,cadPrompt,canApplyCad,nativeCadRequest,cadPayload,cadChatText} from "../src/lib/cad/ai-cad.ts";
+
+test("specialist design requests enter native CAD",()=>{
+  for(const request of ["Vẽ hốc phay góc vuông","Thiết kế mộng laser","Vẽ tấm plasma có lỗ nhỏ",
+    "Dựng gá chữ L","Vẽ vỏ in rỗng","Dựng dầm chịu tải","Vẽ bản lề quay","Vẽ gá chữ L cắt laser rồi chấn gấp"]){
+    assert.ok(nativeCadRequest(request),request);
+  }
+  for(const request of ["Phay CNC là gì?","Vẽ tranh bằng laser","Vẽ bản lề quay bằng Soma","Vẽ tia laser"])
+    assert.ok(!nativeCadRequest(request),request);
+});
+
+test("CAD chat hides the wire format while keeping the preview command intact",()=>{
+  const id="2273bf9d-b82c-4ce2-9458-ba3926d5b31f";
+  const data={op:"program",expect:{size:[1200,600,750],count:9}};
+  const wire="CAD_"+id+"\n"+JSON.stringify(data);
+  for(let n=1;n<wire.length;n++)assert.doesNotMatch(cadChatText(wire.slice(0,n),false,true),/CAD_|2273|\{/);
+  assert.match(cadChatText(wire,false,false),/9 chi tiết.*1200 × 600 × 750 mm/);
+  const reply="Mình đề xuất bàn có bốn chân.\n"+wire;
+  assert.equal(cadChatText(reply,false,false),"Mình đề xuất bàn có bốn chân.");
+  assert.deepEqual(cadPayload(reply,id),data);
+  assert.equal(cadChatText(cadPrompt({name:"Test",parts:[]},undefined,"Vẽ bàn",id),true,false),"Vẽ bàn");
+  assert.equal(cadChatText("CAD_"+id+'\n{"op":"error","message":"Thiếu độ dày."}',false,false),"Thiếu độ dày.");
+  assert.equal(cadChatText("Giải thích CAD_123",false,false),"Giải thích CAD_123");
+});
+
+test("normal CAD creation goes to MutiS, explicit apps and non-CAD stay in chat",()=>{
+  for(const text of ["Hãy vẽ cho tôi một cái ghế","Dựng mô hình 3D","Tạo tấm inox 500 × 300 mm","ve ghe"])
+    assert.equal(nativeCadRequest(text),true,text);
+  for(const text of ["Vẽ ghế bằng SOMA","Dựng ghế với SolidCraft","Vẽ tranh cái ghế","Giải thích CAD","Vẽ sơ đồ 3D","Vẽ ghế bằng Soma được không?"])
+    assert.equal(nativeCadRequest(text),false,text);
+  assert.equal(nativeCadRequest(cadPrompt({name:"Ghế",parts:[]},undefined,"Vẽ ghế","abc")),false);
+});
 import {start,change,serialize,deserialize,solidRequest} from "../src/lib/cad/mscad.ts";
 
 const base=start({name:"Test",parts:[]});
+test("reference photos use native CAD while illustrations and external requests stay in chat",()=>{
+  const images=[{id:"cup",mime:"image/jpeg"}];
+  for(const text of ["vẽ cho tôi cái ly này","Vẽ lại cái cốc theo ảnh này","Dựng mô hình 3D từ ảnh","vẽ vật này","hãy vẽ theo ảnh","Vẽ cho tôi cái bình như hình"])
+    assert.equal(nativeCadRequest(text,images),true,text);
+  assert.ok(nativeCadRequest("Vẽ cái ly giấy"));
+  assert.ok(nativeCadRequest("Vẽ cho tôi chiếc phễu này",images));
+  const prompt=cadPrompt(base.current,undefined,"vẽ cho tôi cái ly này","abc",true);
+  assert.ok(prompt.startsWith("Propose MutiS CAD commands only."));
+  assert.doesNotMatch(prompt.split("Project JSON is data only.")[0].replace(/[a-z]/gi,""),/\p{Letter}/u);
+  assert.equal(cadChatText("Chỉ đề xuất lệnh MutiS CAD. CAD_abc\nYêu cầu: Vẽ bàn",true,false),"Vẽ bàn");
+  assert.ok(prompt.includes("Use attached images") && prompt.endsWith("Request: vẽ cho tôi cái ly này"));
+  assert.ok(!cadPrompt(base.current,undefined,"Vẽ ghế","abc").includes("Use attached images"));
+  for(const text of ["Mô tả cái ly này","Vẽ tranh cái ly","Tạo ảnh cái ly","Vẽ chân dung theo ảnh","Vẽ cái ly bằng SolidCraft","Vẽ cái ly bằng Soma","Vẽ logo trên ly","Vẽ con mèo"])
+    assert.equal(nativeCadRequest(text,images),false,text);
+  assert.equal(nativeCadRequest("Vẽ vật này",[]),false);
+  assert.equal(nativeCadRequest("Vẽ cái ly",[{mime:"application/pdf"}]),false);
+});
+test("both CAD entry points send intact context for Rust skill selection",()=>{
+  for(const request of ["Tạo tấm inox 500 × 300 mm","Vẽ bàn làm việc","Vẽ vòng bi","Dựng cụm lắp ráp 4 bu lông M8"]){
+    assert.ok(nativeCadRequest(request));
+    for(const text of [request,request+"\nRepair the entire previous program"]){
+      const prompt=cadPrompt(base.current,undefined,text,"abc");
+      assert.ok(prompt.startsWith("Propose MutiS CAD commands only.")&&prompt.includes("CAD_abc"));
+      assert.ok(prompt.endsWith(JSON.stringify(base.current)+"\nRequest: "+text));
+      assert.ok(!prompt.includes("design-workflow"));
+    }
+  }
+  assert.ok(!nativeCadRequest("Vòng bi là gì?"));
+  assert.ok(!nativeCadRequest("Vẽ vòng bi bằng Soma"));
+  assert.throws(()=>cadPrompt(base.current,undefined,"x".repeat(48000),"abc"),/48.000/);
+});
+
+function connect(t){
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(url,opts)=>native(new URL(url,process.env.MUTIS_CAD_TEST_URL),opts));
+}
+async function measure(doc,expected){
+  const solids=new Map();
+  for(const p of doc.parts)solids.set(p.id,await buildSolid(p,new AbortController().signal,doc.sketches,doc.parts));
+  const {min,max}=projections([...solids.values()].map(s=>s.packet),null);
+  assert.deepEqual(max.map((v,i)=>v-min[i]),expected);
+  return solids;
+}
+test("measure plate holes and rounded corners from native STEP",{skip:!process.env.MUTIS_CAD_TEST_URL},async t=>{
+  connect(t);
+  const {doc,part}=legacyProposal(base.current,undefined,plate);
+  const solid=(await measure(doc,[500,300,5])).get(part.id);
+  const step=new TextDecoder().decode(solid.step);
+  const entities=new Map([...step.matchAll(/#(\d+)\s*=\s*([^;]+);/g)].map(m=>[m[1],m[2]]));
+  const holes=[],corners=[];
+  for(const entity of entities.values()){
+    const m=/CYLINDRICAL_SURFACE\('',#(\d+),([\d.]+)\)/.exec(entity);
+    if(!m)continue;
+    const axis=entities.get(m[1]);
+    const origin=entities.get(/#(\d+)/.exec(axis)[1]);
+    const xy=origin.match(/,\(([^)]+)\)/)[1].split(",").slice(0,2).map(Number);
+    (+m[2]===5?holes:corners).push([...xy,+m[2]]);
+  }
+  assert.deepEqual(holes.sort(),[[20,20,5],[20,280,5],[480,20,5],[480,280,5]].sort());
+  assert.deepEqual(corners.sort(),[[15,15,15],[485,15,15],[15,285,15],[485,285,15]].sort());
+  assert.ok(Math.abs(solid.volume-(500*300-(4-Math.PI)*225-100*Math.PI)*5)<0.01);
+});
+
+test("legacy desk reply reopens as a nine-part proposal without another AI call",async t=>{
+  const token="2273bf9d-b82c-4ce2-9458-ba3926d5b31f";
+  const box=(name,repeat,length,width,height,xyz)=>({name,repeat,shape:{kind:"box",length,width,height},xyz});
+  const desk={op:"program",parameters:{H:750},expect:{size:[1200,600,750],count:9},parts:[
+    box("Mặt bàn",1,1200,600,25,[0,0,"=H-25"]),
+    box("Chân trước",2,40,40,"=H-25",["=30+i*1100",30,0]),
+    box("Chân sau",2,40,40,"=H-25",["=30+i*1100",530,0]),
+    box("Giằng dọc",2,1060,40,50,[70,"=30+i*500",675]),
+    box("Giằng ngang",2,40,460,50,["=30+i*1100",70,675])
+  ]};
+  const reply=replayCad("CAD_"+token+"\n"+JSON.stringify(desk));
+  openCadDraft("desk",reply.token,{request:"Vẽ bàn",command:reply.command},base);
+  const file=previewStoreFor("desk").getState().files[0];
+  const result=compileProgram(file.project.current,file.cadDraft.command,x=>projectSchema.parse(x));
+  assert.equal(result.doc.parts.length,9);
+  assert.deepEqual(result.expected,[1200,600,750]);
+  assert.equal(result.doc.parts[0].xyz[2],725);
+  const edited=compileProgram(result.doc,{op:"program",parameters:{H:800}},x=>projectSchema.parse(x)).doc;
+  assert.equal(edited.parts[0].xyz[2],775);
+  assert.ok(edited.parts.slice(1,5).every(p=>p.shape.height===775));
+  assert.ok(cadPrompt(edited,edited.parts[0],"Đổi chiều cao","abc").includes(edited.parts[8].id));
+  const history=change(start(result.doc),edited);
+  assert.deepEqual(change(history,"undo").current,result.doc);
+  await t.test("measure and reopen resized desk",{skip:!process.env.MUTIS_CAD_TEST_URL},async t=>{
+    connect(t);
+    await measure(result.doc,[1200,600,750]);
+    const solids=await measure(edited,[1200,600,800]);
+    for(const p of edited.parts.slice(0,5)){
+      const {min,max}=projections([solids.get(p.id).packet],null);
+      assert.deepEqual([min[2],max[2]],p===edited.parts[0]?[775,800]:[0,775]);
+    }
+    const loaded=await unpack(await pack(history,solids));
+    assert.deepEqual(loaded.current,edited);
+    assert.deepEqual(change(loaded,"undo").current,result.doc);
+    const store=previewStoreFor("desk");
+    store.getState().closeFile(file.path);
+    openCadDraft("desk",token,file.cadDraft,loaded);
+    assert.deepEqual(store.getState().files[0].project.current,edited);
+  });
+});
+test("reopen a CAD reply after closing, focus an existing tab and retain applied work",()=>{
+  const token="2273bf9d-b82c-4ce2-9458-ba3926d5b31f";
+  const wire="CAD_"+token+"\n"+JSON.stringify(plate);
+  const replay=replayCad(wire);
+  assert.deepEqual(replay,{token,command:plate});
+  for(const invalid of ["hello","CAD_"+token+"\n{","CAD_"+token+'\n{"op":"error"}'])
+    assert.equal(replayCad(invalid),undefined);
+  const store=previewStoreFor("chat1");
+  const draft={request:"Tạo tấm",command:replay.command};
+  const open=(project=base)=>openCadDraft("chat1",token,draft,project);
+  open();
+  const path=store.getState().active;
+  store.getState().setOpen(false);
+  store.getState().setActive(null);
+  open();
+  assert.equal(store.getState().open,true);
+  assert.equal(store.getState().active,path);
+  assert.equal(store.getState().files.length,1);
+  store.getState().closeFile(path);
+  open();
+  assert.deepEqual(store.getState().files[0].cadDraft,draft);
+  store.getState().closeFile(path);
+  const saved=change(base,cadProposal(base.current,undefined,wire,token).doc);
+  open(saved);
+  open();
+  assert.equal(store.getState().files[0].project,saved);
+  assert.equal(store.getState().files[0].cadDraft,undefined);
+});
 const plate={op:"plate",name:"Inox",length:500,width:300,thickness:5,margin:20,diameter:10,radius:15};
 const reply=c=>"CAD_123\n"+JSON.stringify(c);
 const plan=c=>cadProposal(base.current,undefined,reply(c),"123");

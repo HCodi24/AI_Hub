@@ -3,6 +3,7 @@ use ring::hmac;
 use std::sync::{LazyLock, Mutex};
 
 mod builtin;
+pub(crate) mod cad;
 mod copy;
 mod install;
 mod load;

@@ -457,7 +457,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
       </div>
       {/* Keep the viewer and its in-flight reader alive until the model tab closes. */}
       {files.map(file => file.project ? (
-        <ProjectPane key={file.path} storeId={storeId} history={file.project} path={file.path} hidden={file.path !== active} />
+        <ProjectPane key={file.path} storeId={storeId} history={file.project} path={file.path} hidden={file.path !== active} draft={file.cadDraft} />
       ) : (file.path === active || file.assembly || MODEL_FILE.test(file.path)) && (
         <FilePane key={file.path} path={file.path} assembly={file.assembly} hidden={file.path !== active}
           folder={folder} storeId={storeId} />

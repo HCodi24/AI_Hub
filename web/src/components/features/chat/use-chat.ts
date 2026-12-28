@@ -10,7 +10,9 @@ import { chatApi } from "@/apis/chat.api";
 import { configApi } from "@/apis/config.api";
 import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
-import { clearChatPreview } from "../preview/preview-file-store";
+import { clearChatPreview, openCadDraft } from "../preview/preview-file-store";
+import { nativeCadRequest, cadPrompt, cadPayload } from "@/lib/cad/ai-cad";
+import { start } from "@/lib/cad/mscad";
 import { chatText } from "@/text/chat";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { mutisApi } from "@/apis/mutis.api";
@@ -34,7 +36,7 @@ export function useChat() {
     if (state.streaming) { state.enqueue({ text, attachments }); return true; }
     let debate = false;
     try { debate = ["1", "true"].includes(localStorage.getItem("debateMode") || ""); } catch { /* Storage unavailable. */ }
-    if (state.settings.folder.trim() && !direct && !attachments.length && debate) {
+    if (state.settings.folder.trim() && !direct && !attachments.length && debate && !nativeCadRequest(text)) {
       const refreshHistory = () => { void client.invalidateQueries({ queryKey: ["chats"] }); };
       await startDebate(text, refreshHistory);
       refreshHistory();
@@ -61,6 +63,8 @@ export function useChat() {
       store.setState({ error: chatText.selectRequired }); companionReact("error"); return false;
     }
     const source = config.data?.providers.find(item => item.id === settings.provider_id);
+    const draft=nativeCadRequest(text,attachments)
+      ? {token:crypto.randomUUID(),project:start({name:"Thiết kế mới",parts:[]})} : undefined;
     state.begin(text, attachments, source?.kind || "", settings.model.trim(), retryFrom);
     const current = store.getState();
     const id = current.id;
@@ -79,7 +83,10 @@ export function useChat() {
         chatStoreFor(id)?.getState().event("status", { provider_kind: leadSource?.kind, model: (lead.model || leadSource?.models[0] || "").trim() });
       }
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
-        chat_id: id, messages: current.messages.slice(0, -1) }, controller.signal, (event, data) => {
+        chat_id: id, messages: current.messages.slice(0, -1).map((message,i)=>
+          draft && i===current.messages.length-2 && message.role==="user"
+            ? {...message,content:cadPrompt(draft.project.current,undefined,text,draft.token,attachments.length>0)} : message)
+      }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
         if (refreshHistory) {
           refreshHistory = false;
@@ -100,6 +107,11 @@ export function useChat() {
           companionReact("remembered");
         }
       });
+      const answer=chatStoreFor(id)?.getState().messages.at(-1);
+      if(draft && !controller.signal.aborted && answer?.role==="assistant" && !answer.error){
+        const command=cadPayload(answer.content,draft.token);
+        openCadDraft(id,draft.token,{request:text,command},draft.project);
+      }
       chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {
       chatStoreFor(id)?.getState().finish(controller.signal.aborted ? chatText.stopped : error instanceof Error ? error.message : chatText.requestError);
