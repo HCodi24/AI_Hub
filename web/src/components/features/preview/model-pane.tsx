@@ -212,6 +212,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
         signal.throwIfAborted();
         localViewer = new ViewerClass(host);
         viewerRef.current = localViewer;
+        // A project is an MSCAD drawing: Z up. Model files keep the viewer's own orientation.
+        if (project) localViewer.setZUp();
         localViewer.setLoading(true);
         localViewer.setKeepSharp(useMotionQuality.getState().keepSharp);
         localViewer.setEdges(edgesRef.current);

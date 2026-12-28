@@ -465,6 +465,127 @@ async fn primitive_invalid_radius() {
 
 #[cfg(all(test, feature = "native-step"))]
 #[tokio::test]
+async fn contours_make_holes_and_separate_bodies() {
+    use serde_json::{Value, json};
+    use std::f64::consts::PI;
+    let stroke = |kind: &str, a: [f64; 2], b: [f64; 2], grid: Option<[f64; 4]>| json!({"kind":kind,"a":a,"b":b,"sides":6,"width":1,"sweep":90,"grid":grid});
+    let sketch = |strokes: Vec<Value>| json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},"strokes":strokes});
+    async fn volume(features: Value) -> Result<f64, StatusCode> {
+        let request: Request = serde_json::from_value(json!({"features":features})).unwrap();
+        run(request.program()?).await.map(|(_, _, m)| m[6])
+    }
+    let extrude =
+        |strokes: Vec<Value>| json!([{"kind":"extrude","value":10,"sketch":sketch(strokes)}]);
+    let plate = stroke("rect", [0., 0.], [100., 50.], None);
+    let hole = stroke("circle", [20., 15.], [25., 15.], None);
+    let grid = stroke("circle", [20., 15.], [25., 15.], Some([4., 2., 20., 20.]));
+    let disc = PI * 25. * 10.;
+    for (strokes, expected) in [
+        (vec![plate.clone(), hole.clone()], 50_000. - disc),
+        // The outline is the outer contour, not the first one listed.
+        (vec![hole.clone(), plate.clone()], 50_000. - disc),
+        (vec![plate.clone(), grid.clone()], 50_000. - 8. * disc),
+        // Separate contours are separate bodies: slats from one stroke.
+        (
+            vec![stroke("rect", [0., 0.], [2., 50.], Some([10., 1., 8., 0.]))],
+            10. * 1000.,
+        ),
+    ] {
+        let got = volume(extrude(strokes)).await.unwrap();
+        assert!((got - expected).abs() < 1e-3, "{got} != {expected}");
+    }
+    let mut bolted = extrude(vec![plate.clone()]);
+    bolted
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"cut","value":10,"sketch":sketch(vec![grid.clone()])}));
+    assert!((volume(bolted).await.unwrap() - (50_000. - 8. * disc)).abs() < 1e-3);
+    // A perforated panel: hundreds of holes from one stroke.
+    let started = std::time::Instant::now();
+    let panel = vec![
+        stroke("rect", [0., 0.], [390., 230.], None),
+        stroke(
+            "polygon",
+            [12., 12.],
+            [16., 12.],
+            Some([31., 18., 12., 12.]),
+        ),
+    ];
+    let got = volume(extrude(panel)).await.unwrap();
+    assert!(got > 0. && got < 390. * 230. * 10.);
+    println!("558 octagon holes: {:?}", started.elapsed());
+    for (columns, rows) in [(10., 10.), (20., 10.), (20., 20.)] {
+        let started = std::time::Instant::now();
+        let panel = vec![
+            stroke("rect", [0., 0.], [390., 230.], None),
+            stroke(
+                "circle",
+                [12., 12.],
+                [15., 12.],
+                Some([columns, rows, 18., 11.]),
+            ),
+        ];
+        volume(extrude(panel)).await.unwrap();
+        println!("{} round holes: {:?}", columns * rows, started.elapsed());
+    }
+    // A rounded frame: outline and opening are each four lines and four arcs.
+    let rounded = |x: f64, y: f64, w: f64, h: f64, r: f64| {
+        let (x1, y1) = (x + w, y + h);
+        let arc = |centre: [f64; 2], start: [f64; 2]| stroke("arc", centre, start, None);
+        let line = |a: [f64; 2], b: [f64; 2]| stroke("line", a, b, None);
+        vec![
+            line([x + r, y], [x1 - r, y]),
+            arc([x1 - r, y + r], [x1 - r, y]),
+            line([x1, y + r], [x1, y1 - r]),
+            arc([x1 - r, y1 - r], [x1, y1 - r]),
+            line([x1 - r, y1], [x + r, y1]),
+            arc([x + r, y1 - r], [x + r, y1]),
+            line([x, y1 - r], [x, y + r]),
+            arc([x + r, y + r], [x, y + r]),
+        ]
+    };
+    let area = |w: f64, h: f64, r: f64| w * h - (4. - PI) * r * r;
+    let frame = [
+        rounded(0., 0., 430., 260., 55.),
+        rounded(30., 30., 370., 200., 30.),
+    ]
+    .concat();
+    let got = volume(extrude(frame)).await.unwrap();
+    assert!((got - (area(430., 260., 55.) - area(370., 200., 30.)) * 10.).abs() < 1e-2);
+    // A tube along a path: the profile keeps its hole.
+    let section = sketch(vec![
+        stroke("circle", [0., 0.], [10., 0.], None),
+        stroke("circle", [0., 0.], [8., 0.], None),
+    ]);
+    let path = json!({"plane":{"origin":[0,0,0],"normal":[0,-1,0]},"strokes":[stroke("line", [0., 0.], [0., 100.], None)]});
+    let got = volume(json!([{"kind":"sweep","value":0,"sketch":section,"second":path}]))
+        .await
+        .unwrap();
+    assert!((got - 3600. * PI).abs() < 1e-2, "{got}");
+    for bad in [
+        // Crossing contours.
+        vec![hole.clone(), stroke("circle", [26., 15.], [31., 15.], None)],
+        vec![
+            plate.clone(),
+            stroke("circle", [100., 25.], [105., 25.], None),
+        ],
+        // A contour inside a hole.
+        vec![
+            plate.clone(),
+            stroke("circle", [50., 25.], [70., 25.], None),
+            stroke("circle", [50., 25.], [55., 25.], None),
+        ],
+        // An open line next to a closed outline.
+        vec![plate.clone(), stroke("line", [10., 10.], [20., 10.], None)],
+        // A grid on an open stroke.
+        vec![stroke("line", [0., 0.], [10., 0.], Some([2., 1., 20., 0.]))],
+    ] {
+        assert!(volume(extrude(bad.clone())).await.is_err(), "{bad:?}");
+    }
+}
+
+#[cfg(all(test, feature = "native-step"))]
+#[tokio::test]
 async fn primitive_api_response() {
     use axum::{handler::Handler, response::IntoResponse};
     let pair = serde_json::json!([
@@ -601,8 +722,10 @@ mod tests {
             super::available().await == "occt-v1",
             cfg!(feature = "native-step")
         );
-        assert!(super::parse(axum::body::Bytes::from_static(b"bad"))
-            .await
-            .is_err());
+        assert!(
+            super::parse(axum::body::Bytes::from_static(b"bad"))
+                .await
+                .is_err()
+        );
     }
 }

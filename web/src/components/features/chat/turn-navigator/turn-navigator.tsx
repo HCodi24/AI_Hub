@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../chat-store";
+import { cadRepairNote } from "@/lib/cad/ai-cad";
 import styles from "./turn-navigator.module.css";
 
 export function TurnNavigator({ activeIndex, onSelect }: {
@@ -36,7 +37,7 @@ export function TurnNavigator({ activeIndex, onSelect }: {
   const userMessages = useChatStore(useShallow(state => {
     const messages: Record<number, string> = {};
     state.messages.forEach((message, index) => {
-      if (message.role === "user") messages[index] = message.content;
+      if (message.role === "user" && !cadRepairNote(message.content)) messages[index] = message.content;
     });
     return messages;
   }));

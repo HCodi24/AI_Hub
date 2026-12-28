@@ -5,10 +5,12 @@ import type { History, Project } from "@/lib/cad/mscad";
 export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean};
 export type CadReview={token:string;request:string;doc:Project;focus:string};
 export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: History; cadDraft?:CadDraft;
-  selectedId?:string; faceNote?:string; review?:CadReview; sessionRevision?:string };
+  selectedId?:string; faceNote?:string; review?:CadReview; sessionRevision?:string;
+  /** How far the last chat drawing is from its own size estimate, shown while that version is on screen. */
+  miss?:{text:string;history?:History} };
 
 /** Which drawing a chat reply belongs to, and how building it went. Keyed by the reply's CAD token. */
-export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean};
+export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;looked?:boolean};
 
 type PreviewView = {
   turns: Record<string,CadTurn>;

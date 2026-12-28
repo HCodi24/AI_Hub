@@ -3,11 +3,12 @@ import { Virtuoso } from "react-virtuoso";
 import { EmptyState } from "@/components/empty-state/empty-state";
 import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
-import { cadChatText, cadToken, replayCad } from "@/lib/cad/ai-cad";
+import { cadChatText, cadRepairNote, cadToken, replayCad } from "@/lib/cad/ai-cad";
 import { deserialize, start } from "@/lib/cad/mscad";
 import { cadDraftPath, openCadDraft, openCadFile, previewStoreFor } from "../preview/preview-file-store";
 import { useStore } from "zustand";
 import { Button } from "@/components/button/button";
+import { Spinner } from "@/components/spinner/spinner";
 import { Box } from "lucide-react";
 import { parseChatQuestions } from "@/lib/chat-questions";
 import { chatApi } from "@/apis/chat.api";
@@ -97,6 +98,12 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
       notify(error instanceof Error ? error.message : chatText.requestError);
     }
   };
+  const repairNote = raw?.role === "user" ? cadRepairNote(raw.content) : undefined;
+  // The reply right after it is still being written.
+  const repairing = useChatStore(s => s.streaming && index === s.messages.length - 2);
+  if (repairNote) return <p role="status" className={styles.cadRepair}>
+    {repairing && <Spinner />}MutiS {repairing ? "đang" : "đã"} tự nhờ AI {repairNote}
+  </p>;
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
     cadAction={(cad || turn) && <div>
       {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}

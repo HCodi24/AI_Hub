@@ -24,6 +24,14 @@ const add = (p:Point,d:Point,t:number):Point => [p[0]+d[0]*t,p[1]+d[1]*t];
 export function polar(p:Point,r:number,t:number):Point {
   return [p[0]+r*Math.cos(t),p[1]+r*Math.sin(t)];
 }
+/** One stroke per copy of a `grid` stroke, for drawing it on screen. */
+export function instances(s:Stroke):Stroke[] {
+  const [columns,rows,u,v]=s.grid??[1,1,0,0];
+  return Array.from({length:columns*rows},(_,i)=>{
+    const d:Point=[(i%columns)*u,Math.floor(i/columns)*v];
+    return {...s,grid:undefined,a:[s.a[0]+d[0],s.a[1]+d[1]],b:[s.b[0]+d[0],s.b[1]+d[1]]};
+  });
+}
 export function pathPoints(s:Stroke):Point[] {
   const {a,b,kind} = s;
   const r = distance(a,b), t = Math.atan2(b[1]-a[1],b[0]-a[0]);
@@ -47,7 +55,7 @@ export function anchors(s:Stroke):Point[] {
 }
 export function mirror(s:Stroke,axis:0|1):Stroke {
   const flip = (p:Point):Point => axis===0 ? [p[0],-p[1]] : [-p[0],p[1]];
-  return {...s,a:flip(s.a),b:flip(s.b),sweep:-s.sweep};
+  return {...s,a:flip(s.a),b:flip(s.b),sweep:-s.sweep,...(s.grid && {grid:[s.grid[0],s.grid[1],...flip([s.grid[2],s.grid[3]])] as NonNullable<Stroke["grid"]>})};
 }
 export function offset(s:Stroke,d:number):Stroke | null {
   const {a,b,kind}=s, r=distance(a,b);

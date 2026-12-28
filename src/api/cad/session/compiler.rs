@@ -97,7 +97,7 @@ impl Bindings {
         Ok(())
     }
 }
-// The model rounds angled normals (0.866, 0.5), the project schema wants unit length within 1e-5.
+// The model rounds angled normals. The schema allows 1e-5, but linked end faces are compared within 1e-8.
 fn unit_normal(normal: &mut V) -> Result<()> {
     let n = list(normal)?
         .iter()
@@ -105,7 +105,7 @@ fn unit_normal(normal: &mut V) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     let length = n.iter().map(|x| x * x).sum::<f64>().sqrt();
     ensure!(n.len() == 3 && length > 1e-6, "Invalid plane normal");
-    if (length - 1.0).abs() >= 1e-6 {
+    if (length - 1.0).abs() >= 1e-10 {
         *normal = json!(n.iter().map(|x| x / length).collect::<Vec<_>>());
     }
     Ok(())
@@ -298,7 +298,8 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
     if let Some(count) = expected.get("count") {
         ensure!(
             count.as_u64() == Some(parts.len() as u64),
-            "Unexpected part count"
+            "Số chi tiết đếm được {}, AI dự tính {count}",
+            parts.len()
         )
     }
     if let Some(size) = expected.get("size") {

@@ -25,7 +25,8 @@ import dialogStyles from "./primitive-dialog.module.css";
 
 const prefix = "mscad:v1:";
 // Outside `prefix`, so a picture is never listed as a drawing.
-const thumbKey = (path: string) => "mscad-thumb:" + path;
+// "z": drawn with Z up. A picture saved under the old key shows the drawing lying down.
+const thumbKey = (path: string) => "mscad-thumb-z:" + path;
 export type BuiltPart = { part: Part; solid: Solid };
 /** Preview tab that lists the drawings. Not a drawing itself. */
 export const projectsPath = "mscad-projects:";
@@ -44,6 +45,7 @@ function drafts() {
     try {
       const doc = deserialize(localStorage.getItem(path)!).current;
       const empty = !doc.parts.length && !doc.sketches?.length;
+      localStorage.removeItem("mscad-thumb:" + path);
       return { path, empty, name: drawingName(doc),
         thumb: empty ? null : localStorage.getItem(thumbKey(path)) };
     }
@@ -374,5 +376,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
       built?.doc === doc ? <ModelPane path={path} hidden={hidden} project={built.items} decoded={decoded} thumbnail={thumbnail}
         sketches={showProfiles?doc.sketches:built.visible} onSketch={addSketch} onBack={toList} actions={actions} outline={outline} /> :
       <div className={styles.empty}><Spinner />Đang dựng {doc.parts.length} chi tiết…</div>}
+    {/* Under the view: nothing goes above its button row. */}
+    {file?.miss && file.miss.history===history && <div role="status" className={styles.miss}>Bản vẽ {file.miss.text}</div>}
   </section>;
 }

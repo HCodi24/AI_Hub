@@ -89,6 +89,15 @@ pub(super) async fn attach_webtest(request: &mut ProviderRequest, chat_id: &str,
     }
 }
 
+/// Every turn except the app's own CAD prompts. A plain `openai_compat` turn runs no tools, so only MSCAD is offered.
+pub(super) fn add_draw_rule(request: &mut ProviderRequest, servers: &[crate::config::McpServerConfig]) {
+    let external: &[_] = if request.provider.kind == "openai_compat" { &[] } else { servers };
+    let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") else { return };
+    if !crate::features::addons::cad::internal(message.content.trim_start()) {
+        message.content = format!("{}\n\n{}", crate::core::rule::cad::draw_rule(external), message.content);
+    }
+}
+
 pub(super) fn add_question_rules(request: &mut ProviderRequest) {
     if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
         message.content = format!(
@@ -148,6 +157,8 @@ pub(super) async fn apply_rules(
     has_delegate_checker: bool,
 ) {
     if !is_plan_task {
+        // First, while an internal CAD prompt still starts the message.
+        add_draw_rule(provider_request, &state.config.read().await.mcp_servers);
         add_question_rules(provider_request);
         add_cad_rule(provider_request);
         // A plain chat has no project folder to keep plans in.

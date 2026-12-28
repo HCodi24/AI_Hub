@@ -12,7 +12,7 @@ import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
 import { cadAction, cadIntent } from "../preview/cad-session";
-import { nativeCadRequest, cadPrompt, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { drawBrief, cadPrompt, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { notify } from "@/components/toast/toast";
@@ -33,7 +33,7 @@ async function cadContext(id:string,text:string){
   const notes=selections.filter(s=>s.text.split(/\r?\n/)[0]==="Mô hình 3D: "+file.path);
   if(notes.length!==selections.length)return;
   const {action,context}=await cadIntent(id,file,request,notes.length>0);
-  if(action==="chat" || (action==="context" && !notes.length && nativeCadRequest(request)))return;
+  if(action==="chat")return;
   if(activeCad(id)!==file || !file.sessionRevision)throw Error("Phiên CAD đã thay đổi. Vui lòng thử lại.");
   const doc=file.review?.doc??file.project.current;
   const faceNote=notes.length?notes.map(n=>n.text).join("\n"):context?.face??file.faceNote;
@@ -104,7 +104,7 @@ export function useChat() {
     if (state.streaming) { state.enqueue({ text, attachments }); return true; }
     let debate = false;
     try { debate = ["1", "true"].includes(localStorage.getItem("debateMode") || ""); } catch { /* Storage unavailable. */ }
-    if (state.settings.folder.trim() && !direct && !attachments.length && debate && !context && !nativeCadRequest(text)) {
+    if (state.settings.folder.trim() && !direct && !attachments.length && debate && !context) {
       const refreshHistory = () => { void client.invalidateQueries({ queryKey: ["chats"] }); };
       await startDebate(text, refreshHistory);
       refreshHistory();
@@ -120,7 +120,7 @@ export function useChat() {
     return sendMessage(message.content, message.attachments, undefined, index);
   }
 
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>) {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -133,7 +133,8 @@ export function useChat() {
     const source = config.data?.providers.find(item => item.id === settings.provider_id);
     let session:Awaited<ReturnType<typeof cadContext>>;
     try{
-      const context=routed??(retryFrom!==undefined || queuedChatId?await cadContext(state.id,text):undefined);
+      // `draw` is the AI's brief for a new drawing, so the open one is left alone.
+      const context=draw?undefined:routed??(retryFrom!==undefined || queuedChatId?await cadContext(state.id,text):undefined);
       if((context?.action==="edit" || context?.action==="context") && attachments.every(a=>a.mime.startsWith("image/"))){
         if(context.invalid)throw Error("Vùng chọn CAD không còn hợp lệ.");
         if(context.faceNote!==context.file.faceNote){
@@ -149,7 +150,7 @@ export function useChat() {
       if(queuedChatId)releaseRunningChat(queuedChatId,"failed");
       notify(String(e));return false;
     }
-    const draft=session || nativeCadRequest(text,attachments)
+    const draft=session || draw
       ? {token:crypto.randomUUID(),project:session?.file.project??start({name:"Thiết kế mới",parts:[]})} : undefined;
     state.begin(text, attachments, source?.kind || "", settings.model.trim(), retryFrom);
     const current = store.getState();
@@ -162,6 +163,10 @@ export function useChat() {
     const startedAt = Date.now();
     let usedTools = false;
     let refreshHistory = !state.id;
+    const drawRequest = () => {
+      const reply = chatStoreFor(id)?.getState().messages.at(-1);
+      return !draw && !controller.signal.aborted && reply?.role === "assistant" && !reply.error ? drawBrief(reply.content) : undefined;
+    };
     try {
       if (mutis) {
         const { lead } = await mutisApi.get(controller.signal);
@@ -171,7 +176,9 @@ export function useChat() {
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
         chat_id: id, messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
-            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,text,draft.token,attachments.length>0,session?.faceNote,session?.context)} : message)
+            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
+              // A picture sent before the "which tool" answer is still the reference for a new drawing.
+              attachments.length>0 || (!!draw && current.messages.some(m=>m.role==="user" && m.attachments?.some(a=>a.mime.startsWith("image/")))),session?.faceNote,session?.context)} : message)
       }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
         if (refreshHistory) {
@@ -198,7 +205,7 @@ export function useChat() {
         const command=session?optionalCadPayload(answer.content,draft.token):cadPayload(answer.content,draft.token);
         if(session){
           if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc},session.selected?.id,session.faceNote);
-        }else openCadDraft(id,draft.token,{request:text,command},draft.project);
+        }else openCadDraft(id,draft.token,{request:draw??text,command},draft.project);
       }
       chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {
@@ -206,7 +213,7 @@ export function useChat() {
     } finally {
       controllers.delete(id);
       if (isVisible()) setCompanionMode(null);
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !drawRequest()) {
         const finished = chatStoreFor(id)?.getState();
         const last = finished?.messages.at(-1);
         const hasQuestions = last?.role === "assistant" && (
@@ -231,8 +238,11 @@ export function useChat() {
     // Next waiting message, unless the run failed or was stopped (stop empties the line).
     const finished = chatStoreFor(id)?.getState();
     const retryFailed = retryFrom !== undefined && finished?.messages.at(-1)?.error;
-    const next = finished?.error || retryFailed ? undefined : finished?.dequeue();
-    if (next) await sendMessage(next.text, next.attachments, id);
+    const wanted = drawRequest();
+    const next = finished?.error || retryFailed || wanted ? undefined : finished?.dequeue();
+    // The same message again, now as a drawing request: the reply that only signalled it is replaced.
+    if (wanted && finished) await sendMessage(text, attachments, id, finished.messages.length - 2, undefined, wanted);
+    else if (next) await sendMessage(next.text, next.attachments, id);
     else {
       const error = finished?.error || finished?.messages.at(-1)?.error;
       const stopped = controller.signal.aborted || error === chatText.stopped;

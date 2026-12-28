@@ -23,12 +23,24 @@
 #include <gp_Pln.hxx>
 #include <cmath>
 #include <BRep_Tool.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
+#include <Bnd_Box.hxx>
+#include <GProp_GProps.hxx>
+#include <ShapeFix_Face.hxx>
+#include <TopoDS.hxx>
+#include <algorithm>
+#include <optional>
+#include <vector>
 
 namespace {
 // Same local basis as web/src/lib/cad/sketch.ts.
 struct Profile {
     gp_Ax2 axes;
-    TopoDS_Wire wire;
+    TopoDS_Wire wire; // The first contour: the whole of a path or a loft section.
+    std::vector<TopoDS_Wire> loops;
     Profile(const double*& p,const double* end) {
         if (end-p<7) throw std::invalid_argument("plane");
         gp_Dir n(p[3],p[4],p[5]);
@@ -39,10 +51,12 @@ struct Profile {
         auto pt=[&](double x,double y) {
             return axes.Location().Translated(gp_Vec(axes.XDirection())*x+gp_Vec(axes.YDirection())*y);
         };
-        BRepBuilderAPI_MakeWire w;
+        std::optional<BRepBuilderAPI_MakeWire> w;
         auto add=[&](const TopoDS_Edge& e) {
-            w.Add(e);
-            if(!w.IsDone()) throw std::invalid_argument("disconnected");
+            if(!w) w.emplace();
+            w->Add(e);
+            if(!w->IsDone()) throw std::invalid_argument("disconnected");
+            if(w->Wire().Closed()) { loops.push_back(w->Wire()); w.reset(); }
         };
         auto line=[&](gp_Pnt a,gp_Pnt b){add(BRepBuilderAPI_MakeEdge(a,b).Edge());};
         auto arc=[&](gp_Pnt a,gp_Pnt m,gp_Pnt b) {
@@ -80,13 +94,61 @@ struct Profile {
                 default: throw std::invalid_argument("stroke");
             }
         }
-        wire=w.Wire();
+        if(w) {
+            // Only a lone open chain is a path.
+            if(!loops.empty()) throw std::invalid_argument("open");
+            loops.push_back(w->Wire());
+        }
+        wire=loops.front();
     }
-    TopoDS_Face face() const {
-        if(!wire.Closed()) throw std::invalid_argument("open");
-        auto f=BRepBuilderAPI_MakeFace(gp_Pln(axes),wire,true).Face();
-        if(!BRepCheck_Analyzer(f).IsValid()) throw std::invalid_argument("face");
-        return f;
+    // A contour inside another is a hole in it; contours apart from each other are separate faces.
+    TopoDS_Shape face() const {
+        const size_t n=loops.size();
+        std::vector<Bnd_Box> boxes(n);
+        std::vector<TopoDS_Face> disks(n);
+        std::vector<std::pair<double,size_t>> order;
+        for(size_t i=0;i<n;i++) {
+            if(!loops[i].Closed()) throw std::invalid_argument("open");
+            disks[i]=BRepBuilderAPI_MakeFace(gp_Pln(axes),loops[i],true).Face();
+            if(!BRepCheck_Analyzer(disks[i]).IsValid()) throw std::invalid_argument("face");
+            if(n==1) return disks[i];
+            BRepBndLib::Add(loops[i],boxes[i]);
+            for(size_t j=0;j<i;j++)
+                if(!boxes[i].IsOut(boxes[j]) && BRepExtrema_DistShapeShape(loops[i],loops[j]).Value()<1e-6)
+                    throw std::invalid_argument("contours touch");
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(disks[i],props);
+            order.push_back({std::abs(props.Mass()),i});
+        }
+        std::sort(order.rbegin(),order.rend());
+        std::vector<std::pair<size_t,std::vector<size_t>>> outlines;
+        for(const auto& item:order) {
+            const size_t i=item.second;
+            const auto point=BRep_Tool::Pnt(TopoDS::Vertex(TopExp_Explorer(loops[i],TopAbs_VERTEX).Current()));
+            auto owner=std::find_if(outlines.begin(),outlines.end(),[&](const auto& o) {
+                return BRepClass_FaceClassifier(disks[o.first],point,1e-7).State()==TopAbs_IN;
+            });
+            if(owner==outlines.end()) outlines.push_back({i,{}});
+            else owner->second.push_back(i);
+        }
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        for(const auto& o:outlines) {
+            TopoDS_Face f=disks[o.first];
+            if(!o.second.empty()) {
+                BRepBuilderAPI_MakeFace mk(f);
+                for(size_t hole:o.second) mk.Add(loops[hole]);
+                ShapeFix_Face fix(mk.Face());
+                fix.FixOrientation(); // holes must run against their outline
+                f=fix.Face();
+                // Rejects a contour nested inside a hole.
+                if(!BRepCheck_Analyzer(f).IsValid()) throw std::invalid_argument("holes");
+            }
+            if(outlines.size()==1) return f;
+            builder.Add(all,f);
+        }
+        return all;
     }
 };
 
@@ -122,12 +184,15 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end) {
             } else {
                 Profile b(p,end);
                 if(op==6) {
-                    if(!b.wire.Closed()) return false;
+                    if(!b.wire.Closed() || a.loops.size()!=1 || b.loops.size()!=1) return false;
                     BRepOffsetAPI_ThruSections loft(true);
                     loft.AddWire(a.wire);loft.AddWire(b.wire);
                     loft.Build();if(!loft.IsDone()) return false;
                     shape=loft.Shape();
-                } else shape=BRepOffsetAPI_MakePipe(b.wire,face).Shape();
+                } else {
+                    if(b.loops.size()!=1) return false;
+                    shape=BRepOffsetAPI_MakePipe(b.wire,face).Shape();
+                }
             }
         } else if(op==8 || op==9 || op==13) {
             TopTools_IndexedMapOfShape edges;

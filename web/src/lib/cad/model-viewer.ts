@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { frame, pathPoints, type Plane, type Point } from "./sketch";
+import { frame, instances, pathPoints, type Plane, type Point } from "./sketch";
 import type { Sketch } from "./mscad";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
 import type { LoadedModel, ModelMesh, StepSurface } from "./load-model";
@@ -85,6 +85,8 @@ export class ModelViewer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private mode: DisplayMode = "Original";
+  // View directions are named for a Y-up world. A CAD drawing has Z up: the basis turns the cameras, never the geometry.
+  private basis = new THREE.Quaternion();
   private sky = new THREE.HemisphereLight(0xffffff, 0xffffff, 2.35);
   private sun = new THREE.DirectionalLight(0xffffff, 0.9);
   private key = new THREE.DirectionalLight(0xfff5e7, 2.1);
@@ -178,16 +180,33 @@ export class ModelViewer {
     material.color.setHex(this.mode === "CAD" ? 0x080b10 : 0x1f2933);
   }
 
+  /** Call before loading a drawing: Z up, front facing -Y. */
+  setZUp() {
+    this.basis.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    this.sky.position.set(0, 0, 1);
+    this.floor.rotation.x = 0;
+  }
+
+  private turned(x: number, y: number, z: number) {
+    return new THREE.Vector3(x, y, z).applyQuaternion(this.basis);
+  }
+
+  private viewQuaternion(direction: ViewDirection) {
+    return this.basis.clone().multiply(viewRotation(direction));
+  }
+
   private updateShadow() {
     const bounds = this.explodedBounds ?? this.box;
     this.key.visible = this.floor.visible = this.mode === "Studio" && !bounds.isEmpty() && !this.loading;
     if (!this.key.visible) return;
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(.001, bounds.getSize(new THREE.Vector3()).length());
-    this.floor.position.copy(center).y = bounds.min.y - size * .002;
+    const up = this.turned(0, 1, 0);
+    const height = Math.abs(bounds.getSize(new THREE.Vector3()).dot(up));
+    this.floor.position.copy(center).addScaledVector(up, -(height / 2 + size * .002));
     this.floor.scale.setScalar(size * 4);
     this.key.target.position.copy(center);
-    this.key.position.set(-1, 3, 1).multiplyScalar(size).add(center);
+    this.key.position.copy(this.turned(-1, 3, 1)).multiplyScalar(size).add(center);
     const shadow = this.key.shadow;
     Object.assign(shadow.camera, { left: -size, right: size, top: size, bottom: -size, near: size * .1, far: size * 6 });
     shadow.camera.updateProjectionMatrix();
@@ -222,7 +241,7 @@ export class ModelViewer {
       const {world} = frame(sketch.plane);
       for (const construction of [false,true]) {
         const coords:number[]=[];
-        for (const s of sketch.strokes) {
+        for (const s of sketch.strokes.flatMap(instances)) {
           if (s.construction !== construction) continue;
           const points=pathPoints(s).map(world);
           for (let i=1;i<points.length;i++) coords.push(...points[i-1],...points[i]);
@@ -456,7 +475,7 @@ export class ModelViewer {
     const bounds = this.explodedBounds ?? this.box;
     const camera = new THREE.PerspectiveCamera(this.camera.fov, 1);
     const distance = this.fitDistance(bounds, 1);
-    camera.quaternion.copy(viewRotation(direction));
+    camera.quaternion.copy(this.viewQuaternion(direction));
     camera.position.set(0, 0, distance).applyQuaternion(camera.quaternion).add(bounds.getCenter(new THREE.Vector3()));
     camera.near = distance / 1000;
     camera.far = distance * 100;
@@ -492,7 +511,7 @@ export class ModelViewer {
     camera.near = distance / 1000;
     camera.updateProjectionMatrix();
     this.invalidate();
-    return { faces: selectorFaces(start), finish: (direction?: ViewDirection) => {
+    return { faces: selectorFaces(this.basis.clone().invert().multiply(start)), finish: (direction?: ViewDirection) => {
       if (this.disposed) return;
       if (!direction) {
         camera.position.copy(position);
@@ -503,7 +522,7 @@ export class ModelViewer {
         camera.updateProjectionMatrix();
       } else {
         this.userMoved = true;
-        const end = viewRotation(direction);
+        const end = this.viewQuaternion(direction);
         const fit = this.fitDistance(bounds);
         const started = performance.now();
         const instant = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -526,9 +545,9 @@ export class ModelViewer {
     this.turn = undefined;
     const center = bounds.getCenter(new THREE.Vector3());
     const distance = this.fitDistance(bounds);
-    const direction = preset ? new THREE.Vector3(...VIEW_DIRS[preset]) : this.camera.position.clone().sub(this.controls.target);
-    if (preset === "top") this.camera.up.set(0, 0, -1);
-    else if (preset) this.camera.up.set(0, 1, 0);
+    const direction = preset ? this.turned(...VIEW_DIRS[preset]) : this.camera.position.clone().sub(this.controls.target);
+    if (preset === "top") this.camera.up.copy(this.turned(0, 0, -1));
+    else if (preset) this.camera.up.copy(this.turned(0, 1, 0));
     this.camera.position.copy(center).addScaledVector(direction.normalize(), distance);
     this.camera.near = distance / 1000;
     this.camera.far = distance * 100;

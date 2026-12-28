@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {calculate,canRepair,compileProgram,repairProgram,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
 import {cadPayload,cadPrompt,canApplyCad} from "../src/lib/cad/ai-cad.ts";
-import {start,change,projectSchema,serialize,deserialize,buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
 
 const empty={name:"Ghế",parts:[]};
@@ -66,8 +66,16 @@ test("a repair is asked only for faults in the program and keeps the original ta
   let asked="";
   const fixed=await repairProgram(async text=>{asked=text;return {...chair,expect:{size:[1,1,1],count:1}};},chair,Error("Đo được 460"));
   assert.match(asked,/^Repair the entire previous program.*Đo được 460/);
-  assert.deepEqual(fixed.expect,chair.expect);
+  // The size asked for first stays; a repair that states a part count uses its own.
+  assert.deepEqual(fixed.expect,{size:chair.expect.size,count:1});
   await assert.rejects(repairProgram(async()=>({op:"error",message:"no"}),chair,Error("x")));
+});
+test("a small size miss is saved and reported, a large one is rejected",()=>{
+  const check=(size,expected)=>verifyGeometry([],{min:[0,0,0],max:size},expected);
+  assert.doesNotMatch(check([450,494,800],[450,494,800]),/lệch/);
+  assert.match(check([448.631,493.613,800],[450,494,800]),/lệch 1,4 mm so với dự tính 450 × 494 × 800/);
+  assert.throws(()=>check([500,300,797.5],[500,300,800]),/cần/); // over 2 mm, though under 1%
+  assert.throws(()=>check([50,50,50],[51,50,50]),/cần/); // over 1%, though under 2 mm
 });
 test("build service faults are marked, rejected geometry is not",async t=>{
   let status;
@@ -92,7 +100,7 @@ test("native chair, archive, four primitives and twelve features",{skip:!process
   const items=await build(doc);
   const bounds=projections(items.map(i=>i.solid.packet),null);
   t.diagnostic(verifyGeometry(items,bounds,chair.expect.size));
-  assert.throws(()=>verifyGeometry(items,bounds,[450,480,851]));
+  assert.throws(()=>verifyGeometry(items,bounds,[450,480,853]));
   const archive=await pack(start(doc),new Map(items.map(i=>[i.part.id,i.solid])));
   const reopened=(await unpack(archive)).current;
   assert.deepEqual(reopened,doc);

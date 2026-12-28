@@ -4,14 +4,26 @@ pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Option<()> {
     if !s.valid() {
         return None;
     }
-    let strokes: Vec<_> = s.strokes.iter().filter(|e| !e.construction).collect();
-    if strokes.is_empty() || strokes.len() > 256 {
+    let strokes: Vec<_> = s
+        .strokes
+        .iter()
+        .filter(|e| !e.construction)
+        .flat_map(|e| {
+            let [columns, rows, u, v] = e.grid.unwrap_or([1., 1., 0., 0.]);
+            (0..rows as u32).flat_map(move |row| {
+                (0..columns as u32)
+                    .map(move |column| (e, f64::from(column) * u, f64::from(row) * v))
+            })
+        })
+        .take(1001)
+        .collect();
+    if strokes.is_empty() || strokes.len() > 1000 {
         return None;
     }
     out.extend(s.plane.origin);
     out.extend(s.plane.normal);
     out.push(strokes.len() as f64);
-    for e in strokes {
+    for (e, du, dv) in strokes {
         let kind = match e.kind {
             Kind::Line => 0.,
             Kind::Arc => 1.,
@@ -22,10 +34,10 @@ pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Option<()> {
         };
         out.extend([
             kind,
-            e.a[0],
-            e.a[1],
-            e.b[0],
-            e.b[1],
+            e.a[0] + du,
+            e.a[1] + dv,
+            e.b[0] + du,
+            e.b[1] + dv,
             e.width,
             e.sides as f64,
             e.sweep.to_radians(),

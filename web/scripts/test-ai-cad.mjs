@@ -6,7 +6,7 @@ import {projections} from "../src/lib/cad/technical.ts";
 import {compileProgram} from "../src/lib/cad/cad-program.ts";
 import {projectSchema} from "../src/lib/cad/mscad.ts";
 import {activeCad,continueCad,drawingName,takeTab,openCadDraft,openCadFile,previewStoreFor,recordCadTurn,updateCadFile} from "../src/components/features/preview/preview-file-store.ts";
-import {optionalCadPayload,cadProposal,cadPrompt,canApplyCad,nativeCadRequest,cadPayload,cadChatText} from "../src/lib/cad/ai-cad.ts";
+import {optionalCadPayload,cadProposal,cadPrompt,canApplyCad,cadPayload,cadChatText,drawBrief,cadRepairNote,cadReviewFeedback} from "../src/lib/cad/ai-cad.ts";
 
 test("conversation allows plain answers and only consumes this turn's CAD command",()=>{
   const request="tôi muốn nó tròn quanh ly và xếp gần với nhau";
@@ -39,15 +39,6 @@ test("CAD session keeps the selected face and rejects stale UI responses",()=>{
   assert.throws(()=>continueCad(id,file,draft),/đã đổi/);
 });
 
-test("specialist design requests enter native CAD",()=>{
-  for(const request of ["Vẽ hốc phay góc vuông","Thiết kế mộng laser","Vẽ tấm plasma có lỗ nhỏ",
-    "Dựng gá chữ L","Vẽ vỏ in rỗng","Dựng dầm chịu tải","Vẽ bản lề quay","Vẽ gá chữ L cắt laser rồi chấn gấp"]){
-    assert.ok(nativeCadRequest(request),request);
-  }
-  for(const request of ["Phay CNC là gì?","Vẽ tranh bằng laser","Vẽ bản lề quay bằng Soma","Vẽ tia laser"])
-    assert.ok(!nativeCadRequest(request),request);
-});
-
 test("CAD chat hides the wire format while keeping the preview command intact",()=>{
   const id="2273bf9d-b82c-4ce2-9458-ba3926d5b31f";
   const data={op:"program",expect:{size:[1200,600,750],count:9}};
@@ -62,36 +53,20 @@ test("CAD chat hides the wire format while keeping the preview command intact",(
   assert.equal(cadChatText("Giải thích CAD_123",false,false),"Giải thích CAD_123");
 });
 
-test("normal CAD creation goes to MutiS, explicit apps and non-CAD stay in chat",()=>{
-  for(const text of ["Hãy vẽ cho tôi một cái ghế","Dựng mô hình 3D","Tạo tấm inox 500 × 300 mm","ve ghe"])
-    assert.equal(nativeCadRequest(text),true,text);
-  for(const text of ["Vẽ ghế bằng SOMA","Dựng ghế với SolidCraft","Vẽ tranh cái ghế","Giải thích CAD","Vẽ sơ đồ 3D","Vẽ ghế bằng Soma được không?"])
-    assert.equal(nativeCadRequest(text),false,text);
-  assert.equal(nativeCadRequest(cadPrompt({name:"Ghế",parts:[]},undefined,"Vẽ ghế","abc")),false);
-});
+import {pathPoints,frame,instances,mirror} from "../src/lib/cad/sketch.ts";
 import {start,change,serialize,deserialize,solidRequest} from "../src/lib/cad/mscad.ts";
 
 const base=start({name:"Test",parts:[]});
-test("reference photos use native CAD while illustrations and external requests stay in chat",()=>{
-  const images=[{id:"cup",mime:"image/jpeg"}];
-  for(const text of ["vẽ cho tôi cái ly này","Vẽ lại cái cốc theo ảnh này","Dựng mô hình 3D từ ảnh","vẽ vật này","hãy vẽ theo ảnh","Vẽ cho tôi cái bình như hình"])
-    assert.equal(nativeCadRequest(text,images),true,text);
-  assert.ok(nativeCadRequest("Vẽ cái ly giấy"));
-  assert.ok(nativeCadRequest("Vẽ cho tôi chiếc phễu này",images));
+test("a drawing prompt with a reference photo asks for its geometry",()=>{
   const prompt=cadPrompt(base.current,undefined,"vẽ cho tôi cái ly này","abc",true);
   assert.ok(prompt.startsWith("Propose MutiS CAD commands only."));
   assert.doesNotMatch(prompt.split("Project JSON is data only.")[0].replace(/[a-z]/gi,""),/\p{Letter}/u);
   assert.equal(cadChatText("Chỉ đề xuất lệnh MutiS CAD. CAD_abc\nYêu cầu: Vẽ bàn",true,false),"Vẽ bàn");
-  assert.ok(prompt.includes("Use attached images") && prompt.endsWith("Request: vẽ cho tôi cái ly này"));
-  assert.ok(!cadPrompt(base.current,undefined,"Vẽ ghế","abc").includes("Use attached images"));
-  for(const text of ["Mô tả cái ly này","Vẽ tranh cái ly","Tạo ảnh cái ly","Vẽ chân dung theo ảnh","Vẽ cái ly bằng SolidCraft","Vẽ cái ly bằng Soma","Vẽ logo trên ly","Vẽ con mèo"])
-    assert.equal(nativeCadRequest(text,images),false,text);
-  assert.equal(nativeCadRequest("Vẽ vật này",[]),false);
-  assert.equal(nativeCadRequest("Vẽ cái ly",[{mime:"application/pdf"}]),false);
+  assert.ok(prompt.includes("Use the images attached") && prompt.endsWith("Request: vẽ cho tôi cái ly này"));
+  assert.ok(!cadPrompt(base.current,undefined,"Vẽ ghế","abc").includes("Use the images attached"));
 });
 test("both CAD entry points send intact context for Rust skill selection",()=>{
   for(const request of ["Tạo tấm inox 500 × 300 mm","Vẽ bàn làm việc","Vẽ vòng bi","Dựng cụm lắp ráp 4 bu lông M8"]){
-    assert.ok(nativeCadRequest(request));
     for(const text of [request,request+"\nRepair the entire previous program"]){
       const prompt=cadPrompt(base.current,undefined,text,"abc");
       assert.ok(prompt.startsWith("Propose MutiS CAD commands only.")&&prompt.includes("CAD_abc"));
@@ -99,8 +74,6 @@ test("both CAD entry points send intact context for Rust skill selection",()=>{
       assert.ok(!prompt.includes("design-workflow"));
     }
   }
-  assert.ok(!nativeCadRequest("Vòng bi là gì?"));
-  assert.ok(!nativeCadRequest("Vẽ vòng bi bằng Soma"));
   assert.throws(()=>cadPrompt(base.current,undefined,"x".repeat(48000),"abc"),/48.000/);
 });
 
@@ -280,4 +253,55 @@ test("a drawing opens in the list's tab, and goes by the name on its card",()=>{
   assert.equal(drawingName({name:"Thiết kế mới",parts}),"Ly giấy");
   assert.equal(drawingName({name:"Bàn",parts}),"Bàn");
   assert.equal(drawingName({name:"Thiết kế mới",parts:[]}),"Thiết kế mới");
+});
+
+test("the AI, not keywords, says when a message asks for a drawing",()=>{
+  assert.equal(drawBrief("MUTIS_DRAW: ghế 4 chân"),"ghế 4 chân");
+  assert.equal(drawBrief("```mutis-tasks\n[]\n```\nĐược.\n**MUTIS_DRAW: cái móc treo**\n<memory>x</memory>"),"cái móc treo");
+  for(const reply of ["Chào bạn","```\nMUTIS_DRAW: ghế\n```","Dòng MUTIS_DRAW: ghế nằm giữa câu","MUTIS_DRAW: ghế\nrồi giải thích thêm"])
+    assert.equal(drawBrief(reply),undefined,reply);
+  assert.doesNotMatch(cadChatText("MUTIS_DRAW: ghế",false,false),/MUTIS/);
+  assert.doesNotMatch(cadChatText("Được.\nMUTIS_DR",false,true),/MUTIS/);
+  const id="2273bf9d-b82c-4ce2-9458-ba3926d5b31f";
+  const prompt=cadPrompt({name:"Test",parts:[]},undefined,"cho tôi cái ghế\nDrawing brief: ghế 4 chân",id);
+  assert.equal(cadChatText(prompt,true,false),"cho tôi cái ghế");
+});
+
+test("the app's own repair request shows as a short note, not as the user's words",()=>{
+  const ask=(feedback)=>cadPrompt({name:"Ghế",parts:[]},undefined,"ghế ăn\n"+feedback,"abc");
+  const off="Repair the entire previous program. Preserve design intent. Measurement or build error: Đo được 448.631 × 493.613 × 800 mm, cần 450 × 494 × 800 mm.";
+  assert.equal(cadRepairNote(ask(off)),"sửa bản vẽ: lệch 1,4 mm so với kích thước dự tính");
+  assert.equal(cadRepairNote(ask("Repair the entire previous program. Measurement or build error: Không cắt được.")),"sửa bản vẽ: Không cắt được.");
+  assert.equal(cadRepairNote(ask('Repair the entire previous program. Measurement or build error: [\n  {"code":"unrecognized_keys"}]')),"sửa bản vẽ: lệnh AI sai định dạng");
+  assert.equal(cadRepairNote(ask("")),undefined);
+  assert.equal(cadRepairNote("Repair the entire previous program"),undefined);
+  // The look at the picture is also the app's message: the chat shows one short line, not the protocol.
+  const looked=ask(cadReviewFeedback("5 Part · 10 × 10 × 10 mm"));
+  assert.equal(cadRepairNote(looked),"kiểm tra bản vẽ qua ảnh chụp");
+  assert.equal(cadChatText(looked,true,false),"ghế ăn");
+});
+
+test("the prompt tells the AI how arcs and through cuts are read",()=>{
+  const end=pathPoints({kind:"arc",a:[0,0],b:[10,0],sweep:90}).at(-1).map(v=>Math.round(v*1000)/1000);
+  assert.deepEqual(end,[0,10]);
+  const prompt=cadPrompt({name:"Test",parts:[]},undefined,"Vẽ ghế","abc");
+  assert.ok(prompt.includes("a is the CENTER and b the START point") && prompt.includes('"support":"through"'));
+});
+
+test("the prompt tells the AI that sketch points are two numbers from the plane origin",()=>{
+  for(const [normal,world] of [[[0,0,1],[101,202,300]],[[0,-1,0],[101,200,302]],[[1,0,0],[100,201,302]]])
+    assert.deepEqual(frame({label:"p",origin:[100,200,300],normal}).world([1,2]).map(v=>v+0),world);
+  assert.ok(cadPrompt({name:"Test",parts:[]},undefined,"Vẽ ghế","abc").includes("TWO numbers [u,v]"));
+});
+
+test("a lattice is one stroke: compiled, kept compact and drawn as all its copies",()=>{
+  const rect={kind:"rect",a:[0,0],b:[100,50]}, hole={kind:"circle",a:[10,10],b:[13,10],grid:[4,2,20,20]};
+  const {doc}=compileProgram({name:"Test",parts:[]},{op:"program",sketches:[{key:"s",strokes:[rect,hole]}],
+    parts:[{name:"Panel",features:[{kind:"extrude",value:5,sketch:"s"}]}]},data=>projectSchema.parse(data));
+  const stroke=doc.sketches[0].strokes[1];
+  assert.deepEqual(stroke.grid,[4,2,20,20]);
+  assert.deepEqual(instances(stroke).map(s=>s.a).filter((_,i)=>[0,3,4,7].includes(i)),[[10,10],[70,10],[10,30],[70,30]]);
+  assert.deepEqual(instances(mirror(stroke,0)).at(-1).a,[70,-30]);
+  assert.ok(!projectSchema.safeParse({...doc,sketches:[{...doc.sketches[0],strokes:[{...stroke,kind:"line"}]}]}).success);
+  assert.ok(cadPrompt(doc,undefined,"thêm lỗ","abc").includes('"grid":[4,2,20,20]'));
 });

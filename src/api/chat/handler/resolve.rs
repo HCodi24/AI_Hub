@@ -84,7 +84,10 @@ pub(super) async fn resolve_request(
         (provider, mcp)
     };
     let latest = request.messages.last().expect("validated user message");
-    crate::core::rule::cad::select_servers(&mut mcp, &latest.content);
+    let chosen = crate::core::rule::cad::tool_choice(
+        request.messages.iter().rev().filter(|message| message.role == "user").map(|message| message.content.as_str()),
+    );
+    crate::core::rule::cad::select_servers(&mut mcp, chosen);
     if mcp.iter().any(|server| server.name == "solidcraft") {
         crate::config::connect_solidcraft(&mut mcp, crate::config::solidcraft_window_open());
     }

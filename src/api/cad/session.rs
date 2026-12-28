@@ -112,7 +112,11 @@ fn intent(text: &str, face: bool) -> &'static str {
             .split('|')
             .any(|term| s.contains(&format!(" {term} ")))
     };
-    if text.starts_with('/') || has("soma|solidcraft|logo|tranh|code|website|loi|tep|file|van ban|bai viet|font|css|giao dien|hinh anh|anh chup"){return "chat"}
+    // With a drawing open the model is sent by default and the AI decides. Only name what is clearly
+    // something else: without diacritics "lỗi", "tránh" or "logo" also turn up in modelling requests.
+    if text.starts_with('/') || has("soma|solidcraft|code|website|font|css|giao dien") {
+        return "chat";
+    }
     if text.contains('?') {
         return "context";
     }

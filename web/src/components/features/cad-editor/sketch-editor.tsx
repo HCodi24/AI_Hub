@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { remap, solve, type Diagnostics } from "@/lib/cad/constraints";
 import { ConstraintBar } from "./sketch-constraints";
 import { sketchSchema, type Sketch, type Stroke } from "@/lib/cad/mscad";
-import { anchors, distance, mirror, offset, pathPoints, polar, trim, type Point } from "@/lib/cad/sketch";
+import { anchors, distance, mirror, offset, pathPoints, polar, trim, instances, type Point } from "@/lib/cad/sketch";
 import styles from "./sketch-editor.module.css";
 
 const tools = {select:"Chọn",line:"Đoạn thẳng",rect:"Chữ nhật",circle:"Tròn",arc:"Cung",polygon:"Đa giác",slot:"Rãnh",trim:"Cắt"};
@@ -169,6 +169,8 @@ export function SketchEditor({sketch,save,exit}: {sketch:Sketch;save:(s:Sketch)=
         {[...strokes,...(preview?[preview]:[])].map((s,i)=>{
           const points=pathPoints(s).join(" ");
           return <g key={i} fill="none">
+            {/* shortcut: grid copies are only shown; snapping and editing use the first one. */}
+            {s.grid && <path d={instances(s).slice(1).map(c=>"M"+pathPoints(c).join(" L")).join("")} stroke="#2883e8" vectorEffect="non-scaling-stroke" strokeWidth={1}/>}
             <polyline points={points} stroke={i===selected?"#ed891c":i===second?"#a855f7":s.construction?"#929aa6":status?.free===0?"#16804e":"#2883e8"}
               strokeDasharray={s.construction?"6 4":undefined} vectorEffect="non-scaling-stroke" strokeWidth={i===selected?3:2}/>
             <polyline points={points} data-index={i} stroke="transparent" strokeWidth={13} vectorEffect="non-scaling-stroke"/>

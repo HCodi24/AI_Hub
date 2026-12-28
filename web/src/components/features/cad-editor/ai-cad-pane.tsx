@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
+import { Spinner } from "@/components/spinner/spinner";
 import { canRepair, repairProgram, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
 import { projections } from "@/lib/cad/technical";
-import { cadPayload, cadPrompt, canApplyCad } from "@/lib/cad/ai-cad";
+import { cadPayload, cadPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { http } from "@/lib/http";
+import type { ChatAttachmentInput } from "@/schema/chat.schema";
+import { reviewShot } from "./drawing-thumbnail";
 import { buildSolid, solidRequest, projectSchema, type History, type Part } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
@@ -27,6 +31,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
   const [request,setRequest]=useState(draft?.request??"");
   const [error,setError]=useState("");
   const [job,setJob]=useState<AbortController>();
+  const [step,setStep]=useState<"repair"|"look">();
   const [base]=useState({history,selected});
   const source=draft?.base??history.current;
   const file=previewStoreFor(storeId).getState().files.find(f=>f.path===path);
@@ -59,17 +64,19 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       const chat=useChatStore.getState();
       return storeId!==null && chat.id===storeId && !chat.streaming;
     }
-    async function ask(feedback:string){
+    // With a picture attached the reply may have no command: the drawing is fine as it is.
+    async function ask(feedback:string,attachments?:ChatAttachmentInput[]){
       check();
       if(!chatReady())throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
+      setStep(attachments?"look":feedback?"repair":undefined);
       const token=crypto.randomUUID();
       replyToken=token;
       const prompt=cadPrompt(source,selected,request+"\n"+feedback,token);
-      if(!(await send(prompt,true))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
+      if(!(await send(prompt,true,attachments))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
       if(state.id!==storeId || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
-      return cadPayload(answer.content,token);
+      return attachments?optionalCadPayload(answer.content,token):cadPayload(answer.content,token);
     }
     async function review(command:unknown){
       check();
@@ -86,7 +93,24 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       }
       const bounds=projections(items.map(x=>x.solid.packet),null);
       const measured=verifyGeometry(items,bounds,plan.expected);
-      return {doc,items,focus:plan.part.id,summary:plan.summary+" · "+measured};
+      const program=(command as {op?:unknown}|undefined)?.op==="program";
+      return {doc,items,program,focus:plan.part.id,summary:plan.summary+" · "+measured};
+    }
+    // The AI looks once at what was really built and may replace its program. Nothing here may lose the drawing.
+    async function look(built:Awaited<ReturnType<typeof review>>){
+      const drawn=replyToken;
+      try{
+        const data=await reviewShot(built.doc,built.items.map(x=>x.solid),signal);
+        const upload=await http.request("/attachments",{method:"POST",body:JSON.stringify({chat_id:storeId,data}),signal});
+        const {id,mime}=z.object({id:z.string(),mime:z.string()}).parse(await upload.json());
+        const command=await ask(cadReviewFeedback(built.summary),[{id,mime,name:"ban-ve.webp"}]);
+        if(command)return await review(command);
+      }catch(e){
+        if(signal.aborted)throw e;
+        if(replyToken!==drawn)report("Giữ bản đầu, chưa dùng được bản sửa sau khi xem ảnh: "+reason(e),true);
+      }
+      replyToken=drawn;
+      return built;
     }
     // One automatic repair per chat command. A reopened tab sees the recorded failure and does not ask again.
     const repairable=!!incoming?.token && !incoming.restored && !incoming.repaired
@@ -104,13 +128,20 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       }
     }
     try{
-      const result=incoming?await reviewChat(incoming):
+      let result=incoming?await reviewChat(incoming):
         parameters?await review({op:"program",parameters}):await reviewProgram(ask,async command=>{
           // Report each attempt under its own reply: a repair starts a new one.
           try{return await review(command);}catch(e){if(!signal.aborted)report(reason(e),true);throw e;}
         });
       if(!result)return;
       check();
+      const key=incoming?.token??replyToken;
+      // Once per command: a tab closed during the look saves the first build when it is reopened.
+      if(!parameters && !incoming?.restored && result.program && chatReady() && !previewStoreFor(storeId).getState().turns[key]?.looked){
+        recordCadTurn(storeId,key,{path,looked:true});
+        result=await look(result);
+        check();
+      }
       if(!incoming?.restored){
         await cadAction(storeId,path,{op:"stage",proposal:{
           token:replyToken,request,doc:result.doc,focus:result.focus
@@ -119,24 +150,31 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       }
       // Every chat command is saved once it builds. "Hoàn tác" takes it back.
       const token=incoming?.restored?.token??replyToken;
-      if(!await cadAction(storeId,path,{op:"apply",token})) throw Error("Dự án đã đổi nên chưa lưu được.");
+      const saved=await cadAction(storeId,path,{op:"apply",token});
+      if(!saved) throw Error("Dự án đã đổi nên chưa lưu được.");
+      const miss=/lệch [^·]+/.exec(result.summary)?.[0].trim();
+      if(miss)updateCadFile(storeId,path,{miss:{text:miss,history:saved.project}});
       report(result.summary,false,true);
       applied();
     }catch(e){
       if(!controller.signal.aborted){setError(reason(e));report(reason(e),true);}
     }finally{setJob(undefined);}
   }
+  // A chat command is on its way until it saves or fails: no form to fill in meanwhile.
+  const busy=!!job || (!!draft && !error);
   return <section className={styles.pane} aria-label="AI CAD">
     <div className={styles.row}>
       <strong>AI CAD · {selected?.name??"Chi tiết mới"}</strong>
     </div>
-    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:<div className={styles.ai}>
+    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:busy?<div className={styles.empty} role="status">
+      <Spinner />{step==="look"?"AI đang xem ảnh bản vẽ…":step==="repair"?"Đang tự sửa bản vẽ…":draft?.repaired?"Đang dựng bản đã sửa…":"Đang vẽ…"}
+    </div>:<div className={styles.ai}>
       <label htmlFor="cad-request">Tạo mô hình hoặc chỉnh sửa dự án</label>
-      <textarea id="cad-request" value={request} disabled={!!job} maxLength={2000} rows={4}
+      <textarea id="cad-request" value={request} maxLength={2000} rows={4}
         placeholder="Tạo ghế 450 × 480 × 850 mm, mặt ngồi cao 450 mm, tựa lưng 5 nan."
         onChange={e=>setRequest(e.target.value)}/>
-      <small>Yêu cầu và cấu trúc dự án sẽ được gửi vào chat hiện tại. Bản dựng được sẽ tự lưu; nếu chương trình dựng lỗi, AI có thể nhận thêm một lượt để sửa.</small>
-      <Button disabled={!!job || !request.trim()} onClick={()=>propose()}>{job?"Đang vẽ…":"Gửi AI và vẽ"}</Button>
+      <small>Yêu cầu và cấu trúc dự án sẽ được gửi vào chat hiện tại. Bản dựng được sẽ tự lưu; AI nhận thêm một lượt để xem ảnh bản vẽ và tự sửa, và một lượt nữa nếu chương trình dựng lỗi.</small>
+      <Button disabled={!request.trim()} onClick={()=>propose()}>Gửi AI và vẽ</Button>
       {Object.keys(history.current.parameters??{}).length>0&&<form onSubmit={e=>{
         e.preventDefault();
         const entries=Array.from(new FormData(e.currentTarget),([k,v])=>[k,Number(v)]);
@@ -144,9 +182,9 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       }}>
         <strong>Tham số dự án</strong>
         {Object.entries(history.current.parameters??{}).map(([k,v])=><label key={k} className={styles.row}>
-          {k}<input name={k} type="number" required step="any" defaultValue={v} disabled={!!job}/>
+          {k}<input name={k} type="number" required step="any" defaultValue={v}/>
         </label>)}
-        <button type="submit" disabled={!!job}>Đổi tham số</button>
+        <button type="submit">Đổi tham số</button>
       </form>}
     </div>}
     {error && <p role="alert">{error}</p>}

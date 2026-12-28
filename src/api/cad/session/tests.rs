@@ -21,7 +21,11 @@ fn follow_up() {
         ("redo", "redo"),
         ("không thực hiện đi", "context"),
         ("đổi màu giao diện", "chat"),
-        ("sửa lỗi 123", "chat"),
+        ("cái ly này bị lỗi rồi, sửa đi", "context"),
+        ("tăng đáy 5mm để tránh bị đổ", "edit"),
+        ("khắc logo lên thân ly", "context"),
+        ("đục lỗ như hình ảnh", "edit"),
+        ("xuất file cho tôi", "context"),
         ("tăng thêm 5 mm bằng Soma", "chat"),
         ("vì sao?", "context"),
     ] {
@@ -218,7 +222,8 @@ fn rounded_plane_normals_become_unit_vectors() {
             "strokes":[{"kind":"rect","a":[0,0],"b":[5,5]}]}],
             "parts":[{"name":"Cup","features":[{"kind":"extrude","value":5,"sketch":"s"}]}]})
     };
-    for normal in [json!([0.9659, 0.2588, 0]), json!([0.866, 0.5, 0]), json!([1, 1, 0])] {
+    // The last one is off by only 8e-8, still too much for a through cut on a tilted face.
+    for normal in [json!([0.9659, 0.2588, 0]), json!([0.866, 0.5, 0]), json!([1, 1, 0]), json!([0, -0.990268, 0.139173])] {
         let out = compiler::compile(&empty, &cut(normal), None).unwrap();
         let n = out["doc"]["sketches"][0]["plane"]["normal"].as_array().unwrap();
         let length = n.iter().map(|x| x.as_f64().unwrap().powi(2)).sum::<f64>().sqrt();

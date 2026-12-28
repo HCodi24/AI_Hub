@@ -103,7 +103,9 @@ static bool makePart(const double* p,size_t count,TopoDS_Shape& shape) {
             case 3: shape = BRepPrimAPI_MakeCone(axes,p[1],0,p[2]).Shape(); break;
             default: return false;
         }
-        if (!applyFeatures(shape,p+8,p+count) || shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid()) return false;
+        if (!applyFeatures(shape,p+8,p+count) || shape.IsNull()) return false;
+        // applyFeatures checks after every step: a second pass doubles the time of a perforated part.
+        if (p+8==p+count && !BRepCheck_Analyzer(shape).IsValid()) return false;
         return true;
 }
 extern "C" double mutis_overlap(const double* a,size_t na,const double* b,size_t nb) noexcept {

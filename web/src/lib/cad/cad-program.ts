@@ -157,9 +157,14 @@ export function verifyGeometry(items:{part:Part;solid:Solid}[],bounds:{min:numbe
   const size=bounds.max.map((n,i)=>n-bounds.min[i]);
   if(size.some(v=>!Number.isFinite(v)||v<=0))throw Error("Kích thước hình học không hợp lệ.");
   const dims=size.map(v=>+v.toFixed(3)).join(" × ")+" mm";
-  if(expected?.some((n,i)=>Math.abs(n-size[i])>Math.max(.05,n*.0001)))throw Error("Đo được "+dims+", cần "+expected.join(" × ")+" mm.");
+  // A small miss is saved and reported: the AI's own size estimate is rarely exact on rounded or splayed shapes.
+  // shortcut: fixed limit of 1% and 2 mm, make it a setting if precise parts need a stricter bar.
+  const off=expected?.map((n,i)=>Math.abs(n-size[i]))??[];
+  if(off.some((d,i)=>d>Math.max(.05,Math.min(2,expected![i]*.01))))throw Error("Đo được "+dims+", cần "+expected!.join(" × ")+" mm.");
+  const miss=off.some((d,i)=>d>Math.max(.05,expected![i]*.0001))
+    ?" · lệch "+Math.max(...off).toLocaleString("vi-VN",{maximumSignificantDigits:2})+" mm so với dự tính "+expected!.join(" × ")+" mm":"";
   const volume=items.every(x=>x.solid.volume)?items.reduce((v,item)=>v+(item.solid.volume??0),0):0;
-  return items.length+" Part · "+dims+(volume?" · Σ "+Math.round(volume).toLocaleString("vi-VN")+" mm³":"");
+  return items.length+" Part · "+dims+miss+(volume?" · Σ "+Math.round(volume).toLocaleString("vi-VN")+" mm³":"");
 }
 
 export async function reviewProgram<T>(ask:(feedback:string)=>Promise<unknown>,review:(command:unknown)=>Promise<T>){
@@ -177,10 +182,14 @@ export function canRepair(command:unknown,e:unknown):e is Error{
     &&e instanceof Error&&e.name!=="AbortError"&&!(e instanceof TypeError)&&e.cause!=="service";
 }
 
-/** Asks once for a corrected program. The original expected size and count stay, so a repair cannot lower the bar. */
+/** Asks once for a corrected program. The original expected size stays, so a repair cannot lower the bar.
+ * The part count is the AI's own bookkeeping: a repair that splits or joins parts may state a new one. */
 export async function repairProgram(ask:(feedback:string)=>Promise<unknown>,first:unknown,e:Error){
   const fixed=program.parse(await ask("Repair the entire previous program. Preserve design intent. Measurement or build error: "+e.message.slice(0,800)));
   const original=program.shape.expect.safeParse((first as {expect?:unknown}).expect);
-  if(original.success&&original.data)fixed.expect={...fixed.expect,...original.data};
+  if(original.success&&original.data){
+    const {size}=original.data;
+    fixed.expect={...original.data,...fixed.expect,...(size?{size}:{})};
+  }
   return fixed;
 }

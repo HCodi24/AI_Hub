@@ -37,6 +37,9 @@ pub(crate) struct Stroke {
     pub(crate) width: f64,
     pub(crate) sides: u8,
     pub(crate) sweep: f64,
+    /// [columns, rows, step u, step v]: this closed stroke repeated over a lattice.
+    #[serde(default)]
+    pub(crate) grid: Option<[f64; 4]>,
 }
 
 impl Sketch {
@@ -59,6 +62,15 @@ impl Stroke {
             && (0.001..=1e6).contains(&self.width)
             && (3..=64).contains(&self.sides)
             && self.sweep.abs() <= 360.
+            && self.grid.is_none_or(|[columns, rows, u, v]| {
+                // Only a stroke that is a contour by itself keeps the copies apart.
+                !matches!(self.kind, Kind::Line | Kind::Arc)
+                    && [columns, rows]
+                        .iter()
+                        .all(|n| n.fract() == 0. && (1. ..=100.).contains(n))
+                    && columns * rows <= 1000.
+                    && [u, v].iter().all(|n| n.abs() <= 1e6)
+            })
             && match self.kind {
                 Kind::Rect => dx != 0. && dy != 0.,
                 Kind::Arc => self.sweep != 0.,
