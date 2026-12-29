@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
-import { canRepair, repairProgram, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
+import { canRepair, repairProgram, reviewPictures, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
 import { projections } from "@/lib/cad/technical";
 import { cadPayload, cadPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, referenceImages } from "@/lib/cad/ai-cad";
 import { http } from "@/lib/http";
+import { spaceMode } from "@/lib/cad/spacesift";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
 import { buildSolid, solidRequest, projectSchema, type History, type Part } from "@/lib/cad/mscad";
@@ -74,7 +75,9 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       const token=crypto.randomUUID();
       replyToken=token;
       const prompt=cadPrompt(source,selected,request+"\n"+feedback,token);
-      if(!(await send(prompt,true,attachments))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
+      const mode=spaceMode();
+      const space=mode==="off" || (mode==="manual" && incoming?.space!=="manual")?undefined:incoming?.space;
+      if(!(await send(prompt,true,attachments,space))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
       if(state.id!==storeId || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
@@ -98,7 +101,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       const program=(command as {op?:unknown}|undefined)?.op==="program";
       return {doc,items,program,focus:plan.part.id,summary:plan.summary+" · "+measured};
     }
-    // The AI looks once at what was really built and may replace its program. Nothing here may lose the drawing.
+    // Retain the last successful build and its reply token if a correction fails.
     async function look(built:Awaited<ReturnType<typeof review>>){
       const drawn=replyToken;
       try{
@@ -109,10 +112,9 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
         if(command)return await review(command);
       }catch(e){
         if(signal.aborted)throw e;
-        if(replyToken!==drawn)report("Giữ bản đầu, chưa dùng được bản sửa sau khi xem ảnh: "+reason(e),true);
+        if(replyToken!==drawn)report("Giữ bản dựng gần nhất, chưa dùng được bản sửa sau khi xem ảnh: "+reason(e),true);
       }
       replyToken=drawn;
-      return built;
     }
     // One automatic repair per chat command. A reopened tab sees the recorded failure and does not ask again.
     const repairable=!!incoming?.token && !incoming.restored && !incoming.repaired
@@ -138,10 +140,13 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       if(!result)return;
       check();
       const key=incoming?.token??replyToken;
-      // Once per command: a tab closed during the look saves the first build when it is reopened.
+      // Mark the whole review before starting so reopening cannot restart the loop.
       if(!parameters && !incoming?.restored && result.program && chatReady() && !previewStoreFor(storeId).getState().turns[key]?.looked){
         recordCadTurn(storeId,key,{path,looked:true});
-        result=await look(result);
+        result=await reviewPictures(result,async built=>{
+          check();
+          if(chatReady())return look(built);
+        });
         check();
       }
       if(!incoming?.restored){

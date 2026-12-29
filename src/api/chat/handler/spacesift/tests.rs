@@ -62,15 +62,32 @@ fn message(ids: &[&str]) -> Value {
             })
         })
         .collect();
-    json!({"role":"user","content":"draw","attachments":files})
+    json!({"role":"user","content":"Propose MutiS CAD commands only. Draw","attachments":files})
 }
 
 fn request(chat: &str, messages: Vec<Value>) -> ChatRequest {
     serde_json::from_value(json!({
         "chat_id":chat,"provider_id":"probe","model":"gpt-5","folder":"",
-        "permission":"read","messages":messages
+        "permission":"read","messages":messages,"cad_space":"manual"
     }))
     .unwrap()
+}
+
+#[test]
+fn spacesift_requires_cad_opt_in_and_reference() {
+    for (content, mode, files) in [
+        ("Describe this photo", Some("auto"), vec!["a"]),
+        ("Describe this photo", Some("manual"), vec!["a"]),
+        ("Propose MutiS CAD commands only.", None, vec!["a"]),
+        ("MutiS CAD conversation.", Some("auto"), vec![]),
+    ] {
+        let mut req = request(&id(),vec![message(&files)]);
+        req.messages[0].content = content.into();
+        req.cad_space = mode.map(String::from);
+        let mut servers = vec![server()];
+        assert!(scope(&mut servers,&req,"codex_cli").is_empty());
+        assert!(servers.is_empty());
+    }
 }
 
 fn config(kind: &str, servers: Vec<McpServerConfig>) -> Config {
@@ -136,7 +153,7 @@ async fn spacesift_validates_chat_retry_change_and_disable() {
 #[test]
 fn spacesift_review_and_reopened_drawing_never_grant_the_render() {
     let mut review = message(&["original", "render"]);
-    review["content"] = json!("Request: draw\nReview the built drawing: the last attached picture shows what your previous program really built");
+    review["content"] = json!("Propose MutiS CAD commands only.\nRequest: draw\nReview the built drawing: the last attached picture shows what your previous program really built");
     let mut req = request(&id(), vec![review]);
     let mut servers = vec![server()];
     let prompt = scope(&mut servers, &req, "anthropic");

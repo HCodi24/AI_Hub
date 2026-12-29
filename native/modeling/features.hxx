@@ -158,8 +158,11 @@ double volume(const TopoDS_Shape& s) {
     return props.Mass();
 }
 
-bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end) {
+bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,size_t* failed) {
+    size_t step=0;
     while(p<end) {
+        // Set before invoking OCCT so exceptions preserve the failing step too.
+        if(failed) *failed=++step;
         if(end-p<4) return false;
         const int op=int(p[0]),axis=int(p[2]),count=int(p[3]);
         const double value=p[1];
@@ -194,7 +197,39 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end) {
                     shape=BRepOffsetAPI_MakePipe(b.wire,face).Shape();
                 }
             }
-        } else if(op==8 || op==9 || op==13) {
+        } else if(op==15) {
+            if(count<3 || count>16 || end-p<4*count) return false;
+            auto point=[&](int i){return gp_Pnt(p[4*i],p[4*i+1],p[4*i+2]);};
+            BRepOffsetAPI_ThruSections loft(true,false);
+            // Transport the seam along the tangent bisectors to avoid twisting sections.
+            loft.CheckCompatibility(false);
+            gp_Dir seam;
+            for(int i=0;i<count;i++) {
+                gp_Vec tangent;
+                if(i>0) tangent+=gp_Vec(point(i-1),point(i)).Normalized();
+                if(i+1<count) tangent+=gp_Vec(point(i),point(i+1)).Normalized();
+                if(tangent.SquareMagnitude()<1e-12) return false;
+                gp_Ax2 plane(point(i),gp_Dir(tangent));
+                if(i && !seam.IsParallel(plane.Direction(),1e-8)) plane.SetXDirection(seam);
+                seam=plane.XDirection();
+                auto edge=BRepBuilderAPI_MakeEdge(gp_Circ(plane,p[4*i+3])).Edge();
+                loft.AddWire(BRepBuilderAPI_MakeWire(edge).Wire());
+            }
+            p+=4*count;
+            loft.Build();
+            if(!loft.IsDone() || loft.Shape().ShapeType()!=TopAbs_SOLID) return false;
+            shape=loft.Shape();
+        } else if(op==8 || op==9 || op==13 || op==16 || op==17) {
+            const bool bevel=op==9 || op==17;
+            const bool selected=op==16 || op==17;
+            auto bounds=[](const TopoDS_Shape& s,double* b) {
+                Bnd_Box box;
+                BRepBndLib::AddOptimal(s,box,false,false);
+                box.Get(b[0],b[1],b[2],b[3],b[4],b[5]);
+            };
+            double part[6];
+            if(selected) bounds(shape,part);
+            bool added=false;
             TopTools_IndexedMapOfShape edges;
             TopExp::MapShapes(shape,TopAbs_EDGE,edges);
             BRepFilletAPI_MakeFillet fillet(shape);
@@ -207,10 +242,23 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end) {
                     if(curve.GetType()!=GeomAbs_Line ||
                        !curve.Line().Direction().IsParallel(gp::DZ(),1e-8)) continue;
                 }
-                if(op!=9) fillet.Add(value,e);
+                if(selected) {
+                    double edge[6];
+                    bounds(e,edge);
+                    bool matches=true;
+                    for(int k=0;k<6;k++) {
+                        // The whole edge must lie on every requested plane.
+                        if((count & (1<<k)) && std::abs(edge[(k+3)%6]-part[k])>1e-6)
+                            matches=false;
+                    }
+                    if(!matches) continue;
+                }
+                added=true;
+                if(!bevel) fillet.Add(value,e);
                 else chamfer.Add(value,e);
             }
-            shape=op!=9?fillet.Shape():chamfer.Shape();
+            if(!added) return false;
+            shape=bevel?chamfer.Shape():fillet.Shape();
         } else if(op==10) {
             TopoDS_Shape lid;
             double best=-1e100;
@@ -247,6 +295,7 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end) {
         } else return false;
         if(shape.IsNull() || !TopExp_Explorer(shape,TopAbs_SOLID).More() || !BRepCheck_Analyzer(shape).IsValid()) return false;
     }
+    if(failed) *failed=0;
     return true;
 }
 }

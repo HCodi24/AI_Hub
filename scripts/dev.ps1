@@ -3,6 +3,13 @@ $ErrorActionPreference = 'Continue'
 
 # Repo layout: this script lives in <repo>\scripts, so the repo root is its parent.
 $repo = Split-Path -Parent $PSScriptRoot
+# Use the paired local checkout only for this dev process. Explicit settings win.
+$spaceRoot = Join-Path (Split-Path -Parent $repo) 'SpaceSift'
+if (-not $env:SPACESIFT_HOME -and
+    (Test-Path -LiteralPath (Join-Path $spaceRoot 'target\release\spacesift.exe') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $spaceRoot 'models\model.onnx') -PathType Leaf)) {
+  $env:SPACESIFT_HOME = $spaceRoot
+}
 $webDir = Join-Path $repo 'web'
 $manifest = Join-Path $repo 'Cargo.toml'
 $targetDir = Join-Path $repo 'target'

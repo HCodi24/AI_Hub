@@ -365,7 +365,7 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                                 f["value"] = json!(-1)
                             } else if matches!(
                                 f["kind"].as_str(),
-                                Some("mirror" | "loft" | "sweep")
+                                Some("mirror" | "loft" | "sweep" | "curvedrod")
                             ) {
                                 f["value"] = json!(0)
                             }
@@ -399,6 +399,14 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                 });
                 b.resolve(&mut data, &id, "", i, false)?;
                 b.touched.insert(id);
+                // A plane sent by the AI replaces the whole default, and the document needs its display name.
+                if sketch {
+                    if let Some(plane) = data.get_mut("plane").and_then(V::as_object_mut) {
+                        plane.entry("label").or_insert_with(|| {
+                            prior.map_or_else(|| json!("Mặt phẳng"), |_| item["plane"]["label"].clone())
+                        });
+                    }
+                }
                 merge(&mut item, &data)?;
                 if let Some(pos) = prior {
                     items[pos] = item
@@ -440,6 +448,20 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
     for p in parts {
         let mut copies = 1u64;
         for f in list(&p["features"])? {
+            if f["kind"] == "curvedrod" || f.get("points").is_some() {
+                let feature = serde_json::from_value(f.clone())?;
+                ensure!(
+                    mutis_cad::features::program(None, Default::default(), &[feature]).is_some(),
+                    "Invalid curvedrod points"
+                );
+            }
+            if f.get("edges").is_some() {
+                let feature: mutis_cad::features::Feature = serde_json::from_value(f.clone())?;
+                ensure!(
+                    feature.edge_mask().is_some_and(|m| m != 0),
+                    "Invalid edge selection"
+                );
+            }
             if f["kind"] == "pattern" {
                 let n = f["count"].as_u64().context("Invalid count")?;
                 ensure!(
@@ -564,7 +586,10 @@ fn legacy(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
                         ensure!(
                             n.is_number()
                                 && f["support"] != "through"
-                                && !matches!(f["kind"].as_str(), Some("mirror" | "loft" | "sweep")),
+                                && !matches!(
+                                    f["kind"].as_str(),
+                                    Some("mirror" | "loft" | "sweep" | "curvedrod")
+                                ),
                             "Invalid value"
                         );
                         f["value"] = n.clone();

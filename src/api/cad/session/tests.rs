@@ -237,6 +237,23 @@ fn rounded_plane_normals_become_unit_vectors() {
 }
 
 #[test]
+fn a_plane_without_a_label_gets_one_and_an_edit_keeps_the_old_one() {
+    let sketch = |extra: Value| {
+        let mut s = json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},"strokes":[{"kind":"rect","a":[0,0],"b":[5,5]}]});
+        s.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let parts = if s["key"] == "s" { json!([{"name":"Đế","features":[{"kind":"extrude","value":5,"sketch":"s"}]}]) } else { json!([]) };
+        json!({"op":"program","sketches":[s],"parts":parts})
+    };
+    let made = compiler::compile(&json!({"name":"QA","parts":[]}), &sketch(json!({"key":"s"})), None).unwrap();
+    assert_eq!(made["doc"]["sketches"][0]["plane"]["label"], "Mặt phẳng");
+    let mut doc = made["doc"].clone();
+    doc["sketches"][0]["plane"]["label"] = json!("Back");
+    let id = doc["sketches"][0]["id"].clone();
+    let edited = compiler::compile(&doc, &sketch(json!({"id":id,"strokes":[{"kind":"rect","a":[0,0],"b":[6,6]}]})), None).unwrap();
+    assert_eq!(edited["doc"]["sketches"][0]["plane"]["label"], "Back");
+}
+
+#[test]
 fn a_rod_becomes_two_editable_sketches_and_a_loft() {
     let empty = json!({"name":"Test","parts":[]});
     let legs = json!({"op":"program","parameters":{"H":400},"parts":[{"name":"Leg","repeat":2,
@@ -271,4 +288,53 @@ fn a_rod_becomes_two_editable_sketches_and_a_loft() {
         let cmd = json!({"op":"program","parts":[bad]});
         assert!(compiler::compile(&empty, &cmd, None).is_err());
     }
+}
+
+#[test]
+fn curvedrod_sections_rebuild_and_validate() {
+    let make = |points: Value| {
+        compiler::compile(
+            &json!({"name":"QA","parts":[]}),
+            &json!({"op":"program","parameters":{"R":7},"parts":[{"name":"Arm",
+                "features":[{"kind":"curvedrod","points":points}]}]}),
+            None,
+        )
+    };
+    let made = make(json!([[0, 0, 0, 5], [15, 5, 50, "=R"], [0, 10, 100, 8]])).unwrap();
+    let next = compiler::compile(
+        &made["doc"],
+        &json!({"op":"program","parameters":{"R":9}}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        next["doc"]["parts"][0]["features"][0]["points"][1][3].as_f64(),
+        Some(9.)
+    );
+    assert!(make(json!([[0, 0, 0, 5], [0, 0, 0, 7], [0, 10, 100, 8]])).is_err());
+    assert!(make(json!([[0, 0, 0, 5], [1, 0, 0, 0], [0, 10, 100, 8]])).is_err());
+}
+
+#[test]
+fn edge_planes_are_bounded_and_operation_specific() {
+    let make = |kind: &str, edges: Value| {
+        compiler::compile(
+            &json!({"name":"QA","parts":[]}),
+            &json!({"op":"program","parts":[{"name":"Box","shape":{"kind":"box","length":10,"width":10,"height":10},
+                "features":[{"kind":kind,"value":1,"edges":edges}]}]}),
+            None,
+        )
+    };
+    for kind in ["fillet", "chamfer"] {
+        assert!(make(kind, json!(["xmin", "ymax"])).is_ok());
+        for bad in [
+            json!([]),
+            json!(["x"]),
+            json!(["xmin", "xmax"]),
+            json!(["xmin", "ymax", "zmin"]),
+        ] {
+            assert!(make(kind, bad).is_err());
+        }
+    }
+    assert!(make("shell", json!(["xmin"])).is_err());
 }

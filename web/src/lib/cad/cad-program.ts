@@ -114,7 +114,9 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
     if(data.strokes)data.strokes=objects(data.strokes).map(s=>({construction:false,sides:6,width:1,sweep:90,...s}));
     patch(data,uid,0);
     // The schema wants an exact unit normal; a tilted one written with a few decimals is off by more than it allows.
-    const plane=data.plane as {normal?:unknown}|undefined, n=plane?.normal;
+    const plane=data.plane as {label?:unknown;normal?:unknown}|undefined, n=plane?.normal;
+    // A plane sent by the AI replaces the whole default, and the schema needs its display name.
+    if(plane)plane.label??=prior?.plane.label??"Mặt phẳng";
     if(Array.isArray(n)&&n.every(v=>typeof v==="number")){
       const length=Math.hypot(...n);
       if(length>0)plane!.normal=n.map(v=>v/length);
@@ -167,7 +169,7 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
         data.features=list.map(f=>{
           const op:Dict={...f,axis:f.axis??0,count:f.count??2};
           if(op.kind==="cut"&&op.support==="through"&&op.value===undefined)op.value=-1;
-          if(op.value===undefined&&["mirror","loft","sweep"].includes(String(op.kind)))op.value=0;
+          if(op.value===undefined&&["mirror","loft","sweep","curvedrod"].includes(String(op.kind)))op.value=0;
           for(const k of ["sketch","second"])if(typeof op[k]==="string")op[k]=refs.get(op[k])??op[k];
           return op;
         });
@@ -207,6 +209,16 @@ export function verifyGeometry(items:{part:Part;solid:Solid}[],bounds:{min:numbe
     ?" · lệch "+Math.max(...off).toLocaleString("vi-VN",{maximumSignificantDigits:2})+" mm so với dự tính "+expected!.join(" × ")+" mm":"";
   const volume=items.every(x=>x.solid.volume)?items.reduce((v,item)=>v+(item.solid.volume??0),0):0;
   return items.length+" Part · "+dims+miss+(volume?" · Σ "+Math.round(volume).toLocaleString("vi-VN")+" mm³":"");
+}
+
+// Stop on acceptance or a failed correction. Only another built program gets a new picture.
+export async function reviewPictures<T extends {program:boolean}>(built:T,look:(current:T)=>Promise<T|undefined>){
+  for(let pass=0;pass<2 && built.program;pass++){
+    const next=await look(built);
+    if(!next)break;
+    built=next;
+  }
+  return built;
 }
 
 export async function reviewProgram<T>(ask:(feedback:string)=>Promise<unknown>,review:(command:unknown)=>Promise<T>){

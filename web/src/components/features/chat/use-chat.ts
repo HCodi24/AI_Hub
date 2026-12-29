@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToolsFor } from "@/lib/agent-source";
+import { spaceRequest } from "@/lib/cad/spacesift";
 import { parseChatQuestions } from "@/lib/chat-questions";
 import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
 import { playChatSound } from "@/lib/chat-sound";
@@ -47,7 +48,7 @@ export function useChat() {
   const loadRequest = useRef(0);
   const config = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => configApi.get(signal) });
   const chats = useQuery({ queryKey: ["chats"], queryFn: ({ signal }) => chatApi.list(signal) });
-  async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = []) {
+  async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = [], followup?: "auto"|"manual") {
     const state = useChatStore.getState();
     if (deleting.current || useCardStore.getState().running) return false;
     if(text.includes("Preview selection ") && !text.startsWith("Propose MutiS CAD commands only.")){
@@ -110,7 +111,7 @@ export function useChat() {
       refreshHistory();
       return true;
     }
-    return sendMessage(text, attachments,undefined,undefined,context);
+    return sendMessage(text, attachments,undefined,undefined,context,undefined,followup);
   }
   function retryTurn(chatId: string, index: number) {
     const state = useChatStore.getState();
@@ -120,7 +121,7 @@ export function useChat() {
     return sendMessage(message.content, message.attachments, undefined, index);
   }
 
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string) {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: "auto"|"manual") {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -178,8 +179,11 @@ export function useChat() {
       // A change asked in words alone: an API model has not seen the drawing's picture since then. CLI sessions keep it.
       const pictures=session && !attachments.length?drawingPictures(current.messages.slice(0,-1)):[];
       const earlier=source?.kind.endsWith("_cli")?[]:pictures;
+      const fromPicture=attachments.some(a=>a.mime.startsWith("image/")) || reference.length>0 ||
+        (pictures.length>0 && /(?:theo|so với|dựa vào|như) (?:hình|ảnh)|reference (?:image|photo)/i.test(text));
+      const space=followup??(draft?spaceRequest(text,fromPicture):undefined);
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
-        chat_id: id, earlier_image_ids: pictures.length && !earlier.length ? pictures.map(p=>p.id) : undefined,
+        chat_id: id, cad_space: space, earlier_image_ids: pictures.length && !earlier.length ? pictures.map(p=>p.id) : undefined,
         messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
             ? {...message,attachments:message.attachments?.length?message.attachments:earlier.length?earlier:reference,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
@@ -209,8 +213,8 @@ export function useChat() {
       if(draft && !controller.signal.aborted && answer?.role==="assistant" && !answer.error){
         const command=session?optionalCadPayload(answer.content,draft.token):cadPayload(answer.content,draft.token);
         if(session){
-          if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc},session.selected?.id,session.faceNote);
-        }else openCadDraft(id,draft.token,{request:draw??text,command},draft.project);
+          if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc,space},session.selected?.id,session.faceNote);
+        }else openCadDraft(id,draft.token,{request:draw??text,command,space},draft.project);
       }
       chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {

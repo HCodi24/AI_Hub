@@ -57,11 +57,12 @@ fn is_step(path: &Path) -> bool {
 }
 
 pub(super) fn read_model_file(path: &Path) -> ApiResult<Vec<u8>> {
+    let project = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("mscad"));
     let supported = path
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| MODEL_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)));
-    if !supported {
+    if !project && !supported {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "Không phải file mô hình 3D"));
     }
     let missing = || ApiError::new(StatusCode::NOT_FOUND, "Không tìm thấy mô hình");
@@ -70,7 +71,7 @@ pub(super) fn read_model_file(path: &Path) -> ApiResult<Vec<u8>> {
         return Err(missing());
     }
     let mut bytes = Vec::new();
-    let limit = if is_step(path) { 500 * 1024 * 1024 } else { MAX_MODEL_BYTES };
+    let limit = if project { 64 * 1024 * 1024 } else if is_step(path) { 500 * 1024 * 1024 } else { MAX_MODEL_BYTES };
     file.take(limit + 1).read_to_end(&mut bytes).map_err(|_| missing())?;
     if bytes.len() as u64 > limit {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, format!("Mô hình lớn hơn {} MiB", limit / 1024 / 1024)));
@@ -81,14 +82,30 @@ pub(super) fn read_model_file(path: &Path) -> ApiResult<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[ignore = "Set MSCAD_TEST_FILES to a list of local project paths"]
+    fn read_linked_mscad_projects() {
+        let paths = std::env::var_os("MSCAD_TEST_FILES").unwrap();
+        for path in std::env::split_paths(&paths) {
+            let bytes = super::read_model_file(&path).unwrap();
+            let manifest = mutis_cad::io::read(&bytes).unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+            let parts = json["history"]["current"]["parts"].as_array().unwrap();
+            println!("{}: {} parts", path.display(), parts.len());
+            assert!(!parts.is_empty());
+        }
+    }
+
+    #[test]
     fn serves_only_model_files() {
         let dir = std::env::temp_dir().join(format!("ai-hub-model-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("part.STEP"), "ISO-10303-21;").unwrap();
         std::fs::write(dir.join("notes.txt"), "text").unwrap();
+        std::fs::write(dir.join("model.MSCAD"), b"PK\x03\x04\0").unwrap();
         let read = |name: &str| super::read_model_file(&dir.join(name)).ok();
         assert_eq!(read("part.STEP").as_deref(), Some(&b"ISO-10303-21;"[..]));
         assert_eq!(read("notes.txt"), None);
+        assert_eq!(read("model.MSCAD").as_deref(), Some(&b"PK\x03\x04\0"[..]));
         assert_eq!(read("missing.stl"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }

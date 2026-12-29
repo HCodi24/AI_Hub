@@ -10,7 +10,8 @@ import { authorPreview } from "@/lib/preview-author";
 import { MODEL_FILE } from "@/lib/cad/load-model";
 import { isLocalModelPath, localModelDisplayName } from "@/lib/cad/local-model-cache";
 import { ModelPane } from "./model-pane";
-import { previewStoreFor } from "./preview-file-store";
+import { importCadTab, previewStoreFor } from "./preview-file-store";
+import { unpack } from "@/lib/cad/mscad";
 import { ApiError } from "@/lib/http";
 import { chatText } from "@/text/chat";
 import styles from "./file-pane.module.css";
@@ -98,6 +99,18 @@ export function FilePane({ path, folder, storeId, assembly, hidden = false }: { 
     if (isModel) return;
     let active = true;
     setState({ status: "loading" });
+    if (/\.mscad$/i.test(path)) {
+      const controller = new AbortController();
+      configApi.readModel(path, controller.signal)
+        .then(bytes => unpack(new Blob([bytes])))
+        .then(project => {
+          if (active) importCadTab(storeId, path, project);
+        })
+        .catch(error => {
+          if (active) setState({ status: "error", message: error instanceof Error ? error.message : "Không mở được dự án MSCAD." });
+        });
+      return () => { active = false; controller.abort(); };
+    }
     configApi.readFile(path)
       .then(({ content, truncated }) => {
         if (active) setState({ status: "ready", content, truncated });
@@ -106,7 +119,7 @@ export function FilePane({ path, folder, storeId, assembly, hidden = false }: { 
         if (active) setState({ status: "error", message: fileLoadError(error) });
       });
     return () => { active = false; };
-  }, [path, isModel]);
+  }, [path, isModel, storeId]);
 
   const segments = useMemo(() => isLocalModelPath(path) ? null : relativeSegments(path, folder), [path, folder]);
   const displayPath = useMemo(() => isLocalModelPath(path) ? localModelDisplayName(path) : path, [path]);

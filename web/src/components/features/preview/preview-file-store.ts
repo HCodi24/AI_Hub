@@ -2,9 +2,10 @@ import { createStore, type StoreApi } from "zustand";
 
 import type { History, Project } from "@/lib/cad/mscad";
 
-export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean};
+export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean;space?:"auto"|"manual"};
 export type CadReview={token:string;request:string;doc:Project;focus:string};
 export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: History; cadDraft?:CadDraft;
+  sourcePath?: string;
   selectedId?:string; faceNote?:string; review?:CadReview; sessionRevision?:string;
   /** How far the last chat drawing is from its own size estimate, shown while that version is on screen. */
   miss?:{text:string;history?:History} };
@@ -48,11 +49,10 @@ export function previewStoreFor(id: string | null) {
   }
   const store = createStore<PreviewState>((set) => ({
     ...initial,
-    openFile: (file) => set((state) => ({
-      files: state.files.some((item) => item.path === file.path) ? state.files : [...state.files, file],
-      active: file.path,
-      open: true,
-    })),
+    openFile: (file) => set((state) => {
+      const existing = state.files.find(item => item.path === file.path || item.sourcePath === file.path);
+      return { files: existing ? state.files : [...state.files, file], active: existing?.path ?? file.path, open: true };
+    }),
     closeFile: (path) => set((state) => {
       const index = state.files.findIndex((file) => file.path === path);
       if (index === -1) return state;
@@ -76,6 +76,15 @@ export function previewStoreFor(id: string | null) {
 }
 
 export const cadDraftPath=(id:string,token:string)=>"mscad:v1:"+id+":"+token;
+
+// Imported files need a private draft key for CAD sessions and autosave.
+export function importCadTab(id: string | null, sourcePath: string, project: History) {
+  const path = "mscad:v1:" + crypto.randomUUID();
+  previewStoreFor(id).setState(state => ({
+    files: state.files.map(file => file.path === sourcePath ? { ...file, sourcePath, path, project } : file),
+    active: state.active === sourcePath ? path : state.active,
+  }));
+}
 
 export function activeCad(id:string){
   const state=previewStoreFor(id).getState();

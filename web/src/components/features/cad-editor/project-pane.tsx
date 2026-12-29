@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
 import { Box, Folder, Plus } from "lucide-react";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
@@ -91,6 +92,16 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
   return <section className={`${dialogStyles.dialog} ${styles.gallery}`} aria-label="MSCAD">
     <div className={styles.top}>
       <h2>MSCAD</h2>
+      <label>SpaceSift{" "}
+        <select defaultValue={spaceMode()} onChange={e=>{
+          try { saveSpaceMode(e.target.value as SpaceMode); }
+          catch { e.target.value=spaceMode(); setError("Không lưu được chế độ SpaceSift."); }
+        }}>
+          <option value="auto">Tự động khi vẽ từ ảnh</option>
+          <option value="manual">Thủ công · ghi “dùng SpaceSift”</option>
+          <option value="off">Tắt</option>
+        </select>
+      </label>
       <Button onClick={() => picker.current?.click()}><Folder size={18} aria-hidden="true" />Mở .mscad</Button>
       <Button variant="primary" onClick={() => open(start({ name: "Thiết kế mới", parts: [] }))}>
         <Plus size={18} aria-hidden="true" />Tạo mô hình mới

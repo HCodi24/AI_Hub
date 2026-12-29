@@ -192,43 +192,52 @@ pub(crate) async fn create(
     axum::Json(req): axum::Json<Request>,
 ) -> Result<impl axum::response::IntoResponse, StatusCode> {
     let p = req.program()?;
-    let (data, size, metrics) = run(p).await?;
+    use axum::response::IntoResponse;
+    let (data, size, metrics) = match run(p).await {
+        Ok(output) => output,
+        Err((status, 0)) => return Err(status),
+        Err((status, step)) => {
+            return Ok((status, [("x-failed-feature", step.to_string())]).into_response());
+        }
+    };
     Ok((
         [
             ("x-step-size", size.to_string()),
             ("x-volume-mm3", metrics[6].to_string()),
         ],
         data,
-    ))
+    )
+        .into_response())
 }
 
 #[cfg(not(feature = "native-step"))]
-async fn run(_: Vec<f64>) -> Result<Output, StatusCode> {
-    Err(StatusCode::NOT_IMPLEMENTED)
+async fn run(_: Vec<f64>) -> Result<Output, (StatusCode, usize)> {
+    Err((StatusCode::NOT_IMPLEMENTED, 0))
 }
 
 #[cfg(feature = "native-step")]
-async fn run(p: Vec<f64>) -> Result<Output, StatusCode> {
+async fn run(p: Vec<f64>) -> Result<Output, (StatusCode, usize)> {
     let permit = SLOT
         .acquire()
         .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, 0))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        build(p).ok_or(StatusCode::UNPROCESSABLE_ENTITY)
+        build(p).map_err(|step| (StatusCode::UNPROCESSABLE_ENTITY, step))
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, 0))?
 }
 
 #[cfg(feature = "native-step")]
-fn build(p: Vec<f64>) -> Option<Output> {
+fn build(p: Vec<f64>) -> Result<Output, usize> {
     use std::ffi::c_void;
     unsafe extern "C" {
         fn mutis_primitive(
             params: *const f64,
             count: usize,
             metrics: *mut f64,
+            failed: *mut usize,
             ctx: *mut c_void,
             send: unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize),
         ) -> bool;
@@ -248,6 +257,7 @@ fn build(p: Vec<f64>) -> Option<Output> {
             out.0.extend_from_slice(std::slice::from_raw_parts(mesh, m));
         }
     }
+    let mut failed = 0;
     let mut metrics = [0.; 7];
     let mut out = (Vec::<u8>::new(), 0usize);
     // Length-delimited feature program, seven outputs. No pointers escape the call.
@@ -256,11 +266,12 @@ fn build(p: Vec<f64>) -> Option<Output> {
             p.as_ptr(),
             p.len(),
             metrics.as_mut_ptr(),
+            &mut failed,
             std::ptr::from_mut(&mut out).cast(),
             collect,
         )
     };
-    ok.then_some((out.0, out.1, metrics))
+    ok.then_some((out.0, out.1, metrics)).ok_or(failed)
 }
 
 #[cfg(all(test, feature = "native-step"))]
@@ -342,6 +353,26 @@ async fn feature_geometry() {
             json!([{"kind":"sweep","sketch":sketch("circle",[0,0],[5,0],0),"second":path,"value":0}]),
             500. * pi,
         ),
+        (
+            "curvedrod",
+            json!([{"kind":"curvedrod","value":0,"points":[[0,0,0,5],[15,5,50,7],[0,10,100,8]]}]),
+            -1.,
+        ),
+        (
+            "one corner",
+            json!([base,{"kind":"fillet","value":2,"edges":["xmin","ymax"]}]),
+            100000. - (4. - pi) * 20.,
+        ),
+        (
+            "top rim",
+            json!([base,{"kind":"chamfer","value":2,"edges":["zmax"]}]),
+            100000. - 600. + 32. / 3.,
+        ),
+        (
+            "no edge",
+            json!([{"kind":"extrude","sketch":disk,"value":20},{"kind":"fillet","value":1,"edges":["xmin","ymin"]}]),
+            0.,
+        ),
         ("fillet", json!([base,{"kind":"fillet","value":2}]), -1.),
         ("chamfer", json!([base,{"kind":"chamfer","value":2}]), -1.),
         (
@@ -366,17 +397,31 @@ async fn feature_geometry() {
             0.,
         ),
     ];
+    use axum::response::IntoResponse;
+    let bad: Request =
+        serde_json::from_value(json!({"features":[base,{"kind":"cut","sketch":disk,"value":10}]}))
+            .unwrap();
+    let response = create(axum::Json(bad)).await.unwrap().into_response();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(response.headers()["x-failed-feature"], "2");
     let _permit = SLOT.acquire().await.unwrap();
     for (name, list, expected) in requests {
         let req: Request = serde_json::from_value(json!({"features":list})).unwrap();
         let result =
             build(mutis_cad::features::program(req.shape, req.placement, &req.features).unwrap());
         if expected == 0. {
-            assert!(result.is_none(), "{name}");
+            assert_eq!(
+                result.unwrap_err(),
+                if name == "open" { 1 } else { 2 },
+                "{name}"
+            );
             continue;
         }
-        let (data, n, m) = result.unwrap_or_else(|| panic!("{name} failed"));
+        let (data, n, m) = result.unwrap_or_else(|step| panic!("{name} failed at {step}"));
         eprintln!("measured {name} {m:?}");
+        if name == "curvedrod" {
+            assert!(m[3] > 20. && m[6] > 8000.);
+        }
         if name == "plate" {
             for (a, b) in m.iter().zip([0., 0., 0., 500., 300., 5.]) {
                 assert!((a - b).abs() < 1e-6);
@@ -472,7 +517,10 @@ async fn contours_make_holes_and_separate_bodies() {
     let sketch = |strokes: Vec<Value>| json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},"strokes":strokes});
     async fn volume(features: Value) -> Result<f64, StatusCode> {
         let request: Request = serde_json::from_value(json!({"features":features})).unwrap();
-        run(request.program()?).await.map(|(_, _, m)| m[6])
+        run(request.program()?)
+            .await
+            .map(|(_, _, m)| m[6])
+            .map_err(|e| e.0)
     }
     let extrude =
         |strokes: Vec<Value>| json!([{"kind":"extrude","value":10,"sketch":sketch(strokes)}]);

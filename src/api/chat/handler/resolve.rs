@@ -105,7 +105,13 @@ pub(super) async fn resolve_request(
             state, &request.chat_id, &message.attachments,
         )?;
     }
-    let space_prompt = super::spacesift::scope(&mut mcp, request, &provider_config.kind);
+    let mut space_prompt = super::spacesift::scope(&mut mcp, request, &provider_config.kind);
+    if request.cad_space.as_deref() == Some("auto") {
+        if let Some(index) = mcp.iter().position(|s| s.name == crate::config::SPACE_SERVER) {
+            let server = mcp.remove(index);
+            space_prompt = super::spacesift::preflight(&server, &request.chat_id, &folder).await;
+        }
+    }
     let has_space = mcp.iter().any(|s| s.name == crate::config::SPACE_SERVER);
     let docs_files: Vec<_> = request.messages.iter().filter(|message| message.role == "user")
         .flat_map(|message| &message.attachments).filter(|file| file.is_document()).collect();

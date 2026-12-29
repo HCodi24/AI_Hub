@@ -1,6 +1,6 @@
 //! Validate feature order and encode analytical profiles for the native kernel.
-use crate::{kernel::profile, sketch::Sketch};
 use crate::{Placement, Primitive};
+use crate::{kernel::profile, sketch::Sketch};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Copy)]
@@ -11,6 +11,7 @@ enum Op {
     Fuse,
     Common,
     Revolve,
+    Curvedrod,
     Loft,
     Sweep,
     Fillet,
@@ -34,6 +35,8 @@ pub struct Feature {
     support: Support,
     #[serde(default)]
     vertical: bool,
+    points: Option<Vec<[f64; 4]>>,
+    edges: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default, Clone, Copy)]
@@ -43,6 +46,32 @@ enum Support {
     Fixed,
     End,
     Through,
+}
+
+impl Feature {
+    // Low three bits are minima, high three maxima, in XYZ order.
+    pub fn edge_mask(&self) -> Option<u8> {
+        let Some(edges) = &self.edges else {
+            return Some(0);
+        };
+        if self.vertical
+            || !matches!(self.kind, Op::Fillet | Op::Chamfer)
+            || !(1..=2).contains(&edges.len())
+        {
+            return None;
+        }
+        let mut mask = 0;
+        for edge in edges {
+            let bit = ["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"]
+                .iter()
+                .position(|s| *s == edge)?;
+            if mask & (9 << (bit % 3)) != 0 {
+                return None;
+            }
+            mask |= 1 << bit;
+        }
+        Some(mask)
+    }
 }
 
 pub fn program(
@@ -61,7 +90,7 @@ pub fn program(
     .to_vec();
     let mut instances = 1usize;
     for (i, f) in steps.iter().enumerate() {
-        let starts = matches!(f.kind, Extrude | Revolve | Loft | Sweep);
+        let starts = matches!(f.kind, Extrude | Revolve | Curvedrod | Loft | Sweep);
         if starts != (i == 0 && base.is_none())
             || f.axis > 2
             || !f.value.is_finite()
@@ -69,7 +98,7 @@ pub fn program(
         {
             return None;
         }
-        if !matches!(f.kind, Mirror | Loft | Sweep) && f.value.abs() < 0.001 {
+        if !matches!(f.kind, Mirror | Curvedrod | Loft | Sweep) && f.value.abs() < 0.001 {
             return None;
         }
         if matches!(f.kind, Fillet | Chamfer | Shell) && f.value <= 0. {
@@ -90,14 +119,18 @@ pub fn program(
         if f.vertical && !matches!(f.kind, Fillet) {
             return None;
         }
+        let mask = f.edge_mask()?;
         let code = match f.kind {
             Extrude => 1.,
             Cut => 2.,
             Fuse => 3.,
             Common => 4.,
             Revolve => 5.,
+            Curvedrod => 15.,
             Loft => 6.,
             Sweep => 7.,
+            Fillet if mask != 0 => 16.,
+            Chamfer if mask != 0 => 17.,
             Fillet if f.vertical => 13.,
             Fillet => 8.,
             Chamfer => 9.,
@@ -124,7 +157,26 @@ pub fn program(
                 value = -root.value * alignment.signum();
             }
         }
-        out.extend([code, value, f.axis as f64, f.count as f64]);
+        if matches!(f.kind, Curvedrod) != f.points.is_some() {
+            return None;
+        }
+        if let Some(points) = &f.points {
+            if !(3..=16).contains(&points.len())
+                || points.iter().any(|p| {
+                    !p[..3].iter().all(|v| v.abs() <= 1e7) || !(0.001..=1e6).contains(&p[3])
+                })
+                || points
+                    .windows(2)
+                    .any(|w| (0..3).map(|k| (w[1][k] - w[0][k]).powi(2)).sum::<f64>() < 1e-6)
+            {
+                return None;
+            }
+            out.extend([code, value, 0., points.len() as f64]);
+            out.extend(points.iter().flatten());
+            continue;
+        }
+        let count = if mask == 0 { f.count } else { mask };
+        out.extend([code, value, f.axis as f64, count as f64]);
         if code <= 7. {
             let at = out.len();
             profile(f.sketch.as_ref()?, &mut out)?;

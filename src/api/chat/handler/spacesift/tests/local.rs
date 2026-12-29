@@ -182,6 +182,16 @@ async fn spacesift_local_providers() {
             assert_eq!(run.mcp.is_empty(), fallback);
             if !cli && !fallback {
                 check_tools(&run.mcp[0], &run.folder, &image).await;
+                let mut auto = request(&chat, vec![message(&[&image])]);
+                auto.cad_space = Some("auto".into());
+                let result = resolve_request(&state, &mut auto).await.unwrap();
+                assert!(result.mcp.is_empty());
+                assert!(result.space_prompt.contains("\"near\":[["), "{}", result.space_prompt);
+                assert!(!result.space_prompt.contains("analysis_id"));
+                // An invalid working directory makes a second process impossible.
+                let bad = root.join("absent").to_string_lossy().into_owned();
+                assert_eq!(preflight(&run.mcp[0], &chat, &bad).await, result.space_prompt);
+                assert!(preflight(&run.mcp[0], &id(), &bad).await.contains("unavailable"));
             }
             req.messages[0].content = "Propose MutiS CAD commands only. Do not run tools or edit files. CAD_probe\nRequest: draw the chair".into();
             inject(&mut req.messages[0].content, &run.space_prompt, &run.mcp);

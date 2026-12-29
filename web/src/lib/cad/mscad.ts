@@ -11,12 +11,16 @@ const shape = z.discriminatedUnion("kind", [
 ]);
 const axis = z.number().min(-1e7).max(1e7);
 const featureSchema = z.object({
-  kind:z.enum(["extrude","cut","fuse","common","revolve","loft","sweep","fillet","chamfer","shell","pattern","mirror"]),
+  kind:z.enum(["extrude","cut","fuse","common","revolve","loft","sweep","curvedrod","fillet","chamfer","shell","pattern","mirror"]),
   value:axis, axis:z.number().int().min(0).max(2), count:z.number().int().min(2).max(64),
   sketch:z.string().uuid().optional(), second:z.string().uuid().optional(),
   support:z.enum(["fixed","end","through"]).optional(),
   vertical:z.boolean().optional(),
-}).strict();
+  edges:z.array(z.enum(["xmin","ymin","zmin","xmax","ymax","zmax"])).min(1).max(2).optional(),
+  points:z.array(z.tuple([axis,axis,axis,mm])).min(3).max(16).optional(),
+}).strict().refine(f=>!f.edges || (!f.vertical && ["fillet","chamfer"].includes(f.kind) &&
+  new Set(f.edges.map(e=>e[0])).size===f.edges.length)).refine(f=>(f.kind==="curvedrod")===!!f.points && (!f.points || f.points.every(([x,y,z],i,p)=>
+  !i || Math.hypot(x-p[i-1][0],y-p[i-1][1],z-p[i-1][2])>=0.001)));
 export type Feature = z.infer<typeof featureSchema>;
 export const partSchema = z.object({
   mount:z.object({
@@ -166,6 +170,11 @@ export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketc
     method: "POST", headers: { "Content-Type": "application/json" }, signal,
     body,
   });
+  if(response.status===422){
+    const step=Number(response.headers.get("x-failed-feature"));
+    const failed=Number.isInteger(step) && part.features?.[step-1];
+    if(failed)throw Error("Không dựng được "+part.name+" · bước "+step+" ("+failed.kind+").");
+  }
   if (!response.ok) throw Error([404,405,501].includes(response.status) ? "Cần backend MutiS có OCCT Native." :
     response.status===400 ? "Kiểm tra thông số, thứ tự lệnh và phiên bản backend." :
     "Không dựng được " + part.name + ". Kiểm tra biên kín, hướng đùn, giao nhau và kích thước.",

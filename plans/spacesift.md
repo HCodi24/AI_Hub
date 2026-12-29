@@ -22,10 +22,18 @@
 
 | Số | Hạng mục | Tiêu chí | Trạng thái | Bằng chứng |
 |---|---|---|---|---|
-| A1 | Giảm token và tranh chấp | Xếp hàng, gộp so sánh, đo token ngoài cache tăng tối đa 10% | partial | Tối đa 8 cặp/lần. shelf_review_and_queue đạt 2 lô 4 yêu cầu đọc đồng thời. Bàn 197339 tăng 27,4% ngoài cache (47.529 → 60.529), vượt mục tiêu. Ghế đối chứng lỗi trước khi xem lại. |
+| A1 | Giảm token và tranh chấp | Xếp hàng, gộp so sánh, đo token ngoài cache tăng tối đa 10% | partial | Tối đa 8 cặp/lần. shelf_review_and_queue đạt 2 lô 4 yêu cầu đọc đồng thời. Bàn 197339 tự động 57.043 token ngoài cache, giảm 5,8% so với gọi MCP (60.529), cao hơn 20,0% so với tắt (47.529). Chưa đạt mục tiêu. |
 | A2 | Ưu tiên ảnh gốc | Lời nhắc dựng và sửa giữ chi tiết, giới hạn gọi | done | cargo test --locked --offline spacesift đạt 4, thử riêng spacesift_local_providers -- --ignored đạt 1 với API và CLI mô phỏng phản hồi. Giới hạn 1 lần hỏi thêm mỗi ảnh qua lời nhắc. |
 | A3 | Hình học | Trích biên và trục ảnh, kiểm tra mẫu biết trước | done | geometry::rectangle_and_blank kiểm tra cạnh ngang/dọc trên ảnh chữ nhật, ảnh trống và biến dạng tỷ lệ. Chỉ đo hình chiếu 2D, nền và bóng có thể gây sai lệch. |
 | A4 | Đối chiếu | So biên với từng góc dựng, báo sai lệch và kiểm tra hai bản kệ | done | SpaceSift cargo test --release --locked --offline -- --include-ignored --nocapture đạt 14/14, Rust 1.94.1. Chính diện 203842 không/có SpaceSift cũ lệch tỷ lệ rộng/cao −1%/−13%, khoảng cách biên trung bình 0,4%/5,2% theo chiều ngang đã chuẩn hóa. Không khớp camera tự động, chưa đánh giá bản dựng mới. |
+
+## Kích hoạt SpaceSift trong MSCAD
+
+| Số | Tên | Tiêu chí | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| B1 | Chọn chế độ | Tắt, tự động theo ảnh CAD, thủ công từng yêu cầu. Chat thường không nạp công cụ | done | node web/scripts/test-spacesift-mode.mjs đạt 9/9. spacesift_requires_cad_opt_in_and_reference đạt. Mặc định tự động trên trình duyệt, thủ công ghi “dùng SpaceSift”. |
+| B2 | Phân tích trước | Rust gửi tóm tắt, dùng lại theo ảnh và chat, giữ ảnh gốc khi lỗi | done | spacesift_local_providers đạt với ảnh 14919, lưới 4×4, dùng lại khi không thể mở tiến trình mới, chat khác không dùng được. Tối đa 32 tóm tắt RAM. API và CLI dùng phản hồi mô phỏng. |
+| B3 | Kiểm tra | Thử phân luồng, bộ nhớ đệm và build web | done | Rust 1.94.1 cargo test --locked --offline spacesift và bài tích hợp riêng đạt 6/6. SpaceSift release 13 bài mặc định và shelf_review_and_queue đạt. Node 24.15.0 npm run build và 9 ca phân luồng đạt. GPT-6.2-Sol Medium qua bộ thử Rust riêng trên bàn 197339, 369,1 giây, lưu và mở lại 39 chi tiết sau khi bản sửa nẹp yếm lúc xem lại bị lỗi. Chỉ 3/16 ô chiều sâu có giá trị. Xem SpaceSift/reports/auto-197339. Chưa thử giao diện đang chạy. |
 
 ## Phân chia trách nhiệm
 

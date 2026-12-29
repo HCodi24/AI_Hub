@@ -92,7 +92,7 @@ extern "C" bool mutis_step(const uint8_t* input, size_t len, void* context,
 #include "modeling/features.hxx"
 
 // All shapes and streams are scoped to the call. Rust copies both buffers synchronously.
-static bool makePart(const double* p,size_t count,TopoDS_Shape& shape) {
+static bool makePart(const double* p,size_t count,TopoDS_Shape& shape,size_t* failed=nullptr) {
         if (count < 8) return false;
         gp_Ax2 axes(gp_Pnt(p[4],p[5],p[6]), gp::DZ(), gp_Dir(cos(p[7]),sin(p[7]),0));
         switch (int(p[0])) {
@@ -103,7 +103,7 @@ static bool makePart(const double* p,size_t count,TopoDS_Shape& shape) {
             case 3: shape = BRepPrimAPI_MakeCone(axes,p[1],0,p[2]).Shape(); break;
             default: return false;
         }
-        if (!applyFeatures(shape,p+8,p+count) || shape.IsNull()) return false;
+        if (!applyFeatures(shape,p+8,p+count,failed) || shape.IsNull()) return false;
         // applyFeatures checks after every step: a second pass doubles the time of a perforated part.
         if (p+8==p+count && !BRepCheck_Analyzer(shape).IsValid()) return false;
         return true;
@@ -119,11 +119,11 @@ extern "C" double mutis_overlap(const double* a,size_t na,const double* b,size_t
         return std::abs(props.Mass());
     } catch (...) {return -1;}
 }
-extern "C" bool mutis_primitive(const double* p, size_t count, double* metrics, void* ctx,
+extern "C" bool mutis_primitive(const double* p, size_t count, double* metrics, size_t* failed, void* ctx,
     void (*send)(void*, const char*, size_t, const uint8_t*, size_t)) noexcept {
     try {
         TopoDS_Shape shape;
-        if(!makePart(p,count,shape)) return false;
+        if(!makePart(p,count,shape,failed)) return false;
         Bnd_Box bounds;
         BRepBndLib::AddOptimal(shape,bounds,false,false);
         bounds.Get(metrics[0],metrics[1],metrics[2],metrics[3],metrics[4],metrics[5]);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculate,canRepair,compileProgram,repairProgram,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
+import {calculate,canRepair,compileProgram,repairProgram,reviewPictures,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
 import {cadPayload,cadPrompt,canApplyCad} from "../src/lib/cad/ai-cad.ts";
 import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
@@ -131,6 +131,13 @@ test("native chair, archive, four primitives and twelve features",{skip:!process
   assert.equal((await build(other.doc)).length,15);
 });
 
+test("a plane without a label gets one and an edit keeps the old one",()=>{
+  const sketch=extra=>({op:"program",sketches:[{plane:{origin:[0,0,0],normal:[0,0,1]},strokes:[{kind:"rect",a:[0,0],b:[5,5]}],...extra}],parts:extra.key?[{name:"Đế",features:[{kind:"extrude",value:5,sketch:"s"}]}]:[]});
+  const made=compile(sketch({key:"s"})).doc;
+  assert.equal(made.sketches[0].plane.label,"Mặt phẳng");
+  made.sketches[0].plane.label="Back";
+  assert.equal(compile(sketch({id:made.sketches[0].id}),made).doc.sketches[0].plane.label,"Back");
+});
 test("a rod becomes two editable sketches and a loft, flat ended when nearly upright",()=>{
   const {doc,part}=compile({op:"program",parameters:{H:400},parts:[{name:"Leg",repeat:2,
     rod:{from:["=i*300",0,0],to:["=i*300+20",0,"=H"],radius:12,radius2:18},features:[{kind:"fillet",value:2}]}]});
@@ -153,4 +160,52 @@ test("a rod becomes two editable sketches and a loft, flat ended when nearly upr
   const tilted=compile({op:"program",sketches:[{key:"s",plane:{label:"Back",origin:[0,0,0],normal:[0,-0.99,0.14]},strokes:[{kind:"rect",a:[0,0],b:[10,10]}]}],
     parts:[{name:"Panel",features:[{kind:"extrude",value:5,sketch:"s"}]}]}).doc;
   assert.ok(Math.abs(Math.hypot(...tilted.sketches[0].plane.normal)-1)<1e-9);
+});
+
+test("curved rods retain editable sections and reject invalid radii and paths",()=>{
+  const make=points=>compile({op:"program",parameters:{R:7},parts:[{name:"Arm",features:[{kind:"curvedrod",points}]}]});
+  const p=[[0,0,0,5],[15,5,50,"=R"],[0,10,100,8]];
+  const doc=deserialize(serialize(start(make(p).doc))).current;
+  assert.equal(compile({op:"program",parameters:{R:9}},doc).part.features[0].points[1][3],9);
+  for(const bad of [p.slice(1),[p[0],p[0],p[2]],[...p,[1,2,3,0]],Array(17).fill(p[0])])
+    assert.throws(()=>make(bad));
+});
+
+test("a failed native step identifies the part and operation in the repair prompt",async t=>{
+  t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:422,headers:{"x-failed-feature":"2"}}));
+  const part={...doc.parts[0],features:[{kind:"extrude"},{kind:"fillet"}]};
+  const error=await buildSolid(part,new AbortController().signal).catch(e=>e);
+  assert.ok(canRepair(chair,error));
+  await repairProgram(async feedback=>{
+    assert.ok(feedback.includes(part.name+" · bước 2 (fillet)"));
+    return chair;
+  },chair,error);
+});
+
+test("edge planes select a rim or intersection, never silently widen selection",()=>{
+  const make=(edges,kind="fillet",vertical=false)=>compile({op:"program",parts:[{...box("X",0,0,0,10,10,10),features:[{kind,value:1,edges,vertical}]}]});
+  for(const kind of ["fillet","chamfer"]){
+    const {part}=make(["xmin","ymax"],kind);
+    assert.deepEqual(JSON.parse(solidRequest(part)).features[0].edges,["xmin","ymax"]);
+  }
+  for(const edges of [[],["x"],["xmin","xmax"],["xmin","xmin"],["xmin","ymin","zmin"]])assert.throws(()=>make(edges));
+  assert.throws(()=>make(["xmin"],"shell"));
+  assert.throws(()=>make(["xmin"],"fillet",true));
+});
+
+test("picture review checks revisions twice at most and retains the latest good build",async()=>{
+  const initial={program:true,n:0};
+  for(const stop of [0,1,2,3]){
+    const seen=[];
+    const result=await reviewPictures(initial,async built=>{
+      seen.push(built.n);
+      if(built.n<stop)return {...built,n:built.n+1};
+    });
+    assert.deepEqual(seen,stop?[0,1]:[0]);
+    assert.equal(result.n,Math.min(stop,2));
+  }
+  await assert.rejects(reviewPictures(initial,async()=>{throw new DOMException("cancel","AbortError")}),{name:"AbortError"});
+  const prompt=cadPrompt(empty,undefined,"chair","123");
+  assert.match(prompt,/curvedrod/);
+  assert.match(prompt,/detail pass/);
 });
