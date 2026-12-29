@@ -22,7 +22,7 @@ fn turn_provider(kind: &str) -> Option<&str> {
 /// Saves the record; the error text (already readable, e.g. "Ổ đĩa đầy: …") when it could not be saved.
 fn persist_clean(store: &ChatStore, record: &mut ChatRecord) -> Option<String> {
     let has_memory_block = |message: &ChatMessage| {
-        message.role == "assistant" && message.content.to_ascii_lowercase().contains("<memory>")
+        message.role == "assistant" && crate::features::memory::has_block(&message.content)
     };
     let result = if record.messages.iter().any(has_memory_block) {
         let mut clean = record.clone();

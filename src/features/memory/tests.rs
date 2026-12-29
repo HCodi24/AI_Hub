@@ -107,6 +107,46 @@ fn context_respects_disabled_and_untouched_projects() {
 }
 
 #[test]
+fn streamed_memory_matches_history_at_every_split() {
+    for (raw, expected) in [
+        ("MUTIS_DRAW: Đèn USB 60 mm\n< memory>{\"title\":\"Đèn\"}", "MUTIS_DRAW: Đèn USB 60 mm\n"),
+        ("A< MeMoRy >bí mật< / memory >B<memory>none</memory>C", "ABC"),
+        ("<\tmemory\n>ẩn</ memory >MUTIS_DRAW: bàn", "MUTIS_DRAW: bàn"),
+        ("<memory>ẩn</mem", ""),
+        ("x < memory_size > <me mory> <mem", "x < memory_size > <me mory> <mem"),
+        ("≤ 4 < 5 và <mô hình> <<memory>ẩn</memory>!", "≤ 4 < 5 và <mô hình> <!"),
+    ] {
+        assert_eq!(strip_blocks(raw).0, expected);
+        let mut filter = MemoryFilter::default();
+        for split in raw.char_indices().map(|(i, _)| i).chain([raw.len()]) {
+            let mut visible = filter.push(&raw[..split]);
+            assert!(expected.starts_with(&visible), "{raw} at {split}");
+            visible.push_str(&filter.push(&raw[split..]));
+            visible.push_str(&filter.finish());
+            assert_eq!(visible, expected, "{raw} at {split}");
+        }
+        let mut visible = String::new();
+        for ch in raw.chars() {
+            visible.push_str(&filter.push(&ch.to_string()));
+            assert!(expected.starts_with(&visible));
+        }
+        visible.push_str(&filter.finish());
+        assert_eq!(visible, expected);
+        assert_eq!(filter.push("Lượt mới"), "Lượt mới");
+    }
+}
+
+#[test]
+fn spaced_memory_preserves_cad_and_last_complete_update() {
+    let signal = "MUTIS_DRAW: Đèn USB 60 mm\n";
+    let raw = format!("{signal}< MeMoRy >{{\"title\":\"Đèn\"}}< / memory >\n< memory>chưa xong");
+    assert_eq!(strip_blocks(&raw), (format!("{signal}\n"), Some(r#"{"title":"Đèn"}"#.into())));
+    for plain in ["a < b", "<memory-size>", "<memory id=1>", "<mem ory>", "x < mem", "< mêmory>"] {
+        assert_eq!(strip_blocks(plain), (plain.into(), None));
+    }
+}
+
+#[test]
 fn strip_blocks_and_instruction_size() {
     let (text, last) = strip_blocks("a<memory>none</memory>b<memory>{\"x\":1}</memory>c<memory>unfinished");
     assert_eq!((text.as_str(), last.as_deref()), ("abc", Some("{\"x\":1}")));

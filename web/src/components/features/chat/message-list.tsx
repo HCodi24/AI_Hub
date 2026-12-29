@@ -49,7 +49,9 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
   const raw = useChatStore(s => s.messages[index]);
   const idle = useChatStore(s => !s.streaming);
   const id = useChatStore(s => s.id);
-  const canRetry = useChatStore(s => s.messages[index]?.role === "user" && failedTurnIndex(s) === index);
+  const canRetry = useChatStore(s => !s.drawingBrief && s.messages[index]?.role === "user" && failedTurnIndex(s) === index);
+  const drawing = useChatStore(s => Boolean(s.drawingBrief) && s.streaming && index === s.messages.length - 1);
+  const retryDrawing = useChatStore(s => s.drawingBrief && index === s.messages.length - 1 ? failedTurnIndex(s) : -1);
   const retrying = useChatStore(s => s.retryingIndex === index);
   const cardRunning = useCardStore(s => Boolean(s.running));
   const streaming = useChatStore(s => s.streaming && index === s.messages.length - 1);
@@ -109,7 +111,13 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     {repairing && <Spinner />}MutiS {repairing ? "đang" : "đã"} tự nhờ AI {repairNote}
   </p>;
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
-    cadAction={deleted ? <p className={styles.cadBuilt}>Bản vẽ đã bị xóa.</p> : (cad || turn) && <div>
+    cadAction={deleted ? <p className={styles.cadBuilt}>Bản vẽ đã bị xóa.</p>
+      : drawing ? <p role="status" className={styles.cadRepair}><Spinner />Đang chuẩn bị mô hình 3D…</p>
+      : retryDrawing >= 0 ? <div>
+        {!message.error && <p role="alert" className={styles.cadFailed}>Yêu cầu chưa được chuyển sang MSCAD.</p>}
+        <Button size="sm" disabled={cardRunning} onClick={() => retryTurn(id, retryDrawing)}>Thử dựng lại</Button>
+      </div>
+      : (cad || turn) && <div>
       {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
       <Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button>
     </div>}

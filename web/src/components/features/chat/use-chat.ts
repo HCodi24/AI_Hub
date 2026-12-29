@@ -119,7 +119,7 @@ export function useChat() {
     if (index < 0 || state.id !== chatId || failedTurnIndex(state) !== index || deleting.current ||
         hasRunningChat(chatId) || useCardStore.getState().running) return;
     const message = state.messages[index];
-    return sendMessage(message.content, message.attachments, undefined, index);
+    return sendMessage(message.content, message.attachments, undefined, index, undefined, state.drawingBrief);
   }
 
   async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: "auto"|"manual", inspect?:string[]) {
@@ -152,9 +152,7 @@ export function useChat() {
       if(queuedChatId)releaseRunningChat(queuedChatId,"failed");
       notify(String(e));return false;
     }
-    const draft=session || draw
-      ? {token:crypto.randomUUID(),project:session?.file.project??start({name:"Thiết kế mới",parts:[]})} : undefined;
-    state.begin(text, attachments, source?.kind || "", settings.model.trim(), retryFrom);
+    state.begin(text, attachments, source?.kind || "", settings.model.trim(), retryFrom, draw);
     const current = store.getState();
     const id = current.id;
     if (!queuedChatId) trackRunningChat(id);
@@ -171,6 +169,8 @@ export function useChat() {
       return !draw && !text.startsWith("Propose MutiS CAD commands only.") && !controller.signal.aborted && reply?.role === "assistant" && !reply.error ? drawBrief(reply.content) : undefined;
     };
     try {
+      const draft=session || draw
+        ? {token:crypto.randomUUID(),project:session?.file.project??start({name:"Thiết kế mới",parts:[]})} : undefined;
       if (mutis) {
         const { lead } = await mutisApi.get(controller.signal);
         const leadSource = config.data?.providers.find(item => item.id === lead.provider_id);
@@ -223,11 +223,16 @@ export function useChat() {
               throw Error("Phiên CAD đã thay đổi. Vui lòng thử lại.");
             requested=ids;
           }else if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc,space},session.selected?.id,session.faceNote);
-        }else openCadDraft(id,draft.token,{request:draw??text,command,space},draft.project);
+        }else {
+          if(!command || typeof command!=="object" || !("op" in command))throw Error("Lệnh CAD không hợp lệ.");
+          if(command.op==="error")throw Error("message" in command && typeof command.message==="string" ? command.message : "AI chưa tạo được lệnh CAD.");
+          openCadDraft(id,draft.token,{request:draw??text,command,space},draft.project);
+        }
       }
       chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {
-      chatStoreFor(id)?.getState().finish(controller.signal.aborted ? chatText.stopped : error instanceof Error ? error.message : chatText.requestError);
+      const reason=error instanceof Error ? error.message : chatText.requestError;
+      chatStoreFor(id)?.getState().finish(controller.signal.aborted ? chatText.stopped : draw ? "Không thể bắt đầu dựng hình. "+reason : reason);
     } finally {
       controllers.delete(id);
       if (isVisible()) setCompanionMode(null);
@@ -259,7 +264,7 @@ export function useChat() {
     const wanted = drawRequest();
     const next = finished?.error || retryFailed || wanted || requested ? undefined : finished?.dequeue();
     // The same message again, now as a drawing request: the reply that only signalled it is replaced.
-    if (wanted && finished) await sendMessage(text, attachments, id, finished.messages.length - 2, undefined, wanted);
+    if (wanted && finished) await sendMessage(text, attachments, id, current.messages.length - 2, undefined, wanted);
     else if (requested && session && finished && !finished.error && !controller.signal.aborted)
       await sendMessage(text, attachments, id, finished.messages.length - 2, session, undefined, followup, requested);
     else if (next) await sendMessage(next.text, next.attachments, id);

@@ -15,7 +15,7 @@ const command=z.discriminatedUnion("op",[
 
 const normalizeCad=(text:string)=>text.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replaceAll("đ","d").trim();
 // A memory block can come before, between or after what the app reads: drop the block alone, not what follows it.
-const withoutMemory=(text:string)=>text.replace(/<memory>[\s\S]*?(?:<\/memory>|$)/gi,"");
+const withoutMemory=(text:string)=>text.replace(/<\s*memory\s*>[\s\S]*?(?:<\s*\/\s*memory\s*>|$)/gi,"");
 // A remark the model adds after its command is not part of it: keep the first JSON object only.
 function firstObject(text:string){
   let depth=0,quoted=false;
@@ -30,8 +30,24 @@ function firstObject(text:string){
 }
 /** The AI's own signal that the user asked for a new drawing: the app then asks it for the geometry. */
 export function drawBrief(reply:string){
-  const last=withoutMemory(reply).replace(/```[\s\S]*?```/g,"").trim().split("\n").at(-1)??"";
-  return /^[*`\s]*MUTIS_DRAW:\s*(.*?[^*`\s])[*`\s]*$/.exec(last)?.[1];
+  if(!reply.includes("MUTIS_DRAW:"))return;
+  let fence="",previous="",brief:string|undefined;
+  for(const raw of withoutMemory(reply).split("\n")){
+    const line=raw.trim();
+    if(!line)continue;
+    if(fence){
+      if(line.startsWith(fence) && /^(`+|~+)$/.test(line))fence="";
+      continue;
+    }
+    fence=/^(`{3,}|~{3,})/.exec(line)?.[1]??"";
+    if(fence)continue;
+    // Only metadata may follow the signal. A second signal or more prose is ambiguous.
+    if(brief)return;
+    const match=/^\*{0,2}MUTIS_DRAW:(.*)$/.exec(line);
+    if(match && !previous.endsWith(":") && !/^(?: {4}|\t)/.test(raw))brief=match[1].replace(/\*{1,2}$/,"").trim();
+    previous=line;
+  }
+  return brief;
 }
 
 export function cadInspection(command:unknown,doc:Project,alreadyRead:boolean){
@@ -199,10 +215,15 @@ export function cadChatText(text:string,user:boolean,streaming:boolean){
     return start>=0 && request>start && text.slice(start,request).includes("CAD_")
       ? text.slice(request+label.length).split(/\n(?:Sửa toàn bộ chương trình vừa gửi|Repair the entire previous program|Review the built drawing|Drawing brief: )/)[0].trim() : text;
   }
+  // Keep the signal hidden while a trailing memory tag is still arriving.
+  if(streaming && text.includes("MUTIS_DRAW:")){
+    const tag=text.lastIndexOf("<");
+    if(tag>=0 && "memory>".startsWith(text.slice(tag+1).trim().toLowerCase()))text=text.slice(0,tag);
+  }
+  if(drawBrief(text))return streaming?"Đang chuyển yêu cầu sang MSCAD…":"Đã nhận yêu cầu vẽ 3D.";
   const marker=cadMarker.exec(text);
   const waiting="Mình đang chuẩn bị bản thiết kế…";
   if(!marker){
-    if(drawBrief(text))return waiting;
     if(!streaming)return text;
     const last=text.lastIndexOf("\n")+1;
     const line=text.slice(last).trim();

@@ -17,7 +17,9 @@ const recentFolders = loadSource("lib/recent-folders.ts");
 const { readComposerDraft, writeComposerDraft, replaceComposerDraft } = drafts;
 const schema = loadSource("schema/chat.schema.ts", { "@/constants/chat": loadSource("constants/chat.ts") });
 const text = loadSource("text/chat.ts");
+const aiCad = loadSource("lib/cad/ai-cad.ts");
 const storeModule = loadSource("components/features/chat/chat-store.ts", {
+  "@/lib/cad/ai-cad": aiCad,
   "@/schema/chat.schema": schema,
   "@/text/chat": text,
   "@/lib/composer-draft": drafts,
@@ -219,8 +221,9 @@ test("retries only the latest failed turn in the same chat with its original att
     } } },
     "@/apis/config.api": {}, "@/lib/http": {}, "./chat-store": storeModule,
     "../preview/preview-file-store": preview, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {},
-    "../preview/cad-session": {}, "@/lib/cad/spacesift": {}, "@/lib/cad/mscad": {},
-    "@/lib/cad/ai-cad": { drawBrief: noop }, "@/lib/preview-selection": {}, "@/components/toast/toast": {},
+    "../preview/cad-session": {}, "@/lib/cad/spacesift": { spaceRequest: noop },
+    "@/lib/cad/mscad": { start: current => ({ current, past: [], future: [] }) },
+    "@/lib/cad/ai-cad": aiCad, "@/lib/preview-selection": {}, "@/components/toast/toast": {},
     "./card-store": { useCardStore: { getState: () => ({ running: null }) } },
     "@/components/features/settings/pet/companion/companion-store": { companionReact: noop, setCompanionMode: noop, useCompanion: { getState: () => ({ mode: null }) } },
   });
@@ -257,6 +260,39 @@ test("retries only the latest failed turn in the same chat with its original att
   assert.equal(failedTurnIndex(store()), -1);
   assert.equal(retryTurn(id, 2), undefined);
   assert.equal(store().draftText, "Keep draft");
+  const signal = 'MUTIS_DRAW: Đèn USB 60 mm\n< memory>{"title":"USB"}';
+  const lamp = { ...record.messages[2], content: "Vẽ đèn này" };
+  const interrupted = { ...record, messages: [lamp, { role:"assistant", content:signal }] };
+  store().load(interrupted);
+  assert.equal(failedTurnIndex(store()), 0);
+  assert.equal(calls.length, 2, "loading an old signal must not send it");
+  store().load({ ...record, messages: [] });
+  const drawing = send(lamp.content, true, lamp.attachments);
+  await Promise.resolve();
+  reply("delta", { text:signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 4);
+  assert.equal(store().drawingBrief, "Đèn USB 60 mm");
+  assert.equal(store().streaming, true);
+  assert.match(calls.at(-1).messages.at(-1).content, /Drawing brief: Đèn USB 60 mm/);
+  reply("delta", { text:signal });
+  await drawing;
+  assert.equal(calls.length, 4, "repeated signal must not start another run");
+  assert.match(store().messages.at(-1).error, /Không thể bắt đầu dựng hình/);
+  assert.equal(failedTurnIndex(store()), 0);
+  const rebuild = retryTurn(id, 0);
+  assert.equal(retryTurn(id, 0), undefined);
+  assert.equal(calls.length, 5);
+  const request = calls.at(-1).messages.at(-1);
+  assert.deepEqual(request.attachments, lamp.attachments);
+  assert.match(request.content, /Drawing brief: Đèn USB 60 mm/);
+  const marker = request.content.match(/CAD_[\da-f-]{36}/)[0];
+  reply("delta", { text:marker+'\n{"op":"plate","length":60,"width":60,"thickness":10}' });
+  await rebuild;
+  assert.equal(store().drawingBrief, undefined);
+  assert.equal(failedTurnIndex(store()), -1);
+  assert.equal(preview.activeCad(id).cadDraft.request, "Đèn USB 60 mm");
+  preview.clearChatPreview(id);
   const background = send("Background request", true);
   await Promise.resolve();
   store().reset();

@@ -3,6 +3,7 @@ import { ChatMessageSchema, PermissionSchema, type ChatAttachmentInput, type Cha
 import { moveNewChatDraft, readComposerDraft, writeComposerDraft } from "@/lib/composer-draft";
 import { rememberRecentFolder } from "@/lib/recent-folders";
 import { chatText } from "@/text/chat";
+import { drawBrief } from "@/lib/cad/ai-cad";
 import { clearChatPreview, openReplyPreview, saveDraftPreview } from "../preview/preview-file-store";
 type Settings = Omit<ChatRequest, "chat_id" | "messages">;
 type ModelSelection = Pick<Settings, "provider_id" | "model"> & Partial<Pick<Settings, "permission">>;
@@ -55,6 +56,8 @@ type ChatState = {
   /** Messages typed while a run is in progress; each is sent, in order, once the run ends. */
   queue: QueuedMessage[];
   retryingIndex: number | null;
+  /** Kept locally while MSCAD starts and for a manual retry if startup fails. */
+  drawingBrief?: string;
   /** Set when the run was blocked by the chat's permission; cleared by the next run or chat switch. */
   denied: "write" | "full" | null;
   /** A command the run is waiting on: the user allows or refuses it from a card. */
@@ -68,7 +71,7 @@ type ChatState = {
   setDraftText: (text: string) => void;
   setDraftFolder: (folder: string, selection: number) => void;
   load: (chat: ChatRecord) => void; reset: () => void;
-  begin: (text: string, attachments?: ChatAttachmentInput[], initialProvider?: string, initialModel?: string, retryFrom?: number) => void;
+  begin: (text: string, attachments?: ChatAttachmentInput[], initialProvider?: string, initialModel?: string, retryFrom?: number, drawingBrief?: string) => void;
   event: (event: string, data: StreamData) => void;
   finish: (error?: string) => void; setDrawer: (open: boolean) => void;
 };
@@ -91,9 +94,9 @@ function rememberSolidcraftChat(id: string) {
 function isSolidcraftLinked(id: string): boolean {
   return Boolean(id) && solidcraftChats.has(id);
 }
-export function failedTurnIndex({ id, messages, streaming, denied }: ChatState): number {
+export function failedTurnIndex({ id, messages, streaming, denied, drawingBrief }: ChatState): number {
   const reply = messages.at(-1);
-  if (!id || streaming || denied || reply?.role !== "assistant" || !reply.error || reply.error === chatText.stopped) return -1;
+  if (!id || streaming || denied || reply?.role !== "assistant" || (!reply.error && !drawingBrief) || reply.error === chatText.stopped) return -1;
   const index = messages.findLastIndex(message => message.role !== "assistant");
   return messages[index]?.role === "user" && messages.slice(index + 1).every(message => !message.plan_id && !message.debate_id) ? index : -1;
 }
@@ -200,7 +203,10 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
         file_tools: chat.file_tools, dev_chat: chat.dev_chat,
       };
       saveModelSelection(chat.id, settings);
+      // A saved signal without a follow-up can be retried, never auto-run on load.
+      const last = chat.messages.at(-1);
       return { id: chat.id, messages: chat.messages, settings, streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, initialized: true, selection: state.selection + 1,
+        drawingBrief: last?.role === "assistant" && !last.error ? drawBrief(last.content) : undefined,
         unseenChatOutcomes: state.unseenChatOutcomes.filter(item => item.id !== chat.id),
         draftChatId: chat.id, draftText: readComposerDraft(chat.id), retryingIndex: null, cadLinked: isSolidcraftLinked(chat.id) };
     });
@@ -211,16 +217,16 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
       const settings = { ...state.settings, dev_chat: false };
       saveModelSelection(DRAFT_ID, settings);
       return { id: "", messages: [], streaming: false, status: {}, tasks: [], checkers: [], queue: [], denied: null, approval: null, error: "", drawer: false, settings, selection: state.selection + 1,
-        draftChatId: "", draftText: readComposerDraft(""), retryingIndex: null, cadLinked: false };
+        draftChatId: "", draftText: readComposerDraft(""), retryingIndex: null, drawingBrief: undefined, cadLinked: false };
     });
   },
-  begin: (text, attachments = [], initialProvider = "", initialModel = "", retryFrom) => set((state) => {
+  begin: (text, attachments = [], initialProvider = "", initialModel = "", retryFrom, drawingBrief) => set((state) => {
     const id = state.id || crypto.randomUUID();
     if (!state.id) saveModelSelection(id, state.settings);
     const history = retryFrom === undefined
       ? [...state.messages, ChatMessageSchema.parse({ role: "user", content: text, attachments })]
       : state.messages.slice(0, retryFrom + 1);
-    return { id, streaming: true, status: {}, tasks: [], checkers: [], denied: null, approval: null, error: "", retryingIndex: retryFrom ?? null,
+    return { id, streaming: true, drawingBrief, status: {}, tasks: [], checkers: [], denied: null, approval: null, error: "", retryingIndex: retryFrom ?? null,
       messages: [...history,
         ChatMessageSchema.parse({ role: "assistant", content: "", provider: initialProvider, model: initialModel })] };
   }),
@@ -289,6 +295,7 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
   finish: (error = "") => set((state) => {
     const tasks = state.tasks.map(task => ["waiting", "coding", "checking", "fixwait", "fixing"].includes(task.state) ? { ...task, state: "stopped" } : task);
     return { streaming: false, approval: null, error, tasks, checkers: stopCheckers(state.checkers), retryingIndex: null,
+      drawingBrief: (error || state.messages.at(-1)?.error) ? state.drawingBrief : undefined,
       messages: state.messages.map((message, index) => {
         if (index !== state.messages.length - 1 || message.role !== "assistant") return message;
         return { ...message, ...(tasks.length ? { tasks } : {}), ...(error ? { error } : {}) };
@@ -317,8 +324,8 @@ function syncReplyPreview(state: ChatState, previous: ChatState) {
   if (reply) openReplyPreview(state.id, reply.content);
 }
 
-function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex, cadLinked }: ChatState) {
-  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex, cadLinked };
+function chatSnapshot({ id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex, drawingBrief, cadLinked }: ChatState) {
+  return { id, messages, settings, streaming, status, error, tasks, checkers, queue, denied, approval, retryingIndex, drawingBrief, cadLinked };
 }
 
 export function trackRunningChat(id: string) {

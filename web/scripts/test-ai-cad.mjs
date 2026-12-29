@@ -345,6 +345,21 @@ test("a lattice is one stroke: compiled, kept compact and drawn as all its copie
   assert.ok(cadPrompt(doc,undefined,"thêm lỗ","abc").includes('"grid":[4,2,20,20]'));
 });
 
+test("draw routing survives malformed memory without executing examples or duplicate signals",()=>{
+  const brief="Đèn tròn 60 mm, dây USB 80 mm";
+  const signal="MUTIS_DRAW: "+brief;
+  for(const tag of ['< memory>{"title":"USB"}','< MeMoRy >none< / memory >','<memory >none</memory>']){
+    const reply=signal+"\r\n"+tag;
+    assert.equal(drawBrief(reply),brief);
+    assert.match(cadChatText(reply,false,true),/Đang chuyển yêu cầu sang MSCAD/);
+    assert.doesNotMatch(cadChatText(reply,false,false),/MUTIS|memory|USB/i);
+    for(let n=1;n<=reply.length;n++)assert.doesNotMatch(cadChatText(reply.slice(0,n),false,true),/MUTIS|memory|USB/i);
+  }
+  assert.deepEqual(cadPayload('CAD_abc\n< MeMoRy >none< / memory >\n{"op":"plate"}',"abc"),{op:"plate"});
+  for(const reply of [signal+"\n"+signal,"~~~text\n"+signal+"\n~~~","```\n"+signal,"< memory>\n"+signal,"Ví dụ:\n"+signal,"> "+signal,"`"+signal+"`"])
+    assert.equal(drawBrief(reply),undefined,reply);
+});
+
 test("a memory block in the wrong case does not hide the draw signal or break the command",()=>{
   assert.equal(drawBrief('MUTIS_DRAW: ghế ăn\n<memorY>{"title":"x"}</memorY>'),"ghế ăn");
   assert.deepEqual(cadPayload('CAD_abc\n{"op":"edit"}\n<Memory>{"title":"x"}</Memory>',"abc"),{op:"edit"});

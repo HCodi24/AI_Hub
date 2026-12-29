@@ -222,6 +222,15 @@ fn persist_clean_strips_memory_blocks_only_from_stored_assistant_messages() {
     assert_eq!(record.messages[1].content, raw);
     assert_eq!(record.updated_at, updated_at);
 
+    let spaced = "MUTIS_DRAW: Đèn 60 mm\n< memory>{\"title\":\"Đèn\"}";
+    record.messages[0].content = spaced.into();
+    record.messages[1].content = spaced.into();
+    assert_eq!(persist_clean(&store, &mut record), None);
+    let saved = store.get(&id).unwrap().unwrap();
+    assert_eq!(saved.messages[0].content, spaced);
+    assert_eq!(saved.messages[1].content, "MUTIS_DRAW: Đèn 60 mm\n");
+    assert_eq!(record.messages[1].content, spaced);
+
     std::fs::remove_dir_all(directory).unwrap();
 }
 

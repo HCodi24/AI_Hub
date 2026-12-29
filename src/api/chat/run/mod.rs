@@ -1,6 +1,8 @@
 //! The event loop of one chat run: forwards provider events to the browser, persists them and finishes the chat.
 mod finish;
 mod log;
+#[cfg(test)]
+mod tests;
 
 use self::finish::finish;
 use self::log::event_builder;
@@ -8,7 +10,10 @@ use super::events::{idle_timeout_reached, persist_event};
 use crate::{
     app::{AppState, JobGuard},
     chat::{self, ChatRecord},
-    features::{changes::Snapshot, memory::MemoryConfig},
+    features::{
+        changes::Snapshot,
+        memory::{MemoryConfig, MemoryFilter},
+    },
     providers::ProviderEvent,
 };
 use serde_json::{json, Value};
@@ -74,6 +79,7 @@ impl Run {
         let mut heartbeat = tokio::time::interval(Duration::from_secs(3));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut received_delta = false;
+        let mut memory_filter = MemoryFilter::default();
         let mut received_error = false;
         let mut save_warned = false;
         loop {
@@ -111,15 +117,15 @@ impl Run {
                     }))).await;
                 }
                 event = provider_receiver.recv() => {
-                    let Some(event) = event else { break };
+                    let Some(mut event) = event else { break };
                     last_event_at = Instant::now();
                     if event.name == "turn" {
+                        flush_text(&mut memory_filter, &sse_sender).await;
                         delegated = true;
                         last_activity.clear();
                         received_delta = false;
                         received_error = false;
                     }
-                    if event.name == "delta" { received_delta = true; }
                     if event.name == "error" { received_error = true; }
                     if event.name == "tasks" {
                         task_snapshot = event.data["tasks"].as_array().cloned();
@@ -172,8 +178,16 @@ impl Run {
                         ));
                     }
                     if event.name == "done" { continue; }
+                    // Keep the original for apply_memory. Only the visible delta goes to the browser.
                     let save_failed = persist_event(&task_state.chats, &mut record, &event, &mut last_persist);
-                    if sse_sender.send(chat::sse_event(event.name, &event.data)).await.is_err() {
+                    let mut forward = true;
+                    if event.name == "delta" {
+                        let visible = memory_filter.push(event.data["text"].as_str().unwrap_or_default());
+                        forward = !visible.is_empty();
+                        received_delta |= forward;
+                        event.data["text"] = Value::String(visible);
+                    }
+                    if forward && sse_sender.send(chat::sse_event(event.name, &event.data)).await.is_err() {
                         task_cancel.cancel();
                         break;
                     }
@@ -185,6 +199,7 @@ impl Run {
                 }
             }
         }
+        received_delta |= flush_text(&mut memory_filter, &sse_sender).await;
         finish(
             &mut record,
             &sse_sender,
@@ -208,4 +223,16 @@ impl Run {
         )
         .await;
     }
+}
+
+async fn flush_text(
+    filter: &mut MemoryFilter,
+    sender: &mpsc::Sender<axum::response::sse::Event>,
+) -> bool {
+    let tail = filter.finish();
+    if tail.is_empty() {
+        return false;
+    }
+    let _ = sender.send(chat::sse_event("delta", &json!({"text": tail}))).await;
+    true
 }

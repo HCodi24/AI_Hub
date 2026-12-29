@@ -7,10 +7,12 @@ use std::sync::Mutex;
 mod core_md;
 mod inject;
 mod migrate;
+mod protocol;
 mod session;
 mod store;
 
 pub use inject::{inject, memory_context};
+pub(crate) use protocol::{has_block, strip_blocks, MemoryFilter};
 pub use session::{Session, Update};
 pub use store::{list_projects, project_core, Store};
 
@@ -60,24 +62,6 @@ fn format_stamp(secs: u64) -> String {
         second,
     } = civil(secs);
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-pub fn strip_blocks(text: &str) -> (String, Option<String>) {
-    // Models sometimes write the tag as <memorY>. ASCII folding keeps every byte position.
-    let folded = text.to_ascii_lowercase();
-    let mut clean = String::new();
-    let mut at = 0;
-    let mut last = None;
-    while let Some(start) = folded[at..].find("<memory>").map(|found| at + found) {
-        clean.push_str(&text[at..start]);
-        let body = start + 8;
-        let Some(end) = folded[body..].find("</memory>").map(|found| body + found) else {
-            return (clean, last);
-        };
-        last = Some(text[body..end].to_owned());
-        at = end + 9;
-    }
-    clean.push_str(&text[at..]);
-    (clean, last)
 }
 pub const INSTRUCTION: &str = concat!(
     "
