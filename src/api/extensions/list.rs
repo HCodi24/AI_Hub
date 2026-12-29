@@ -18,6 +18,11 @@ pub(crate) async fn extension_list(
     let mut cards = crate::extensions::status(q.folder.as_deref()).await;
     let docsift = state.config.read().await.mcp_servers.iter().find(|server| server.name == "docsift").cloned();
     cards.push(crate::extensions::docsift_card(docsift.as_ref()).await);
+    let cfg = state.config.read().await;
+    let server = cfg.mcp_servers.iter().find(|s| s.name == crate::config::SPACE_SERVER);
+    if let Ok(card) = crate::extensions::spacesift::card(&state.config_path, server) {
+        cards.push(card);
+    }
     Json(cards)
 }
 pub(crate) async fn extension_stop(

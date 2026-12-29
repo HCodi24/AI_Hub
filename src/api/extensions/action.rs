@@ -31,7 +31,10 @@ pub(crate) async fn extension_action(
     Json(input): Json<ExtensionActionInput>,
 ) -> ApiResult<Response> {
     if id == "docsift" && matches!(action_id.as_str(), "install" | "upgrade") {
-        return docsift_release_action(state, id).await;
+        return release_action(state, id, action_id).await;
+    }
+    if id == crate::config::SPACE_SERVER {
+        return release_action(state, id, action_id).await;
     }
     let Some((definition, action)) = crate::extensions::action(&id, &action_id) else {
         return Err(ApiError::new(
@@ -116,7 +119,7 @@ pub(crate) async fn extension_action(
         .into_response())
 }
 
-async fn docsift_release_action(state: AppState, id: String) -> ApiResult<Response> {
+async fn release_action(state: AppState, id: String, action: String) -> ApiResult<Response> {
     let mut running = state.extension_running.lock().await;
     if running.contains_key(&id) {
         return Err(ApiError::new(
@@ -145,6 +148,12 @@ async fn docsift_release_action(state: AppState, id: String) -> ApiResult<Respon
     let job_guard = JobGuard::new(state.active_jobs.clone());
     tokio::spawn(async move {
         let _job_guard = job_guard;
+        if id2 == crate::config::SPACE_SERVER {
+            let result = crate::extensions::spacesift::run(&state2, &action, token).await;
+            release(&state2, &id2).await;
+            let _ = tx.send(Err(result.err().map(|e| format!("{e:#}")).unwrap_or_default())).await;
+            return;
+        }
         let result =
             crate::extensions::docsift::install_latest(&tx, token, tools_root).await;
         match result {

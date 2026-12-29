@@ -17,6 +17,10 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $desktop = Join-Path $repo 'desktop'
 $dist = Join-Path $repo 'dist'
+if ($env:MUTIS_SPACESIFT_INTERNAL -eq '1') {
+  if ($Action -eq 'publish') { throw 'SpaceSift internal packages cannot be published' }
+  $dist = Join-Path $dist 'internal-spacesift'
+}
 $out = Join-Path $dist 'MutiS'
 $version = (Get-Content (Join-Path $desktop 'tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 
@@ -152,10 +156,20 @@ if (-not (Test-Path (Join-Path $desktop 'node_modules\@tauri-apps\cli'))) {
   Invoke-Step 'Tauri CLI (npm install)' $desktop { npm install --no-audit --no-fund }
 }
 $tauriArgs = @('tauri', 'build')
+$resources = @{}
+if ($env:MUTIS_SPACESIFT_INTERNAL -eq '1') {
+  $spec = Get-Content (Join-Path $repo 'scripts\spacesift.json') -Raw | ConvertFrom-Json
+  $spaceName = "spacesift-$($spec.version)-windows-x64.zip"
+  $package = Join-Path $repo "target\spacesift\$spaceName"
+  if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw 'Run python scripts/package-spacesift.py first' }
+  $resources["../target/spacesift/$spaceName"] = "tools/spacesift/$spaceName"
+  $resources["../target/spacesift/$spaceName.sha256"] = "tools/spacesift/$spaceName.sha256"
+}
 if ($nativeStep) {
   $runtime = Get-ChildItem -LiteralPath $occtBin -File
-  $resources = @{}
   foreach ($file in $runtime) { $resources["../.sdk/occt-8.0.2/win64/vc14/bin/$($file.Name)"] = $file.Name }
+}
+if ($resources.Count) {
   $config = Join-Path $repo 'target/occt-bundle.json'
   @{bundle=@{resources=$resources}} | ConvertTo-Json -Depth 5 | Set-Content $config -Encoding ASCII
   $tauriArgs += @('--config', $config)
@@ -176,6 +190,11 @@ if ($nativeStep) { foreach ($file in $runtime) { Copy-Item -LiteralPath $file.Fu
 $outDocsift = Join-Path $out 'tools\docsift'
 New-Item -ItemType Directory -Force $outDocsift | Out-Null
 Copy-Item $extras $outDocsift -Force
+if ($env:MUTIS_SPACESIFT_INTERNAL -eq '1') {
+  $spaceOut = Join-Path $out 'tools\spacesift'
+  New-Item -ItemType Directory -Force $spaceOut | Out-Null
+  Copy-Item -LiteralPath $package, "$package.sha256" -Destination $spaceOut -Force
+}
 Remove-Item (Join-Path $out 'docsift.exe'), (Join-Path $out 'pdfium.dll') -Force -ErrorAction SilentlyContinue
 Copy-Item $setup.FullName (Join-Path $dist $setup.Name) -Force
 $sig = "$($setup.FullName).sig"

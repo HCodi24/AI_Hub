@@ -1,12 +1,82 @@
 use super::action::events;
 use axum::response::sse::Event;
 
+#[tokio::test]
+#[ignore = "requires the internal Windows bundle and the sibling SpaceSift checkout"]
+async fn spacesift_package_api() {
+    use crate::{app::AppState, config};
+    use axum::{
+        extract::{Path, State},
+        Json,
+    };
+    use std::{fs, path::PathBuf};
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = repo.parent().unwrap().join("SpaceSift");
+    let dir = repo
+        .join("target")
+        .join(format!("spacesift-test-{}", uuid::Uuid::new_v4()));
+    let mut cfg = config::Config::seeded();
+    cfg.mcp_servers.clear();
+    config::register_spacesift(&mut cfg.mcp_servers, &source);
+    let state = AppState::new(cfg, dir.join("config.json"), dir.join("chats"), None, 0);
+    let action = |id: &'static str| {
+        let state = state.clone();
+        async move {
+            let res = super::extension_action(
+                State(state),
+                Path(("spacesift".into(), id.into())),
+                Json(serde_json::from_str("{}").unwrap()),
+            )
+            .await
+            .ok()
+            .unwrap();
+            assert_eq!(res.status(), 200);
+            let body = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
+            String::from_utf8(body.to_vec()).unwrap()
+        }
+    };
+    let success = |body: String| assert!(body.contains(r#""ok":true"#), "{body}");
+    success(action("migrate").await);
+    let a = dir.join("tools/spacesift/a");
+    let b = dir.join("tools/spacesift/b");
+    assert!(a.join("DirectML.dll").symlink_metadata().unwrap().is_file());
+    success(action("stop").await);
+    assert!(!state.config.read().await.mcp_servers[0].enabled);
+    success(action("start").await);
+    let spec = fs::read_to_string(a.join("spacesift.json")).unwrap();
+    fs::write(a.join("spacesift.json"), spec.replace("0.2.0", "0.1.0")).unwrap();
+    success(action("upgrade").await);
+    let saved = fs::read(&state.config_path).unwrap();
+    assert!(action("rollback").await.contains(r#""ok":false"#));
+    assert_eq!(saved, fs::read(&state.config_path).unwrap());
+    fs::write(a.join("spacesift.json"), spec).unwrap();
+    fs::write(a.join("model.onnx"), b"partial").unwrap();
+    assert!(action("rollback").await.contains(r#""ok":false"#));
+    assert_eq!(saved, fs::read(&state.config_path).unwrap());
+    fs::copy(b.join("model.onnx"), a.join("model.onnx")).unwrap();
+    success(action("rollback").await);
+    assert_eq!(
+        PathBuf::from(&state.config.read().await.mcp_servers[0].command),
+        a.join("spacesift.exe")
+    );
+    success(action("uninstall").await);
+    assert!(!a.exists() && !b.exists());
+    assert!(state.config.read().await.mcp_servers.is_empty());
+    assert!(source.join("models/model.onnx").is_file());
+    assert!(action("rollback").await.contains(r#""ok":false"#));
+    let local = dir.join("tools/spacesift/model.onnx");
+    fs::copy(source.join("models/model.onnx"), &local).unwrap();
+    success(action("install").await);
+    assert!(a.join("spacesift.exe").is_file());
+    success(action("uninstall").await);
+    assert!(local.is_file());
+    drop(state);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn ansi_sequences_are_removed() {
-    assert_eq!(
-        crate::core::text::strip_ansi("\x1b[31mred\x1b[0m"),
-        "red"
-    );
+    assert_eq!(crate::core::text::strip_ansi("\x1b[31mred\x1b[0m"), "red");
 }
 #[test]
 fn backup_timestamp_has_required_shape() {

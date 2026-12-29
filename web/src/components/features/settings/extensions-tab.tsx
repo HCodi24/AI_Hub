@@ -72,7 +72,7 @@ export function ExtensionsTab({ folder }: { folder: string }) {
     finally {
       setRunning("");
       await client.invalidateQueries({ queryKey: ["extensions"] });
-      if (card.id === "docsift") {
+      if (card.id === "docsift" || card.id === "spacesift") {
         await Promise.all([
           client.invalidateQueries({ queryKey: ["settings-config"] }),
           client.invalidateQueries({ queryKey: ["config"] }),
@@ -97,7 +97,7 @@ export function ExtensionsTab({ folder }: { folder: string }) {
               <div className={ext.titleGroup}>
                 <h3>{card.name}</h3>
                 <span className={ext.badge} data-on={card.installed}>{card.installed ? `${t.extensions.installed}${card.version ? ` · ${card.version}` : ""}` : t.extensions.notInstalled}</span>
-                {card.id === "docker" && card.installed && <span className={ext.badge} data-on={card.enabled === true}>{card.enabled ? t.extensions.engineOn : t.extensions.engineOff}</span>}
+                {(card.id === "docker" || card.id === "spacesift") && card.installed && <span className={ext.badge} data-on={card.enabled === true}>{card.enabled ? t.extensions.engineOn : t.extensions.engineOff}</span>}
               </div>
               {hasHeadActions && <div className={ext.headActions}>
                 {card.homepage && <a className={ext.homepage} href={card.homepage} target="_blank" rel="noreferrer">{t.extensions.homepage} <ExternalLink size={14} aria-hidden="true" /></a>}
