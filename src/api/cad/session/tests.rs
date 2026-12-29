@@ -49,7 +49,9 @@ async fn cad_session_api() {
     let token = Uuid::new_v4();
     let call = |mut body: Value| {
         let state = state.clone();
-        body["project"] = json!(project);
+        if body.get("project").is_none() {
+            body["project"] = json!(project);
+        }
         if body.get("chat").is_none() {
             body["chat"] = json!(chat);
         }
@@ -179,9 +181,34 @@ async fn cad_session_api() {
     let mut local = open;
     local["chat"] = Value::Null;
     let draft = call(local).await.unwrap();
-    let adopted=call(json!({"op":"change","chat":Uuid::new_v4(),"revision":draft["revision"],"doc":doc,"selected":part})).await.unwrap();
+    let other_chat = Uuid::new_v4();
+    let adopted=call(json!({"op":"change","chat":other_chat,"revision":draft["revision"],"doc":doc,"selected":part})).await.unwrap();
     assert_eq!(adopted["selected"], part.to_string());
     assert_eq!(adopted["history"]["past"][0], empty);
+    let other = Uuid::new_v4();
+    let other_open = json!({"op":"open","project":other,"history":adopted["history"]});
+    let unrelated = call(other_open.clone()).await.unwrap();
+    let export = root.join(format!("{project}.mscad"));
+    std::fs::write(&export, b"QA export").unwrap();
+    let sessions = root.join("cad-sessions");
+    let paths = [chat.to_string(), other_chat.to_string(), "local".into()]
+        .map(|dir| sessions.join(dir).join(format!("{project}.json")));
+    assert!(paths.iter().all(|path| path.is_file()));
+    assert_eq!(call(json!({"op":"delete","project":"../bad"})).await, Err(BAD));
+    assert!(paths.iter().all(|path| path.is_file()));
+    for _ in 0..2 {
+        assert_eq!(call(json!({"op":"delete","chat":null})).await.unwrap(), json!({"deleted":true}));
+        assert!(paths.iter().all(|path| !path.exists()));
+    }
+    // Simulate interruption between persisting the deletion and removing the last copy.
+    std::fs::write(&paths[0], b"QA incomplete session").unwrap();
+    for id in [json!(chat), json!(other_chat), Value::Null, json!(Uuid::new_v4())] {
+        assert_eq!(call(json!({"op":"open","chat":id,"history":adopted["history"]})).await, Err(StatusCode::GONE));
+    }
+    assert_eq!(call(json!({"op":"change","revision":cancelled["revision"],"doc":doc})).await, Err(StatusCode::GONE));
+    assert!(paths.iter().all(|path| !path.exists()));
+    assert_eq!(call(other_open).await.unwrap(), unrelated);
+    assert_eq!(std::fs::read(export).unwrap(), b"QA export");
     std::fs::remove_dir_all(root).unwrap();
 }
 

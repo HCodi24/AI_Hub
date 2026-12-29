@@ -76,6 +76,7 @@ pub(crate) enum Action {
     Open {
         history: History,
     },
+    Delete,
     Select {
         selected: Option<Uuid>,
         face: Option<String>,
@@ -316,11 +317,56 @@ impl Session {
     }
 }
 
+// A gallery project can be opened in several chats and in the standalone viewer.
+// Keep only its UUID so a delayed open or replay cannot recreate a deleted session.
+fn delete_project(sessions: &std::path::Path, project: Uuid) -> Result<()> {
+    use std::{fs, io::ErrorKind};
+    let filename = format!("{project}.json");
+    for entry in fs::read_dir(sessions).map_err(|_| IO)? {
+        let entry = entry.map_err(|_| IO)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name != "local" && Uuid::parse_str(name).is_err() {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(entry.path()).map_err(|_| IO)?;
+        if !metadata.is_dir() || metadata.is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                continue;
+            }
+        }
+        match fs::remove_file(entry.path().join(&filename)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(IO),
+        }
+    }
+    Ok(())
+}
+
 fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
     // Serialize read/compare/replace, including two tabs submitting the same revision.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|_| IO)?;
-    let dir = root.join("cad-sessions").join(
+    let sessions = root.join("cad-sessions");
+    let marker = sessions.join("deleted").join(input.project.to_string());
+    let deleting = matches!(input.action, Action::Delete);
+    let marked = marker.try_exists().map_err(|_| IO)?;
+    if deleting || marked {
+        if !marked {
+            std::fs::create_dir_all(sessions.join("deleted")).map_err(|_| IO)?;
+            crate::core::fs::write_atomic(&marker, b"", true).map_err(|_| IO)?;
+        }
+        // A previous deletion may have been interrupted. Only signal Gone after cleanup succeeds.
+        delete_project(&sessions, input.project)?;
+        return if deleting { Ok(json!({"deleted":true})) } else { Err(StatusCode::GONE) };
+    }
+    let dir = sessions.join(
         input
             .chat
             .map_or_else(|| "local".into(), |id| id.to_string()),

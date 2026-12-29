@@ -1,6 +1,6 @@
 //! Validate feature order and encode analytical profiles for the native kernel.
-use crate::{Placement, Primitive};
 use crate::{kernel::profile, sketch::Sketch};
+use crate::{Placement, Primitive};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Copy)]
@@ -79,47 +79,70 @@ pub fn program(
     placement: Placement,
     steps: &[Feature],
 ) -> Option<Vec<f64>> {
+    checked_program(base, placement, steps).ok()
+}
+
+#[derive(Debug, Default)]
+pub struct ProgramError {
+    pub code: &'static str,
+    pub step: usize,
+    pub sketch: usize,
+    pub stroke: usize,
+}
+
+pub fn checked_program(
+    base: Option<Primitive>,
+    placement: Placement,
+    steps: &[Feature],
+) -> Result<Vec<f64>, ProgramError> {
     use Op::*;
     if steps.len() > 32 || (base.is_none() && steps.is_empty()) {
-        return None;
+        return Err(ProgramError::default());
     }
     let mut out = match base {
-        Some(b) => b.parameters(placement)?,
+        Some(b) => b.parameters(placement).ok_or_else(ProgramError::default)?,
         None => [-1., 0., 0., 0., 0., 0., 0., 0.],
     }
     .to_vec();
     let mut instances = 1usize;
     for (i, f) in steps.iter().enumerate() {
+        let error = |code| ProgramError {
+            code,
+            step: i + 1,
+            ..Default::default()
+        };
+        let radius = matches!(f.kind, Fillet | Chamfer);
         let starts = matches!(f.kind, Extrude | Revolve | Curvedrod | Loft | Sweep);
-        if starts != (i == 0 && base.is_none())
-            || f.axis > 2
-            || !f.value.is_finite()
+        if starts != (i == 0 && base.is_none()) || f.axis > 2 {
+            return Err(error("INVALID_OPERATION"));
+        }
+        if !f.value.is_finite()
             || f.value.abs() > 1e6
+            || (!matches!(f.kind, Mirror | Curvedrod | Loft | Sweep) && f.value.abs() < 0.001)
+            || (matches!(f.kind, Fillet | Chamfer | Shell) && f.value <= 0.)
+            || (matches!(f.kind, Revolve) && f.value.abs() > 360.)
         {
-            return None;
-        }
-        if !matches!(f.kind, Mirror | Curvedrod | Loft | Sweep) && f.value.abs() < 0.001 {
-            return None;
-        }
-        if matches!(f.kind, Fillet | Chamfer | Shell) && f.value <= 0. {
-            return None;
-        }
-        if matches!(f.kind, Revolve) && f.value.abs() > 360. {
-            return None;
+            return Err(error(if radius {
+                "INVALID_RADIUS"
+            } else {
+                "INVALID_VALUE"
+            }));
         }
         if matches!(f.kind, Pattern) {
             if f.count < 2 {
-                return None;
+                return Err(error("INVALID_VALUE"));
             }
             instances *= f.count as usize;
         }
         if instances > 64 {
-            return None;
+            return Err(error("INVALID_VALUE"));
         }
         if f.vertical && !matches!(f.kind, Fillet) {
-            return None;
+            return Err(error("INVALID_EDGE_SELECTION"));
         }
-        let mask = f.edge_mask()?;
+        let mask = f
+            .edge_mask()
+            .ok_or_else(|| error("INVALID_EDGE_SELECTION"))?;
         let code = match f.kind {
             Extrude => 1.,
             Cut => 2.,
@@ -138,27 +161,16 @@ pub fn program(
             Pattern => 11.,
             Mirror => 12.,
         };
-        let mut value = f.value;
-        let mut origin = None;
-        if !matches!(f.support, Support::Fixed) {
-            // Reference the generating plane, never a tessellation face number.
-            let root = &steps[0];
-            if !matches!(root.kind, Extrude) || !matches!(f.kind, Cut | Fuse | Common) {
-                return None;
-            }
-            let plane = &root.sketch.as_ref()?.plane;
-            let target = &f.sketch.as_ref()?.plane;
-            let (point, alignment) = crate::parametric::end_plane(plane, target, root.value)?;
-            origin = Some(point);
-            if matches!(f.support, Support::Through) {
-                if !matches!(f.kind, Cut) {
-                    return None;
-                }
-                value = -root.value * alignment.signum();
-            }
+        let linked = !matches!(f.support, Support::Fixed);
+        if linked
+            && (!matches!(steps[0].kind, Extrude)
+                || !matches!(f.kind, Cut | Fuse | Common)
+                || (matches!(f.support, Support::Through) && !matches!(f.kind, Cut)))
+        {
+            return Err(error("INVALID_SUPPORT"));
         }
         if matches!(f.kind, Curvedrod) != f.points.is_some() {
-            return None;
+            return Err(error("INVALID_OPERATION"));
         }
         if let Some(points) = &f.points {
             if !(3..=16).contains(&points.len())
@@ -169,24 +181,48 @@ pub fn program(
                     .windows(2)
                     .any(|w| (0..3).map(|k| (w[1][k] - w[0][k]).powi(2)).sum::<f64>() < 1e-6)
             {
-                return None;
+                return Err(error("INVALID_VALUE"));
             }
-            out.extend([code, value, 0., points.len() as f64]);
+            out.extend([code, f.value, 0., points.len() as f64]);
             out.extend(points.iter().flatten());
             continue;
         }
         let count = if mask == 0 { f.count } else { mask };
-        out.extend([code, value, f.axis as f64, count as f64]);
+        let value_index = out.len() + 1;
+        out.extend([code, f.value, f.axis as f64, count as f64]);
+        let at = out.len();
+        let mut append = |input: &Option<Sketch>, sketch| {
+            let missing = || ProgramError {
+                sketch,
+                ..error("MISSING_SKETCH")
+            };
+            profile(input.as_ref().ok_or_else(missing)?, &mut out).map_err(|(code, stroke)| {
+                ProgramError {
+                    sketch,
+                    stroke,
+                    ..error(code)
+                }
+            })
+        };
         if code <= 7. {
-            let at = out.len();
-            profile(f.sketch.as_ref()?, &mut out)?;
-            if let Some(point) = origin {
-                out[at..at + 3].copy_from_slice(&point);
-            }
+            append(&f.sketch, 1)?;
         }
         if matches!(f.kind, Loft | Sweep) {
-            profile(f.second.as_ref()?, &mut out)?;
+            append(&f.second, 2)?;
+        }
+        if linked {
+            // Resolve the end plane only after validating both sketches.
+            let root = &steps[0];
+            let invalid = || error("INVALID_SUPPORT");
+            let plane = &root.sketch.as_ref().ok_or_else(invalid)?.plane;
+            let target = &f.sketch.as_ref().ok_or_else(invalid)?.plane;
+            let (point, alignment) =
+                crate::parametric::end_plane(plane, target, root.value).ok_or_else(invalid)?;
+            out[at..at + 3].copy_from_slice(&point);
+            if matches!(f.support, Support::Through) {
+                out[value_index] = -root.value * alignment.signum();
+            }
         }
     }
-    Some(out)
+    Ok(out)
 }

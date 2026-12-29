@@ -11,6 +11,7 @@
 .body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .file { margin: 0; border-bottom: 1px solid var(--border); }
 .file > summary { cursor: pointer; padding: 12px 16px; background: var(--surface); color: var(--muted); overflow-wrap: anywhere; }
+.file > summary:focus { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
 .filePath { color: var(--text); }
 .status { display: inline-block; margin-right: 8px; font-size: 11px; }
 .status[data-status=added] { color: var(--green); }

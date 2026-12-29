@@ -5,7 +5,7 @@ import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
 import { cadChatText, hasEarlierPicture, cadRepairNote, cadToken, replayCad } from "@/lib/cad/ai-cad";
 import { deserialize, start } from "@/lib/cad/mscad";
-import { cadDraftPath, openCadDraft, openCadFile, previewStoreFor } from "../preview/preview-file-store";
+import { cadDeleted, cadDraftPath, openCadDraft, openCadFile, previewStoreFor } from "../preview/preview-file-store";
 import { useStore } from "zustand";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
@@ -72,10 +72,12 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     ? replayCad(raw.content) : undefined, [raw, streaming]);
   const token = useMemo(() => !streaming && raw?.role === "assistant" ? cadToken(raw.content) : undefined, [raw, streaming]);
   const turn = useStore(previewStoreFor(id), s => token ? s.turns[token] : undefined);
+  const deleted = token && cadDeleted(turn?.path ?? cadDraftPath(id, token));
   function reopenCad() {
     if (!token) return;
     const own = cadDraftPath(id, token);
     const path = turn?.path ?? own;
+    if (cadDeleted(path)) return;
     try {
       const saved = localStorage.getItem(path);
       const project = saved ? deserialize(saved) : start({ name: "Thiết kế mới", parts: [] });
@@ -107,7 +109,7 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     {repairing && <Spinner />}MutiS {repairing ? "đang" : "đã"} tự nhờ AI {repairNote}
   </p>;
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
-    cadAction={(cad || turn) && <div>
+    cadAction={deleted ? <p className={styles.cadBuilt}>Bản vẽ đã bị xóa.</p> : (cad || turn) && <div>
       {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
       <Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button>
     </div>}

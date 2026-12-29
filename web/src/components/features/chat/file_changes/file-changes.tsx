@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ChevronRight, Undo2 } from "lucide-react";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
@@ -52,10 +52,9 @@ export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntr
     try { await onUndo(); setConfirming(false); }
     finally { setUndoing(false); }
   }
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const originRef = useRef<HTMLButtonElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [panel, setPanel] = useState<{ origin: HTMLButtonElement; path?: string } | null>(null);
+  const open = panel !== null;
+  const close = useCallback(() => setPanel(null), []);
   const sections = useMemo(() => parseDiff(diff), [diff]);
   const files = useMemo(() => recorded.length ? recorded : filesFromDiff(sections), [recorded, sections]);
   const fileGroups = useMemo(() => {
@@ -84,9 +83,8 @@ export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntr
 
   if (!files.length && !diff.trim() && !onUndo) return null;
   /** Remembers which button opened the panel so focus can return to it. */
-  const openFrom = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    originRef.current = event.currentTarget;
-    setOpen(true);
+  const openFrom = (event: ReactMouseEvent<HTMLButtonElement>, path?: string) => {
+    setPanel({ origin: event.currentTarget, path });
   };
   return <>
     {onUndo && <Button size="sm" className={styles.undo} onClick={() => setConfirming(true)}><Undo2 size={14} aria-hidden="true" />{chatText.undoChanges}</Button>}
@@ -111,7 +109,7 @@ export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntr
             </div>
             <ul className={styles.fileList}>
               {group.map(({ file, name }, index) => <li key={`${index}:${file.path}`} className={styles.fileItem}>
-                <button type="button" className={styles.fileRow} aria-haspopup="dialog" aria-expanded={open} title={file.path} onClick={openFrom}>
+                <button type="button" className={styles.fileRow} aria-haspopup="dialog" aria-expanded={open} title={file.path} onClick={event => openFrom(event, file.path)}>
                   <StatusMarker status={file.status} />
                   <span className={styles.fileRowPath}>
                     <span className={styles.fileRowName}>{name}</span>
@@ -123,11 +121,11 @@ export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntr
           </li>)}
         </ul>
       </div>
-      : diff.trim() !== "" && <button ref={triggerRef} type="button" className={styles.summary} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
+      : diff.trim() !== "" && <button type="button" className={styles.summary} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
         <span className={styles.summaryLabel}>{chatText.diff}</span>
         <SummaryCounts {...totals} className={styles.cardTotals} />
         <ChevronRight size={16} aria-hidden="true" className={styles.chevron} />
       </button>}
-    {open && <DiffPanel files={files} diff={diff} sections={sections} onClose={close} returnFocus={originRef.current ?? triggerRef.current} />}
+    {panel && <DiffPanel files={files} diff={diff} sections={sections} onClose={close} returnFocus={panel.origin} targetPath={panel.path} />}
   </>;
 }

@@ -199,6 +199,11 @@ test("retries only the latest failed turn in the same chat with its original att
   const calls = [];
   let reply;
   const noop = () => {};
+  const preview = loadSource("components/features/preview/preview-file-store.ts");
+  const path = preview.cadDraftPath(id, crypto.randomUUID());
+  preview.openCadFile(id, {path, name:"QA", project:{current:{parts:[]}}});
+  preview.forgetCadDrawing(path);
+  assert.equal(preview.activeCad(id), undefined);
   const { useChat } = loadSource("components/features/chat/use-chat.ts", {
     react: { useRef: current => ({ current }) },
     "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => ({ invalidateQueries: noop }) },
@@ -213,7 +218,9 @@ test("retries only the latest failed turn in the same chat with its original att
       return new Promise(resolve => { reply = (type, data) => { event(type, data); resolve(); }; });
     } } },
     "@/apis/config.api": {}, "@/lib/http": {}, "./chat-store": storeModule,
-    "../preview/preview-file-store": {}, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {},
+    "../preview/preview-file-store": preview, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {},
+    "../preview/cad-session": {}, "@/lib/cad/spacesift": {}, "@/lib/cad/mscad": {},
+    "@/lib/cad/ai-cad": { drawBrief: noop }, "@/lib/preview-selection": {}, "@/components/toast/toast": {},
     "./card-store": { useCardStore: { getState: () => ({ running: null }) } },
     "@/components/features/settings/pet/companion/companion-store": { companionReact: noop, setCompanionMode: noop, useCompanion: { getState: () => ({ mode: null }) } },
   });
@@ -226,6 +233,7 @@ test("retries only the latest failed turn in the same chat with its original att
   assert.equal(retryTurn("other-chat", 2), undefined);
 
   const first = retryTurn(id, 2);
+  await Promise.resolve(); // The retry checks the active CAD session before starting.
   assert.equal(store().retryingIndex, 2);
   assert.equal(retryTurn(id, 2), undefined);
   assert.equal(calls.length, 1);
@@ -240,6 +248,7 @@ test("retries only the latest failed turn in the same chat with its original att
   store().clearQueue();
 
   const second = retryTurn(id, 2);
+  await Promise.resolve();
   reply("delta", { text: "Success" });
   await second;
   assert.equal(store().messages.length, 4);
@@ -249,6 +258,7 @@ test("retries only the latest failed turn in the same chat with its original att
   assert.equal(retryTurn(id, 2), undefined);
   assert.equal(store().draftText, "Keep draft");
   const background = send("Background request", true);
+  await Promise.resolve();
   store().reset();
   reply("error", { text: "Background stream failed" });
   await background;

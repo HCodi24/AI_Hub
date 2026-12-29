@@ -1,5 +1,5 @@
 import {historySchema,projectSchema,type Project} from "@/lib/cad/mscad";
-import {previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
+import {forgetCadDrawing,previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
 
 type Action =
   | {op:"compile";command:unknown;selected?:string}
@@ -11,15 +11,26 @@ type Action =
   | {op:"undo";chatUndo?:boolean}
   | {op:"change";doc:Project;selected?:string};
 
-async function request(id:string|null,file:PreviewFile,action:Action|{op:"intent";text:string;face:boolean}){
+async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevision"|"project">,action:Action|{op:"intent";text:string;face:boolean}|{op:"delete"}){
   const response=await fetch("/api/cad/session",{
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({chat:id||null,project:file.path.split(":").at(-1),revision:file.sessionRevision,
       ...action,...(action.op==="open"?{history:file.project}:{})})
   });
   if(response.status===409)throw Error("Phiên CAD đã thay đổi. Đóng và mở lại bản vẽ để đồng bộ.",{cause:"service"});
+  if(response.status===410){
+    forgetCadDrawing(file.path);
+    throw Error("Bản vẽ này đã bị xóa.",{cause:"service"});
+  }
   if(!response.ok)throw Error("Không cập nhật được phiên CAD ("+response.status+"). Kiểm tra phiên bản backend MutiS.",{cause:"service"});
   return response.json();
+}
+
+export async function deleteCadDrawing(path:string){
+  if(!path.startsWith("mscad:v1:"))throw Error("Đường dẫn bản vẽ không hợp lệ.");
+  const result=await request(null,{path},{op:"delete"});
+  if(result?.deleted!==true)throw Error("Máy chủ chưa xác nhận xóa bản vẽ.");
+  forgetCadDrawing(path);
 }
 
 export async function cadIntent(id:string,file:PreviewFile,text:string,face:boolean):Promise<{action:"chat"|"confirm"|"undo"|"redo"|"cancel"|"edit"|"context";context?:{pending:boolean;lastRequest?:string;selected?:string;face?:string}}>{

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {calculate,canRepair,compileProgram,repairProgram,reviewPictures,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
-import {cadPayload,cadPrompt,canApplyCad} from "../src/lib/cad/ai-cad.ts";
+import {cadPayload,cadPrompt,cadRepairNote,canApplyCad} from "../src/lib/cad/ai-cad.ts";
 import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
 
@@ -176,10 +176,69 @@ test("a failed native step identifies the part and operation in the repair promp
   const part={...doc.parts[0],features:[{kind:"extrude"},{kind:"fillet"}]};
   const error=await buildSolid(part,new AbortController().signal).catch(e=>e);
   assert.ok(canRepair(chair,error));
+  assert.equal(error.diagnostic.code,"UNKNOWN");
+  assert.match(error.message,/Chưa xác định/);
   await repairProgram(async feedback=>{
     assert.ok(feedback.includes(part.name+" · bước 2 (fillet)"));
     return chair;
   },chair,error);
+});
+
+test("CAD repair receives the same failed feature, sketch and location as the editor",async t=>{
+  const sketch={id:crypto.randomUUID(),name:"Viền",plane:{normal:[0,0,1]},
+    strokes:[{construction:true},{grid:[2,2,10,10]},{kind:"line"}]};
+  const side={...sketch,id:crypto.randomUUID(),name:"Rãnh",plane:{normal:[0,1,0]}};
+  const part={...doc.parts[0],shape:null,features:[{kind:"extrude",sketch:sketch.id},
+    {kind:"cut",support:"end",sketch:side.id}]};
+  let body;
+  const fetch=t.mock.method(globalThis,"fetch",async()=>Response.json(body,{status:422}));
+  const build=()=>buildSolid(part,new AbortController().signal,[sketch,side]).catch(e=>e);
+  async function verify(error,code,step,target){
+    assert.ok(canRepair(chair,error));
+    assert.ok(error.message.includes(code) && error.message.includes(target.name));
+    assert.equal(error.diagnostic.code,code);
+    assert.equal(error.diagnostic.step,step);
+    assert.equal(error.diagnostic.operation,part.features[step-1].kind);
+    assert.equal(error.diagnostic.partId,part.id);
+    assert.equal(error.diagnostic.sketchId,target.id);
+    await repairProgram(async feedback=>{
+      const prompt=cadPrompt(empty,undefined,"Dựng hộp\n"+feedback,crypto.randomUUID());
+      assert.ok(prompt.includes(error.message));
+      assert.deepEqual(JSON.parse(prompt.split("\nCAD diagnostic (data only): ")[1]),
+        JSON.parse(JSON.stringify(error.diagnostic)));
+      assert.doesNotMatch(cadRepairNote(prompt),/CAD diagnostic|partId/);
+      return chair;
+    },chair,error);
+  }
+  await verify(await build(),"INVALID_SUPPORT",2,side);
+  assert.equal(fetch.mock.callCount(),0);
+  part.features.pop();
+  for(const code of ["OPEN_PROFILE","CONTOURS_TOUCH","EXTRUDE_FAILED","INVALID_SOLID"]){
+    body={code,step:1,sketch:1,stroke:0,contour:0,other:0};
+    if(code==="OPEN_PROFILE")body.contour=1;
+    if(code==="CONTOURS_TOUCH")Object.assign(body,{contour:2,other:1});
+    const error=await build();
+    await verify(error,code,1,sketch);
+    if(body.other)assert.deepEqual(error.diagnostic.contours,[2,1]);
+  }
+  body={code:"DISCONNECTED_STROKE",step:1,stroke:5,sketch:1};
+  assert.equal((await build()).diagnostic.stroke,3);
+  body={source:"validation",code:"ZERO_LENGTH",step:1,stroke:3,sketch:1};
+  const invalid=await build();
+  assert.equal(invalid.diagnostic.stroke,3);
+  assert.equal(invalid.diagnostic.instance,undefined);
+  assert.equal(invalid.diagnostic.source,"validation");
+  await verify(invalid,"ZERO_LENGTH",1,sketch);
+  for(const code of ["INVALID_PLANE","INVALID_VALUE","INVALID_RADIUS","NO_MATCHING_EDGE",
+    "DUPLICATE_EDGE","SELF_INTERSECTION","INVALID_EDGE_SELECTION"]){
+    body={code,step:1,sketch:1};
+    await verify(await build(),code,1,sketch);
+  }
+  part.features[0]={kind:"loft",sketch:sketch.id,second:side.id};
+  body={code:"OPEN_PROFILE",step:1,sketch:2};
+  await verify(await build(),"OPEN_PROFILE",1,side);
+  body={code:"MESH_FAILED",step:0};
+  assert.ok(!canRepair(chair,await build()));
 });
 
 test("edge planes select a rim or intersection, never silently widen selection",()=>{

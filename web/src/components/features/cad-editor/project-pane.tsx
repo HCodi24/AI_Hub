@@ -9,8 +9,8 @@ import { buildSolid, deserialize, maxFile, pack, serialize, start, unpack,
   type History, type Part, type Project, type Solid } from "@/lib/cad/mscad";
 import { drawDrawing } from "./drawing-thumbnail";
 import { SaveNameButton } from "./save-name-button";
-import { cadAction } from "../preview/cad-session";
-import { drawingName, previewStoreFor, takeTab, updateCadFile } from "../preview/preview-file-store";
+import { cadAction, deleteCadDrawing } from "../preview/cad-session";
+import { cadDeleted, drawingName, onCadDeleted, previewStoreFor, takeTab, thumbKey, updateCadFile } from "../preview/preview-file-store";
 import { PrimitiveDialog } from "./primitive-dialog";
 import { FeatureDialog } from "./feature-dialog";
 import { AiCadPane } from "./ai-cad-pane";
@@ -23,12 +23,8 @@ import { SketchEditor } from "./sketch-editor";
 import { planes } from "@/lib/cad/sketch";
 import type { Sketch } from "@/lib/cad/mscad";
 import styles from "./project-pane.module.css";
-import dialogStyles from "./primitive-dialog.module.css";
 
 const prefix = "mscad:v1:";
-// Outside `prefix`, so a picture is never listed as a drawing.
-// "z": drawn with Z up. A picture saved under the old key shows the drawing lying down.
-const thumbKey = (path: string) => "mscad-thumb-z:" + path;
 export type BuiltPart = { part: Part; solid: Solid };
 /** Preview tab that lists the drawings. Not a drawing itself. */
 export const projectsPath = "mscad-projects:";
@@ -43,7 +39,7 @@ export async function openProjectFile(storeId: string | null, file: File) {
 }
 
 function drafts() {
-  try { return Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(path => {
+  try { return Object.keys(localStorage).filter(k => k.startsWith(prefix) && !cadDeleted(k)).map(path => {
     try {
       const doc = deserialize(localStorage.getItem(path)!).current;
       const empty = !doc.parts.length && !doc.sketches?.length;
@@ -58,11 +54,27 @@ function drafts() {
 // Mounted only while its tab is active, so the list is read again on every visit.
 export function ProjectList({ storeId }: { storeId: string | null }) {
   const [items,setItems] = useState(drafts);
+  const [deleting,setDeleting] = useState<string>();
   const [error,setError] = useState("");
   // Pictures drawn here for drawings that were never opened, or whose model is not saved yet.
   // Missing: still waiting. Null: there is no model to draw.
   const [found,setFound] = useState<Record<string,{doc:Project;thumb:string}|"failed"|null>>({});
   const drawn = useRef(new Set<string>());
+  useEffect(()=>onCadDeleted(path=>{
+    drawn.current.delete(path);
+    setItems(list=>list.filter(item=>item.path!==path));
+    setFound(all=>{const next={...all};delete next[path];return next;});
+  }),[]);
+  async function removeDrawing(path:string,name:string) {
+    if(deleting || !confirm(`Xóa vĩnh viễn “${name}” khỏi MSCAD trên máy này?\nCác tab của bản vẽ sẽ đóng và bạn không thể mở lại từ chat. Các file đã xuất vẫn được giữ nguyên.`))return;
+    setDeleting(path);
+    setError("");
+    try { await deleteCadDrawing(path); }
+    catch(e) {
+      const message=cadDeleted(path)?"Đã xóa phiên CAD nhưng chưa dọn hết dữ liệu trong trình duyệt.":"Chưa thể xác nhận xóa bản vẽ. Hãy thử lại.";
+      setError(message + (e instanceof Error ? " " + e.message : ""));
+    } finally { setDeleting(undefined); }
+  }
   const picker = useRef<HTMLInputElement>(null);
   // A drawing opens in the list's own tab.
   const open = (project: History, path?: string) => {
@@ -77,6 +89,7 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
         try {
           const result = await drawDrawing(path, job.signal);
           if (job.signal.aborted) return;
+          if (cadDeleted(path)) continue;
           drawn.current.add(path);
           setFound(all => ({ ...all, [path]: result ?? null }));
           if (!result) continue;
@@ -90,10 +103,10 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
     })();
     return () => job.abort();
   },[items]);
-  return <section className={`${dialogStyles.dialog} ${styles.gallery}`} aria-label="MSCAD">
-    <div className={styles.top}>
+  return <section className={styles.gallery} aria-label="MSCAD">
+    <header className={styles.top}>
       <h2>MSCAD</h2>
-      <label>SpaceSift{" "}
+      <label className={styles.spaceMode}>SpaceSift
         <select defaultValue={spaceMode()} onChange={e=>{
           try { saveSpaceMode(e.target.value as SpaceMode); }
           catch { e.target.value=spaceMode(); setError("Không lưu được chế độ SpaceSift."); }
@@ -103,10 +116,12 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
           <option value="off">Tắt</option>
         </select>
       </label>
-      <Button onClick={() => picker.current?.click()}><Folder size={18} aria-hidden="true" />Mở .mscad</Button>
-      <Button variant="primary" onClick={() => open(start({ name: "Thiết kế mới", parts: [] }))}>
-        <Plus size={18} aria-hidden="true" />Tạo mô hình mới
-      </Button>
+      <div className={styles.galleryActions}>
+        <Button onClick={() => picker.current?.click()}><Folder size={18} aria-hidden="true" />Mở .mscad</Button>
+        <Button variant="primary" onClick={() => open(start({ name: "Thiết kế mới", parts: [] }))}>
+          <Plus size={18} aria-hidden="true" />Tạo mô hình mới
+        </Button>
+      </div>
       <input ref={picker} hidden type="file" accept=".mscad" onChange={async e => {
         const file = e.target.files?.[0];
         e.target.value = "";
@@ -114,7 +129,7 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
         try { await openProjectFile(storeId,file); takeTab(storeId,projectsPath); }
         catch (e) { setError(e instanceof Error ? e.message : "Không đọc được tệp .mscad."); }
       }} />
-    </div>
+    </header>
     {items.length > 0 && <><p>Bản vẽ trên máy này ({items.length})</p>
       <ul className={styles.cards}>{items.map(({path,name:saved,empty,thumb}) => {
         const result = found[path];
@@ -126,7 +141,7 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
           : !picture && result === "failed" ? " · không tải được"
           : empty ? " · chưa lưu" : "";
         return <li key={path}>
-        <button type="button" className={styles.card} onClick={() => {
+        <button type="button" className={styles.card} disabled={deleting===path} onClick={() => {
           // Opening an unsaved proposal saves it, the same as a new drawing from the chat.
           try { open(empty && drawing ? start(drawing.doc) : deserialize(localStorage.getItem(path)!),path); }
           catch { setError("Không thể phục hồi bản nháp."); }
@@ -136,13 +151,8 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
             : <Box size={32} aria-hidden="true" />}
           <span>{name}{note}</span>
         </button>
-        <IconButton className={styles.deleteDrawing} aria-label={"Xóa " + name} onClick={() => {
-          if (!confirm("Xóa bản vẽ " + name + " trên máy này?")) return;
-          localStorage.removeItem(path);
-          localStorage.removeItem(thumbKey(path));
-          previewStoreFor(storeId).getState().closeFile(path);
-          setItems(drafts());
-        }}><Trash2 size={16} /></IconButton>
+        <IconButton className={styles.deleteDrawing} aria-label={"Xóa " + name} disabled={!!deleting}
+          onClick={() => void removeDrawing(path,name)}><Trash2 size={16} /></IconButton>
       </li>; })}</ul></>}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -198,7 +208,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
       get current() { return canvas; },
       set current(next: HTMLCanvasElement | null) {
         canvas = next;
-        try { if (next) localStorage.setItem(thumbKey(path), next.toDataURL("image/webp", 0.8)); }
+        try { if (next && !cadDeleted(path)) localStorage.setItem(thumbKey(path), next.toDataURL("image/webp", 0.8)); }
         catch { /* Storage full or unavailable: the card shows an icon. */ }
       },
     };
@@ -206,7 +216,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   const [saved,setSaved] = useState(true);
 
   useEffect(() => {
-    if(!ready)return;
+    if(!ready || cadDeleted(path))return;
     try { localStorage.setItem(path,serialize(history)); setSaved(true); }
     catch { setSaved(false); }
   }, [history,path,ready]);

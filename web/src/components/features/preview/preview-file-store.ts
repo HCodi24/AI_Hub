@@ -50,6 +50,7 @@ export function previewStoreFor(id: string | null) {
   const store = createStore<PreviewState>((set) => ({
     ...initial,
     openFile: (file) => set((state) => {
+      if (file.project && cadDeleted(file.path)) return state;
       const existing = state.files.find(item => item.path === file.path || item.sourcePath === file.path);
       return { files: existing ? state.files : [...state.files, file], active: existing?.path ?? file.path, open: true };
     }),
@@ -76,6 +77,58 @@ export function previewStoreFor(id: string | null) {
 }
 
 export const cadDraftPath=(id:string,token:string)=>"mscad:v1:"+id+":"+token;
+export const thumbKey = (path:string) => "mscad-thumb-z:" + path;
+const deletedPrefix = "mscad-deleted:";
+const deletedPaths = new Set<string>();
+const deletionListeners = new Set<(path:string)=>void>();
+
+export function cadDeleted(path:string) {
+  if (deletedPaths.has(path)) return true;
+  try { return localStorage.getItem(deletedPrefix + path) === "1"; }
+  catch { return false; }
+}
+
+export function onCadDeleted(listener:(path:string)=>void) {
+  deletionListeners.add(listener);
+  return () => { deletionListeners.delete(listener); };
+}
+
+function closeDeletedDrawing(path:string) {
+  deletedPaths.add(path);
+  for (const [id, store] of stores) {
+    store.getState().closeFile(path);
+    // Retain only the mapping so an edit reply cannot replay as a separate drawing.
+    const turns = { ...store.getState().turns };
+    let changed = false;
+    for (const [token, turn] of Object.entries(turns)) {
+      if (turn.path === path) { turns[token] = { path }; changed = true; }
+    }
+    const token = path.split(":")[3];
+    if (id && token && path === cadDraftPath(id, token)) {
+      turns[token] = { path };
+      changed = true;
+    }
+    if (changed) store.setState({ turns });
+  }
+  for (const listener of deletionListeners) listener(path);
+}
+
+export function forgetCadDrawing(path:string) {
+  if (!path.startsWith("mscad:v1:")) throw Error("Đường dẫn bản vẽ không hợp lệ.");
+  try {
+    localStorage.removeItem(thumbKey(path));
+    localStorage.removeItem("mscad-thumb:" + path);
+    localStorage.removeItem(path);
+    localStorage.setItem(deletedPrefix + path, "1");
+  } finally {
+    closeDeletedDrawing(path);
+  }
+}
+
+if (typeof window !== "undefined") window.addEventListener?.("storage", event => {
+  if (event.key?.startsWith(deletedPrefix + "mscad:v1:") && event.newValue === "1")
+    closeDeletedDrawing(event.key.slice(deletedPrefix.length));
+});
 
 // Imported files need a private draft key for CAD sessions and autosave.
 export function importCadTab(id: string | null, sourcePath: string, project: History) {
@@ -110,6 +163,7 @@ export function takeTab(id:string|null,from:string){
 }
 
 export function recordCadTurn(id:string|null,token:string,turn:CadTurn){
+  if(cadDeleted(turn.path))return;
   previewStoreFor(id).setState(state=>({turns:{...state.turns,[token]:{...state.turns[token],...turn}}}));
 }
 

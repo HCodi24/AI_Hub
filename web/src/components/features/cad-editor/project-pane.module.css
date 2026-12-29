@@ -24,9 +24,42 @@ details.outline > summary { display: list-item; padding: 8px 10px; cursor: point
 .outline button { display: flex; align-items: center; gap: 8px; min-height: 32px; width: 100%; padding: 4px 8px; color: inherit; background: transparent; border: none; border-radius: 8px; cursor: pointer; text-align: left; font: inherit; }
 .outline button:hover, .outline button:focus-visible { background: var(--border); }
 .outline small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
-section.gallery { width: auto; flex: 1; min-height: 0; overflow: auto; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
-.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
-.top h2 { margin: 0 auto 0 0; }
+.gallery {
+  container: mscad-gallery / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(12px, 3cqi, 22px);
+  background: var(--bg);
+}
+.gallery > p, .card > span { font-size: var(--font-13); color: var(--muted); }
+.gallery > p { margin: var(--space-4) 0; }
+.gallery > [role="alert"] { color: var(--danger); }
+.top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  font-size: var(--font-14);
+}
+.top h2 { margin: 0; font-size: var(--font-18); }
+.spaceMode, .galleryActions { display: flex; align-items: center; gap: var(--space-2); }
+.spaceMode { min-width: 0; justify-content: flex-end; color: var(--muted); }
+.spaceMode select { min-width: 0; height: 40px; padding-block: 0; color: var(--text); }
+.galleryActions button { white-space: nowrap; }
+@container mscad-gallery (max-width: 700px) {
+  .top { grid-template-columns: auto minmax(0, 1fr); }
+  .galleryActions { grid-column: 1 / -1; }
+  .galleryActions button { flex: 1 0 auto; }
+}
+@container mscad-gallery (max-width: 420px) {
+  .top { grid-template-columns: minmax(0, 1fr); }
+  .spaceMode select { flex: 1; }
+  .galleryActions button { padding-inline: var(--space-2); font-size: var(--font-13); }
+}
+@container mscad-gallery (max-width: 300px) {
+  .galleryActions svg { display: none; }
+}
 .cards { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; padding: 0; list-style: none; }
 .cards li { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .card { flex: 1; display: grid; align-content: start; justify-items: center; gap: 6px; padding: 8px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; overflow-wrap: anywhere; }

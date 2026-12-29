@@ -44,13 +44,40 @@ pub(crate) struct Stroke {
 
 impl Sketch {
     pub fn valid(&self) -> bool {
+        self.validate().is_ok()
+    }
+
+    // Stroke indices refer to the original sketch, before filtering or expanding grids.
+    pub(crate) fn validate(&self) -> Result<(), (&'static str, usize)> {
         let plane = &self.plane;
         let [x, y, z] = plane.normal;
-        plane.origin.iter().all(|n| n.abs() <= 1e7)
-            && (x.hypot(y).hypot(z) - 1.).abs() < 1e-5
-            && self.strokes.len() <= 1000
-            && self.strokes.iter().all(Stroke::valid)
-            && solver::satisfied(&self.strokes, &self.constraints)
+        if !plane.origin.iter().all(|n| n.abs() <= 1e7)
+            || !((x.hypot(y).hypot(z) - 1.).abs() < 1e-5)
+        {
+            return Err(("INVALID_PLANE", 0));
+        }
+        if self.strokes.len() > 1000 {
+            return Err(("INVALID_SKETCH", 0));
+        }
+        for (i, s) in self.strokes.iter().enumerate() {
+            if !s.valid() {
+                let degenerate = s.a == s.b
+                    || (s.kind == Kind::Rect && (s.a[0] == s.b[0] || s.a[1] == s.b[1]))
+                    || (s.kind == Kind::Arc && s.sweep == 0.);
+                return Err((
+                    if degenerate {
+                        "ZERO_LENGTH"
+                    } else {
+                        "INVALID_STROKE"
+                    },
+                    i + 1,
+                ));
+            }
+        }
+        if !solver::satisfied(&self.strokes, &self.constraints) {
+            return Err(("INVALID_CONSTRAINTS", 0));
+        }
+        Ok(())
     }
 }
 impl Stroke {

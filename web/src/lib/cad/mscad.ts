@@ -142,26 +142,90 @@ export function assemblyTransform(part:Part,parts:Part[],sketches:Sketch[]=[]){
   const mat=world(part).multiply(frame(part).invert());
   return [...new Vector3().setFromMatrixPosition(mat).toArray(),...new Quaternion().setFromRotationMatrix(mat).normalize().toArray()];
 }
+const failureReasons = {
+  INVALID_PLANE: "Kiểm tra gốc mặt phẳng và vectơ pháp tuyến đơn vị của Sketch.",
+  INVALID_SKETCH: "Sketch phải có từ 1 đến 1.000 nét dựng sau khi nhân bản.",
+  INVALID_STROKE: "Thông số nét vẽ không hợp lệ.",
+  INVALID_CONSTRAINTS: "Sketch chưa thỏa mãn các ràng buộc.",
+  INVALID_OPERATION: "Kiểm tra loại và thứ tự thao tác dựng hình.",
+  INVALID_VALUE: "Thông số dựng hình nằm ngoài phạm vi cho phép.",
+  INVALID_RADIUS: "Kích thước bo hoặc vát phải từ 0,001 đến 1.000.000 mm.",
+  INVALID_EDGE_SELECTION: "Tổ hợp mặt chọn cạnh bo hoặc vát không hợp lệ.",
+  NO_MATCHING_EDGE: "Không tìm thấy cạnh phù hợp để bo hoặc vát.",
+  FILLET_FAILED: "Không bo được cạnh đã chọn. Kiểm tra bán kính và vùng lân cận.",
+  CHAMFER_FAILED: "Không vát được cạnh đã chọn. Kiểm tra kích thước vát.",
+  ZERO_LENGTH: "Biên dạng có cạnh dài bằng 0 hoặc quá ngắn để dựng.",
+  DUPLICATE_EDGE: "Nét vẽ trùng với một cạnh đã có.",
+  SELF_INTERSECTION: "Đường biên tự cắt.",
+  INVALID_SUPPORT: "Mất liên kết mặt cuối. Chọn Sketch song song với mặt đùn hoặc chuyển về mặt phẳng cố định.",
+  MISSING_SKETCH: "Thiếu Sketch tham chiếu.",
+  DISCONNECTED_STROKE: "Nét vẽ không nối với đường biên đang dựng.",
+  OPEN_PROFILE: "Đường biên chưa khép kín.",
+  CONTOURS_TOUCH: "Các đường biên chạm hoặc cắt nhau.",
+  INVALID_FACE: "Không tạo được mặt hợp lệ từ đường biên.",
+  INVALID_HOLES: "Mặt có lỗ không hợp lệ.",
+  EXTRUDE_FAILED: "Không đùn được biên dạng. Chưa xác định được nguyên nhân cụ thể.",
+  CUT_NO_EFFECT: "Có vùng cắt không loại bỏ vật liệu. Kiểm tra vị trí và hướng cắt.",
+  INVALID_SOLID: "Kết quả không tạo thành khối đặc hợp lệ.",
+  STEP_EXPORT_FAILED: "Không ghi được dữ liệu STEP.",
+  MESH_FAILED: "Không chia lưới được khối.",
+  UNKNOWN: "Chưa xác định được nguyên nhân.",
+};
+const locationIndex=z.number().int().min(0).max(1000).default(0);
+const nativeFailure=z.object({
+  source:z.enum(["validation","native"]).default("native"),
+  code:z.string(), step:locationIndex, sketch:z.number().int().min(0).max(2).default(0),
+  stroke:locationIndex, contour:locationIndex, other:locationIndex,
+});
+
+function geometryError(part:Part, sketches:Sketch[], step:number, code:keyof typeof failureReasons,
+  source:"reference"|"native"|"validation", location?:Partial<z.infer<typeof nativeFailure>>) {
+  const feature=part.features?.[step-1];
+  const sketchId=location?.sketch===2?feature?.second:feature?.sketch;
+  const sketch=sketches.find(s=>s.id===sketchId);
+  // The kernel skips construction strokes and expands grids in row-major order.
+  let stroke, instance;
+  let index=location?.stroke??0;
+  if(source==="validation" && index)stroke=index;
+  else if(sketch && index) {
+    for(const [i,s] of sketch.strokes.entries()) {
+      if(s.construction)continue;
+      const count=s.grid?s.grid[0]*s.grid[1]:1;
+      if(index<=count){stroke=i+1;instance=s.grid?index:undefined;break;}
+      index-=count;
+    }
+  }
+  const contours=location?.contour?[location.contour,...(location.other?[location.other]:[])]:undefined;
+  const diagnostic={code,source,partId:part.id,part:part.name,step:step||undefined,
+    operation:feature?.kind,sketchId,sketch:sketch?.name,stroke,instance,contours};
+  const where=[part.name,step && "bước "+step+(feature?" ("+feature.kind+")":""),
+    sketch?.name,stroke && "nét "+stroke,instance && "bản sao "+instance,
+    contours && "biên "+contours.join(" và ")].filter(Boolean).join(" · ");
+  const service=code==="STEP_EXPORT_FAILED" || code==="MESH_FAILED";
+  return Object.assign(Error("Không dựng được "+where+". "+failureReasons[code]+" ["+code+"]",
+    service?{cause:"service"}:undefined),{diagnostic});
+}
+
 export function solidRequest(part: Part, sketches: Sketch[]=[],parts:Part[]=[part]) {
   const root=part.features?.[0];
-  for(const f of part.features??[]) {
+  for(const [i,f] of (part.features??[]).entries()) {
     if(!f.support || f.support==="fixed") continue;
     const normal=(id?:string)=>sketches.find(s=>s.id===id)?.plane.normal;
     const a=normal(root?.sketch), b=normal(f.sketch);
     if(root?.kind!=="extrude" || !a || !b || !["cut","fuse","common"].includes(f.kind) ||
       (f.support==="through" && f.kind!=="cut") ||
       Math.abs(Math.abs(a.reduce((sum,v,i)=>sum+v*b[i],0))-1)>1e-8)
-      throw Error("Mất liên kết mặt cuối của "+part.name+". Chọn Sketch song song với mặt đùn hoặc chuyển về mặt phẳng cố định.");
+      throw geometryError(part,sketches,i+1,"INVALID_SUPPORT","reference");
   }
-  const resolve=(id?:string)=>{
+  const resolve=(id:string|undefined,step:number,second=false)=>{
     if(!id) return undefined;
     const sketch=sketches.find(s=>s.id===id);
-    if(!sketch) throw Error("Thiếu Sketch tham chiếu của " + part.name);
+    if(!sketch) throw geometryError(part,sketches,step,"MISSING_SKETCH","reference",{sketch:second?2:1});
     return {plane:sketch.plane,strokes:sketch.strokes,constraints:sketch.constraints};
   };
   return JSON.stringify({shape:part.shape,placement:{xyz:part.xyz,yaw:part.yaw},
     transform:part.mount?assemblyTransform(part,parts,sketches):undefined,
-    features:part.features?.map(f=>({...f,sketch:resolve(f.sketch),second:resolve(f.second)}))});
+    features:part.features?.map((f,i)=>({...f,sketch:resolve(f.sketch,i+1),second:resolve(f.second,i+1,true)}))});
 }
 export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketch[]=[],parts:Part[]=[part]): Promise<Solid> {
   const body=solidRequest(part,sketches,parts);
@@ -171,9 +235,12 @@ export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketc
     body,
   });
   if(response.status===422){
-    const step=Number(response.headers.get("x-failed-feature"));
-    const failed=Number.isInteger(step) && part.features?.[step-1];
-    if(failed)throw Error("Không dựng được "+part.name+" · bước "+step+" ("+failed.kind+").");
+    const parsed=nativeFailure.safeParse(await response.json().catch(()=>null));
+    const location=parsed.data;
+    const step=location?.step || Number(response.headers.get("x-failed-feature"));
+    const code=location && Object.hasOwn(failureReasons,location.code)
+      ? location.code as keyof typeof failureReasons : "UNKNOWN";
+    throw geometryError(part,sketches,Number.isInteger(step) && step>0?step:0,code,location?.source??"native",location);
   }
   if (!response.ok) throw Error([404,405,501].includes(response.status) ? "Cần backend MutiS có OCCT Native." :
     response.status===400 ? "Kiểm tra thông số, thứ tự lệnh và phiên bản backend." :

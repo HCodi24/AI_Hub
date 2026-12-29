@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import type { ChatMessage } from "@/schema/chat.schema";
@@ -107,15 +107,17 @@ function StatusBadge({ status }: { status: FileEntry["status"] }) {
   return <span className={styles.status} data-status={value} title={chatText.fileStatus[value]}>{chatText.fileStatus[value]}</span>;
 }
 
-export function DiffPanel({ files, diff, sections, onClose, returnFocus }: {
+export function DiffPanel({ files, diff, sections, onClose, returnFocus, targetPath }: {
   files: FileEntry[];
   diff: string;
   sections: DiffSection[];
   onClose: () => void;
   returnFocus: HTMLElement | null;
+  targetPath?: string;
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const targetRef = useRef<HTMLElement>(null);
   const { entries, extras } = useMemo(() => {
     const used = new Set<number>();
     const list = files.map((file) => {
@@ -127,12 +129,13 @@ export function DiffPanel({ files, diff, sections, onClose, returnFocus }: {
     return { entries: list, extras: sections.filter((_, position) => !used.has(position)) };
   }, [files, sections]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = panelRef.current;
     const focusables = () => Array.from(node?.querySelectorAll<HTMLElement>('button, [href], summary, input, select, textarea, [tabindex]:not([tabindex="-1"])') ?? [])
       .filter((element) => !element.hasAttribute("disabled") && element.getClientRects().length > 0);
-    const first = focusables()[0];
-    if (first) first.focus(); else node?.focus();
+    const target = targetRef.current;
+    (target ?? focusables()[0] ?? node)?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -166,7 +169,7 @@ export function DiffPanel({ files, diff, sections, onClose, returnFocus }: {
         if (!closeActivePanel && returnFocus && document.contains(returnFocus)) returnFocus.focus();
       });
     };
-  }, [onClose, returnFocus]);
+  }, [onClose, returnFocus, targetPath]);
 
   return createPortal(<div className={styles.layer}>
       <div className={styles.backdrop} aria-hidden="true" onClick={onClose} />
@@ -178,7 +181,7 @@ export function DiffPanel({ files, diff, sections, onClose, returnFocus }: {
         <div className={styles.body}>
           {diff.trim() !== "" && sections.length === 0 && <pre className={styles.raw} aria-label={chatText.rawDiff}>{diff}</pre>}
           {entries.map(({ file, section }) => <details key={file.path} className={styles.file} open>
-            <summary>
+            <summary ref={file.path === targetPath ? targetRef : undefined}>
               <StatusBadge status={file.status} />
               <span className={styles.filePath}>{file.path}</span>
               <span className={styles.counts}><span className={styles.added}>+{file.added}</span><span className={styles.removed}>−{file.removed}</span></span>

@@ -147,11 +147,15 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    #[cfg(feature = "native-step")]
     fn program(self) -> Result<Vec<f64>, StatusCode> {
-        let mut p = mutis_cad::features::program(self.shape, self.placement, &self.features)
-            .ok_or(StatusCode::BAD_REQUEST)?;
+        self.checked_program().map_err(|_| StatusCode::BAD_REQUEST)
+    }
+
+    fn checked_program(self) -> Result<Vec<f64>, mutis_cad::features::ProgramError> {
+        let mut p = mutis_cad::features::checked_program(self.shape, self.placement, &self.features)?;
         mutis_cad::assembly::append_transform(&mut p, self.transform)
-            .ok_or(StatusCode::BAD_REQUEST)?;
+            .ok_or_else(mutis_cad::features::ProgramError::default)?;
         Ok(p)
     }
 }
@@ -188,16 +192,54 @@ pub(crate) async fn overlap(
 
 type Output = (Vec<u8>, usize, [f64; 7]);
 
+// Matches native/modeling/features.hxx. Zero means the location is unknown.
+#[repr(C)]
+#[derive(Debug, Default, serde::Serialize)]
+struct FailureLocation {
+    step: usize,
+    sketch: usize,
+    stroke: usize,
+    contour: usize,
+    other: usize,
+}
+
+#[derive(Debug, Default, serde::Serialize)]
+struct BuildFailure {
+    code: &'static str,
+    #[serde(flatten)]
+    location: FailureLocation,
+}
+
 pub(crate) async fn create(
     axum::Json(req): axum::Json<Request>,
 ) -> Result<impl axum::response::IntoResponse, StatusCode> {
-    let p = req.program()?;
     use axum::response::IntoResponse;
+    let p = match req.checked_program() {
+        Ok(p) => p,
+        Err(e) if e.step == 0 => return Err(StatusCode::BAD_REQUEST),
+        Err(e) => {
+            let detail = serde_json::json!({
+                "source":"validation", "code":e.code, "step":e.step,
+                "sketch":e.sketch, "stroke":e.stroke
+            });
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY,
+                [("x-failed-feature", e.step.to_string())], axum::Json(detail)).into_response());
+        }
+    };
     let (data, size, metrics) = match run(p).await {
         Ok(output) => output,
-        Err((status, 0)) => return Err(status),
-        Err((status, step)) => {
-            return Ok((status, [("x-failed-feature", step.to_string())]).into_response());
+        Err((status, failure)) => {
+            if status != StatusCode::UNPROCESSABLE_ENTITY {
+                return Err(status);
+            }
+            let step = failure.location.step;
+            let mut response = (status, axum::Json(failure)).into_response();
+            if step > 0 {
+                response
+                    .headers_mut()
+                    .insert("x-failed-feature", step.into());
+            }
+            return Ok(response);
         }
     };
     Ok((
@@ -211,36 +253,36 @@ pub(crate) async fn create(
 }
 
 #[cfg(not(feature = "native-step"))]
-async fn run(_: Vec<f64>) -> Result<Output, (StatusCode, usize)> {
-    Err((StatusCode::NOT_IMPLEMENTED, 0))
+async fn run(_: Vec<f64>) -> Result<Output, (StatusCode, BuildFailure)> {
+    Err((StatusCode::NOT_IMPLEMENTED, BuildFailure::default()))
 }
 
 #[cfg(feature = "native-step")]
-async fn run(p: Vec<f64>) -> Result<Output, (StatusCode, usize)> {
+async fn run(p: Vec<f64>) -> Result<Output, (StatusCode, BuildFailure)> {
     let permit = SLOT
         .acquire()
         .await
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, 0))?;
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, BuildFailure::default()))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        build(p).map_err(|step| (StatusCode::UNPROCESSABLE_ENTITY, step))
+        build(p).map_err(|failure| (StatusCode::UNPROCESSABLE_ENTITY, failure))
     })
     .await
-    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, 0))?
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, BuildFailure::default()))?
 }
 
 #[cfg(feature = "native-step")]
-fn build(p: Vec<f64>) -> Result<Output, usize> {
+fn build(p: Vec<f64>) -> Result<Output, BuildFailure> {
     use std::ffi::c_void;
     unsafe extern "C" {
         fn mutis_primitive(
             params: *const f64,
             count: usize,
             metrics: *mut f64,
-            failed: *mut usize,
+            failed: *mut FailureLocation,
             ctx: *mut c_void,
             send: unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize),
-        ) -> bool;
+        ) -> *const std::ffi::c_char;
     }
     unsafe extern "C" fn collect(
         ctx: *mut c_void,
@@ -257,21 +299,28 @@ fn build(p: Vec<f64>) -> Result<Output, usize> {
             out.0.extend_from_slice(std::slice::from_raw_parts(mesh, m));
         }
     }
-    let mut failed = 0;
+    let mut location = FailureLocation::default();
     let mut metrics = [0.; 7];
     let mut out = (Vec::<u8>::new(), 0usize);
     // Length-delimited feature program, seven outputs. No pointers escape the call.
-    let ok = unsafe {
+    let error = unsafe {
         mutis_primitive(
             p.as_ptr(),
             p.len(),
             metrics.as_mut_ptr(),
-            &mut failed,
+            &mut location,
             std::ptr::from_mut(&mut out).cast(),
             collect,
         )
     };
-    ok.then_some((out.0, out.1, metrics)).ok_or(failed)
+    if error.is_null() {
+        return Ok((out.0, out.1, metrics));
+    }
+    // mutis_primitive only returns pointers to static, NUL-terminated literals.
+    let code = unsafe { std::ffi::CStr::from_ptr(error) }
+        .to_str()
+        .unwrap_or("UNKNOWN");
+    Err(BuildFailure { code, location })
 }
 
 #[cfg(all(test, feature = "native-step"))]
@@ -366,6 +415,182 @@ async fn a_thin_round_on_a_large_ring_meshes_without_folds() {
         }
     }
     assert_eq!(folded, 0);
+}
+
+#[tokio::test]
+async fn primitive_rejects_bad_inputs_before_occt() {
+    use axum::response::IntoResponse;
+    use serde_json::{json, Value};
+    let sketch = json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},
+        "strokes":[{"kind":"rect","a":[0,0],"b":[10,10],"sides":6,"width":1,"sweep":90}]});
+    let base = json!({"kind":"extrude","value":5,"sketch":sketch});
+    let mut side = sketch.clone();
+    side["plane"]["normal"] = json!([0,1,0]);
+    let mut bad_plane = base.clone();
+    bad_plane["sketch"]["plane"]["normal"] = json!([0,0,0]);
+    let mut flat = base.clone();
+    flat["sketch"]["strokes"][0]["b"] = json!([0,10]);
+    let mut line = flat.clone();
+    line["sketch"]["strokes"][0]["kind"] = json!("line");
+    line["sketch"]["strokes"][0]["b"] = json!([0,0]);
+    for (features, code, step, stroke) in [
+        (json!([bad_plane]), "INVALID_PLANE", 1, 0),
+        (json!([flat]), "ZERO_LENGTH", 1, 1),
+        (json!([line]), "ZERO_LENGTH", 1, 1),
+        (json!([{"kind":"extrude","value":5}]), "MISSING_SKETCH", 1, 0),
+        (json!([{"kind":"extrude","value":0,"sketch":sketch}]), "INVALID_VALUE", 1, 0),
+        (json!([base,base]), "INVALID_OPERATION", 2, 0),
+        (json!([base,{"kind":"cut","value":5,"support":"end","sketch":side}]), "INVALID_SUPPORT", 2, 0),
+        (json!([base,{"kind":"fuse","value":5,"support":"through","sketch":sketch}]), "INVALID_SUPPORT", 2, 0),
+        (json!([base,{"kind":"fillet","value":0}]), "INVALID_RADIUS", 2, 0),
+        (json!([base,{"kind":"fillet","value":1,"edges":["xmin","xmax"]}]), "INVALID_EDGE_SELECTION", 2, 0),
+    ] {
+        let req = serde_json::from_value(json!({"features":features})).unwrap();
+        let response = create(axum::Json(req)).await.unwrap().into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.headers()["x-failed-feature"], step.to_string());
+        let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let detail: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(detail["source"], "validation");
+        assert_eq!(detail["code"], code);
+        assert_eq!(detail["stroke"], stroke);
+    }
+}
+
+#[cfg(all(test, feature = "native-step"))]
+#[tokio::test]
+async fn preflight_checks_contours_and_edge_targets() {
+    use serde_json::{json, Value};
+    let stroke = |kind: &str, a: [i32;2], b: [i32;2]| {
+        json!({"kind":kind,"a":a,"b":b,"sides":6,"width":1,"sweep":180})
+    };
+    let line = |a,b| stroke("line",a,b);
+    let sketch = |strokes: Value| json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},"strokes":strokes});
+    let extrude = |strokes: Value| json!({"kind":"extrude","value":5,"sketch":sketch(strokes)});
+    let plate = extrude(json!([stroke("rect",[0,0],[20,20])]));
+    let pair = extrude(json!([stroke("rect",[0,0],[20,20]),stroke("rect",[40,0],[60,20])]));
+    let circle = stroke("circle",[5,5],[7,5]);
+    let disk = extrude(json!([circle]));
+    let arc = stroke("arc",[0,0],[10,0]);
+    let arch = |y| extrude(json!([arc,line([-10,0],[-5,y]),line([-5,y],[5,y]),line([5,y],[10,0])]));
+    let cut = |x| json!({"kind":"cut","value":5,"support":"fixed",
+        "sketch":sketch(json!([circle,stroke("circle",[x,5],[x+2,5])]))});
+    let edge = json!({"kind":"fillet","value":1,"edges":["xmin","ymin"]});
+    async fn check(features: Value) -> Result<(), &'static str> {
+        let req: Request = serde_json::from_value(json!({"features":features})).unwrap();
+        run(req.program().unwrap()).await.map(|_| ()).map_err(|(_,e)|e.code)
+    }
+    for (features, code) in [
+        (json!([extrude(json!([line([0,0],[5,0]),line([5,0],[0,0])]))]), "DUPLICATE_EDGE"),
+        (json!([extrude(json!([line([0,0],[10,10]),line([10,10],[0,10]),line([0,10],[10,0]),line([10,0],[0,0])]))]), "SELF_INTERSECTION"),
+        (json!([arch(9)]), "SELF_INTERSECTION"),
+        (json!([plate,cut(40)]), "CUT_NO_EFFECT"),
+        (json!([pair,cut(30)]), "CUT_NO_EFFECT"),
+        (json!([disk,edge]), "NO_MATCHING_EDGE"),
+        (json!([extrude(json!([stroke("rect",[0,0],[20,20]),stroke("circle",[2,5],[4,5])]))]), "CONTOURS_TOUCH"),
+    ] {
+        assert_eq!(check(features.clone()).await, Err(code), "{features}");
+    }
+    for features in [
+        json!([arch(3)]),
+        json!([plate,cut(14)]),
+        json!([pair,cut(50)]),
+        json!([plate,edge]),
+        json!([extrude(json!([stroke("rect",[0,0],[20,20]),stroke("circle",[3,5],[5,5])]))]),
+        json!([extrude(json!([circle,stroke("circle",[40,5],[42,5])]))]),
+    ] {
+        assert_eq!(check(features.clone()).await, Ok(()), "{features}");
+    }
+}
+
+#[cfg(all(test, feature = "native-step"))]
+#[tokio::test]
+async fn primitive_reports_native_diagnostics() {
+    use axum::response::IntoResponse;
+    use serde_json::{json, Value};
+    let sketch =
+        |strokes: Value| json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},"strokes":strokes});
+    let stroke = |kind: &str, x: i32| json!({"kind":kind,"a":[x,0],"b":[x+10,10],"sides":6,"width":1,"sweep":90});
+    let rect = stroke("rect", 0);
+    let line = stroke("line", 0);
+    let extrude = |strokes: Value| json!({"kind":"extrude","value":5,"sketch":sketch(strokes)});
+    let request =
+        |features: Value| serde_json::from_value::<Request>(json!({"features":features})).unwrap();
+    let base = extrude(json!([rect]));
+    let far = sketch(json!([stroke("rect", 20)]));
+    let mut open = base.clone();
+    open["kind"] = json!("loft");
+    open["second"] = sketch(json!([line]));
+    for (features, code, step, sketch, stroke, contour, other) in [
+        (
+            json!([extrude(json!([line]))]),
+            "OPEN_PROFILE",
+            1,
+            1,
+            0,
+            1,
+            0,
+        ),
+        (
+            json!([extrude(json!([line, stroke("line", 20)]))]),
+            "DISCONNECTED_STROKE",
+            1,
+            1,
+            2,
+            1,
+            0,
+        ),
+        (
+            json!([extrude(json!([rect, stroke("rect", 10)]))]),
+            "CONTOURS_TOUCH",
+            1,
+            1,
+            0,
+            2,
+            1,
+        ),
+        (json!([open]), "OPEN_PROFILE", 1, 2, 0, 0, 0),
+        (
+            json!([base,{"kind":"common","value":5,"sketch":far}]),
+            "INVALID_SOLID",
+            2,
+            1,
+            0,
+            0,
+            0,
+        ),
+        (
+            json!([base,{"kind":"cut","value":5,"sketch":far}]),
+            "CUT_NO_EFFECT",
+            2,
+            1,
+            0,
+            0,
+            0,
+        ),
+    ] {
+        let response = create(axum::Json(request(features)))
+            .await
+            .unwrap()
+            .into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.headers()["x-failed-feature"], step.to_string());
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({
+                "code":code, "step":step, "sketch":sketch, "stroke":stroke, "contour":contour, "other":other
+            })
+        );
+    }
+    // Exercise the native guard without relaxing the public API's minimum length.
+    let mut p = request(json!([base])).program().unwrap();
+    p[9] = 0.;
+    let (status, failure) = run(p).await.unwrap_err();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(failure.code, "EXTRUDE_FAILED");
 }
 
 #[cfg(all(test, feature = "native-step"))]
@@ -505,13 +730,13 @@ async fn feature_geometry() {
             build(mutis_cad::features::program(req.shape, req.placement, &req.features).unwrap());
         if expected == 0. {
             assert_eq!(
-                result.unwrap_err(),
+                result.unwrap_err().location.step,
                 if name == "open" { 1 } else { 2 },
                 "{name}"
             );
             continue;
         }
-        let (data, n, m) = result.unwrap_or_else(|step| panic!("{name} failed at {step}"));
+        let (data, n, m) = result.unwrap_or_else(|error| panic!("{name} failed: {error:?}"));
         eprintln!("measured {name} {m:?}");
         if name == "curvedrod" {
             assert!(m[3] > 20. && m[6] > 8000.);

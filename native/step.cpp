@@ -131,7 +131,7 @@ bool meshCadShape(TopoDS_Shape& shape, const ImportParams& params) {
 }
 
 // All shapes and streams are scoped to the call. Rust copies both buffers synchronously.
-static bool makePart(const double* p,size_t count,TopoDS_Shape& shape,size_t* failed=nullptr) {
+static bool makePart(const double* p,size_t count,TopoDS_Shape& shape,BuildFailure& failure) {
         if (count < 8) return false;
         gp_Ax2 axes(gp_Pnt(p[4],p[5],p[6]), gp::DZ(), gp_Dir(cos(p[7]),sin(p[7]),0));
         switch (int(p[0])) {
@@ -142,15 +142,16 @@ static bool makePart(const double* p,size_t count,TopoDS_Shape& shape,size_t* fa
             case 3: shape = BRepPrimAPI_MakeCone(axes,p[1],0,p[2]).Shape(); break;
             default: return false;
         }
-        if (!applyFeatures(shape,p+8,p+count,failed) || shape.IsNull()) return false;
+        if (!applyFeatures(shape,p+8,p+count,failure) || shape.IsNull()) return false;
         // applyFeatures checks after every step: a second pass doubles the time of a perforated part.
-        if (p+8==p+count && !BRepCheck_Analyzer(shape).IsValid()) return false;
+        if (p+8==p+count && !BRepCheck_Analyzer(shape).IsValid()) return failure.fail("INVALID_SOLID");
         return true;
 }
 extern "C" double mutis_overlap(const double* a,size_t na,const double* b,size_t nb) noexcept {
     try {
         TopoDS_Shape left,right;
-        if(!makePart(a,na,left) || !makePart(b,nb,right)) return -1;
+        BuildFailure failure;
+        if(!makePart(a,na,left,failure) || !makePart(b,nb,right,failure)) return -1;
         BRepAlgoAPI_Common common(left,right);
         if(!common.IsDone()) return -1;
         GProp_GProps props;
@@ -158,23 +159,28 @@ extern "C" double mutis_overlap(const double* a,size_t na,const double* b,size_t
         return std::abs(props.Mass());
     } catch (...) {return -1;}
 }
-extern "C" bool mutis_primitive(const double* p, size_t count, double* metrics, size_t* failed, void* ctx,
+// Null on success. Only static diagnostic codes cross the ABI, never exception text.
+extern "C" const char* mutis_primitive(const double* p, size_t count, double* metrics, FailureLocation* location, void* ctx,
     void (*send)(void*, const char*, size_t, const uint8_t*, size_t)) noexcept {
+    BuildFailure failure;
     try {
         TopoDS_Shape shape;
-        if(!makePart(p,count,shape,failed)) return false;
+        if(!makePart(p,count,shape,failure)) {
+            *location=failure;
+            return failure.code;
+        }
         Bnd_Box bounds;
         BRepBndLib::AddOptimal(shape,bounds,false,false);
         bounds.Get(metrics[0],metrics[1],metrics[2],metrics[3],metrics[4],metrics[5]);
         GProp_GProps props;
         BRepGProp::VolumeProperties(shape,props);
         metrics[6] = props.Mass();
-        if (!(metrics[6]>0) || !std::isfinite(metrics[6])) return false;
+        if (!(metrics[6]>0) || !std::isfinite(metrics[6])) return "INVALID_SOLID";
         STEPControl_Writer writer;
         std::ostringstream stream;
         if (writer.Transfer(shape,STEPControl_AsIs) != IFSelect_RetDone ||
-            writer.WriteStream(stream) != IFSelect_RetDone) return false;
-        if (!meshCadShape(shape, ImportParams{})) return false;
+            writer.WriteStream(stream) != IFSelect_RetDone) return "STEP_EXPORT_FAILED";
+        if (!meshCadShape(shape, ImportParams{})) return "MESH_FAILED";
         Output out;
         out.word(1); out.text("MutiS"); out.word(1); out.text("Solid"); out.word(0);
         for (TopExp_Explorer it(shape,TopAbs_FACE); it.More(); it.Next())
@@ -182,6 +188,10 @@ extern "C" bool mutis_primitive(const double* p, size_t count, double* metrics, 
         out.word(0); out.word(0); out.word(0);
         const auto step = stream.str();
         send(ctx,step.data(),step.size(),out.bytes.data(),out.bytes.size());
-        return true;
-    } catch (...) { return false; }
+        return nullptr;
+    } catch (const ProfileError& error) {
+        failure.code=error.code;
+    } catch (...) { /* Preserve the active step, even for unclassified OCCT failures. */ }
+    *location=failure;
+    return failure.code;
 }

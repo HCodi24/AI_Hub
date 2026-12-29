@@ -1,4 +1,5 @@
 import { chatApi } from "@/apis/chat.api";
+import { forgetCadDrawing } from "../preview/preview-file-store";
 import { cadToken, legacyProposal, replayCad } from "@/lib/cad/ai-cad";
 import { compileProgram } from "@/lib/cad/cad-program";
 import { GeometryCache, decodeParts } from "@/lib/cad/geometry-cache";
@@ -15,6 +16,10 @@ async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | 
     method: "POST", headers: { "Content-Type": "application/json" }, signal,
     body: JSON.stringify({ chat, project, op: "open", history }),
   });
+  if (response.status === 410) {
+    forgetCadDrawing(path);
+    return;
+  }
   const pending = response.ok ? (await response.json()).pending : undefined;
   if (pending) return projectSchema.parse(pending.doc);
   if (!chat) return;

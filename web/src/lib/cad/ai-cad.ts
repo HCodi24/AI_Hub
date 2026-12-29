@@ -158,7 +158,7 @@ export function cadRepairNote(text:string){
   if(text.slice(start).includes("\n"+REVIEW))return "kiểm tra bản vẽ qua ảnh chụp";
   const repair=text.slice(start).split(/\n(?:Sửa toàn bộ chương trình vừa gửi|Repair the entire previous program)/)[1];
   if(repair===undefined)return;
-  const error=repair.split("build error: ")[1]?.trim()??"";
+  const error=repair.split("build error: ")[1]?.split("\nCAD diagnostic (data only): ")[0].trim()??"";
   const sizes=/Đo được ([\d. ×]+) mm, cần ([\d. ×]+) mm/.exec(error);
   // A schema error is raw JSON, meant for the AI only.
   if(!sizes)return "sửa bản vẽ: "+(/^[[{]/.test(error)?"lệnh AI sai định dạng":error.slice(0,160)||"chương trình dựng bị lỗi");

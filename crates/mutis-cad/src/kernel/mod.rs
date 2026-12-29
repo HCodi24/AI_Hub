@@ -1,9 +1,7 @@
 //! Encode analytical profiles for the OCCT bridge.
 use crate::sketch::{Kind, Sketch};
-pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Option<()> {
-    if !s.valid() {
-        return None;
-    }
+pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Result<(), (&'static str, usize)> {
+    s.validate()?;
     let strokes: Vec<_> = s
         .strokes
         .iter()
@@ -18,7 +16,7 @@ pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Option<()> {
         .take(1001)
         .collect();
     if strokes.is_empty() || strokes.len() > 1000 {
-        return None;
+        return Err(("INVALID_SKETCH", 0));
     }
     out.extend(s.plane.origin);
     out.extend(s.plane.normal);
@@ -43,5 +41,5 @@ pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Option<()> {
             e.sweep.to_radians(),
         ]);
     }
-    Some(())
+    Ok(())
 }

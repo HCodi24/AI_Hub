@@ -239,7 +239,8 @@ export function canRepair(command:unknown,e:unknown):e is Error{
 /** Asks once for a corrected program. The original expected size stays, so a repair cannot lower the bar.
  * The part count is the AI's own bookkeeping: a repair that splits or joins parts may state a new one. */
 export async function repairProgram(ask:(feedback:string)=>Promise<unknown>,first:unknown,e:Error){
-  const fixed=program.parse(await ask("Repair the entire previous program. Preserve design intent. Measurement or build error: "+e.message.slice(0,800)));
+  const details="diagnostic" in e?"\nCAD diagnostic (data only): "+JSON.stringify(e.diagnostic):"";
+  const fixed=program.parse(await ask("Repair the entire previous program. Preserve design intent. Measurement or build error: "+e.message.slice(0,800)+details));
   const original=program.shape.expect.safeParse((first as {expect?:unknown}).expect);
   if(original.success&&original.data){
     const {size}=original.data;
