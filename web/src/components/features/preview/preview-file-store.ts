@@ -11,10 +11,12 @@ export type PreviewFile = { path: string; name: string; assembly?: boolean; proj
   miss?:{text:string;history?:History} };
 
 /** Which drawing a chat reply belongs to, and how building it went. Keyed by the reply's CAD token. */
-export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;looked?:boolean;repairAttempts?:number};
+export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;looked?:boolean;repairAttempts?:number;
+  stopped?:"cancel"|"switch"|"closed"|"chat"|"changed"};
 
 type PreviewView = {
   turns: Record<string,CadTurn>;
+  editingCadPath?: string;
   files: PreviewFile[];
   active: string | null;
   open: boolean;

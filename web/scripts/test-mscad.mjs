@@ -28,11 +28,15 @@ test("partial tray keeps independent solids, retries only rim and attachment, ne
     return new Response(new Uint8Array(24),{headers:{"x-step-size":"12","x-volume-mm3":"1"}});
   });
   const signal=new AbortController().signal;
-  const full=await buildProject(source.current,signal,new Map());
+  const stream=[];
+  const full=await buildProject(source.current,signal,new Map(),false,item=>stream.push([item.part.name,calls.length]));
+  assert.deepEqual(stream,[["Đáy",1],["Viền sau",2],["Gá",3],["Thành trái",4],["Thành phải",5]]);
   assert.equal(full.items.length,5);
   const bad={...rim,features:[{kind:"fillet",value:10000,axis:0,count:2}]};
   const draft=deserialize(serialize(change(source,{...source.current,parts:[base,clip,left,bad,right]})));
-  const partial=await buildProject(draft.current,signal,full.cache);
+  const visible=[];
+  const partial=await buildProject(draft.current,signal,full.cache,false,item=>visible.push(item.part.name));
+  assert.deepEqual(visible,["Đáy","Thành trái","Thành phải"]);
   assert.deepEqual(partial.items.map(i=>i.part.name),["Đáy","Thành trái","Thành phải"]);
   assert.deepEqual(partial.issues.map(i=>[i.part.name,i.status]),[["Gá","waiting"],["Viền sau","failed"]]);
   assert.equal(partial.items[2].solid,full.items[4].solid);
@@ -49,6 +53,12 @@ test("partial tray keeps independent solids, retries only rim and attachment, ne
   const wider={...rim,shape:{...rim.shape,length:317}};
   await buildProject({...source.current,parts:[base,clip,left,wider,right]},signal,fixed.cache);
   assert.deepEqual(calls,[317,25]);
+  const stopped=new AbortController(),seen=[];
+  await assert.rejects(buildProject(source.current,stopped.signal,full.cache,false,item=>{
+    seen.push(item.part.name);
+    stopped.abort();
+  }),{name:"AbortError"});
+  assert.deepEqual(seen,["Đáy"]);
 });
 
 test("shared sketches invalidate only their consumers, cycles and missing parents stay isolated",async t=>{

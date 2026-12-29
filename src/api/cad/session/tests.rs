@@ -168,7 +168,22 @@ async fn cad_session_api() {
     let applied = a.or(b).unwrap();
     assert_eq!(applied["history"]["current"], doc);
     assert!(applied["pending"].is_null() && applied["face"].is_null());
+    let extension = call(json!({"op":"compile","revision":applied["revision"],"command":{
+        "op":"program","parts":[{"name":"Hộp","shape":{"kind":"box","length":100,"width":100,"height":60}}]
+    }})).await.unwrap();
+    assert_eq!(extension["doc"]["parts"][0], doc["parts"][0]);
+    assert_eq!(extension["doc"]["parts"][1]["name"], "Hộp");
+    assert_ne!(extension["doc"]["parts"][1]["id"], part.to_string());
     for (text, face, expected) in [
+        ("thiết kế một box hình vuông và phần tròn này là đèn chiếu từ dưới lên", false, "edit"),
+        ("vừa đủ cái hình tròn thôi không dư ra quá nhiều", false, "edit"),
+        ("hình tròn này có vừa đủ không?", false, "context"),
+        ("vẽ thêm một hộp bao quanh đèn này", false, "edit"),
+        ("thiết kế hộp lắp cụm đèn hiện có", false, "edit"),
+        ("không tạo bản vẽ mới, thêm vỏ cho phần tròn này", false, "edit"),
+        ("tạo bản vẽ mới cho hộp 100 mm", false, "new"),
+        ("vẽ một mô hình riêng", false, "new"),
+        ("tạo model mới không dùng đèn cũ", false, "new"),
         ("chỉnh sửa cụm này", false, "chat"),
         ("chỉnh sửa cụm này", true, "edit"),
         ("ẩn nút lưu trên thanh công cụ", false, "chat"),
@@ -345,6 +360,29 @@ fn history_trims_and_discards_redo_on_branch() {
     assert_eq!(history.current, 6);
     history.commit(json!(42));
     assert_eq!(history.step(true), Err(STALE));
+}
+
+#[test]
+fn extending_lamp_preserves_existing_part_ids_and_geometry() {
+    let empty = json!({"name":"Đèn","parts":[]});
+    let lamp = compiler::compile(&empty, &json!({"op":"program","parts":[
+        {"name":"Thân","shape":{"kind":"cylinder","radius":30,"height":6}},
+        {"name":"Viền","xyz":[0,0,6],"shape":{"kind":"cylinder","radius":30,"height":2}},
+        {"name":"Mặt","xyz":[0,0,6],"shape":{"kind":"cylinder","radius":26,"height":1.5}},
+        {"name":"Dây","xyz":[0,30,4],"shape":{"kind":"box","length":3,"width":50,"height":3}}
+    ]}), None).unwrap();
+    let original = &lamp["doc"];
+    let extended = compiler::compile(original, &json!({"op":"program","parts":[
+        {"name":"Hộp","xyz":[-50,-50,-3],"shape":{"kind":"box","length":100,"width":100,"height":60}}
+    ],"expect":{"count":5}}), None).unwrap();
+    let parts = extended["doc"]["parts"].as_array().unwrap();
+    assert_eq!(&parts[..4], original["parts"].as_array().unwrap().as_slice());
+    assert_eq!(parts[4]["name"], "Hộp");
+    let correction = compiler::compile(&extended["doc"], &json!({"op":"program","parts":[
+        {"id":parts[4]["id"],"shape":{"height":62}}
+    ],"expect":{"count":5}}), None).unwrap();
+    assert_eq!(correction["doc"]["parts"][4]["id"], parts[4]["id"]);
+    assert_eq!(correction["doc"]["parts"][4]["shape"]["height"], 62);
 }
 
 #[test]

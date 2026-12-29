@@ -118,7 +118,7 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
         <Button size="sm" disabled={cardRunning} onClick={() => retryTurn(id, retryDrawing)}>Thử dựng lại</Button>
       </div>
       : (cad || turn) && <div>
-      {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
+      {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.stopped ? "" : turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
       <Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button>
     </div>}
     hideQuestion={hideQuestion} onRetry={canRetry || retrying ? () => retryTurn(id, index) : undefined} retryDisabled={retrying || cardRunning}

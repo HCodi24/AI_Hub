@@ -5,6 +5,40 @@
 .row select { max-width: min(200px, 100%); min-height: 32px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; }
+.progress { display: grid; justify-items: center; gap: 12px; margin: auto; padding: 16px; color: var(--muted); text-align: center; }
+.workspace { position: relative; }
+.editStatus, .editPanel {
+  position: absolute;
+  z-index: 3;
+  left: 12px;
+  bottom: 72px;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-edge);
+  font-size: var(--font-13);
+}
+.editStatus { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 8px 4px 12px; }
+:global([data-model-mode]) .editStatus { max-width: calc(100% - var(--model-chat-width, 0px) - 36px); }
+.editStatus [role="status"] { flex: 1 1 125px; }
+.editStatus small { display: block; color: var(--muted); font-size: var(--font-12); font-variant-numeric: tabular-nums; }
+.liveToggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--font-13); cursor: pointer; }
+.liveToggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.gallery > .liveToggle { margin-top: 8px; }
+.liveView { position: absolute; z-index: 3; inset: 0; overflow: hidden; background: var(--bg); visibility: hidden; }
+.liveView[data-ready] { visibility: visible; }
+.liveView canvas { display: block; cursor: grab; }
+.liveView canvas:active { cursor: grabbing; }
+.liveView + .editStatus { bottom: 12px; }
+.liveError { position: absolute; z-index: 3; left: 12px; top: 12px; padding: 8px; background: var(--surface); color: var(--danger); }
+.editStatus button { flex: none; white-space: nowrap; }
+.editPanel { width: 460px; max-height: calc(100% - 84px); overflow: auto; overflow-wrap: anywhere; }
+.editPanel .row { justify-content: space-between; }
+.editPanel > p { margin: 12px; }
+.editPanel > button { margin: 0 0 8px 8px; }
+.editPanel .ai { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
 .miss { flex: none; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 13px; }
 .partial { flex: none; max-height: 32%; overflow: auto; border-bottom: 1px solid var(--border); font-size: 13px; }
 .partial p { margin: 6px 12px; }

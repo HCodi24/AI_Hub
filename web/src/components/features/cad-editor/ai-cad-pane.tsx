@@ -9,6 +9,8 @@ import { http } from "@/lib/http";
 import { spaceMode } from "@/lib/cad/spacesift";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
+import { LiveBuildPreview, LiveBuildToggle, useLiveBuild } from "./live-build";
+import type { BuiltPart } from "./project-pane";
 import { buildProject, projectSchema, type History, type Part, type Solid } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
@@ -16,12 +18,22 @@ import { cadAction, compileCad, reserveCadRepair, saveCadTrace } from "../previe
 import { previewStoreFor, recordCadTurn, updateCadFile } from "../preview/preview-file-store";
 import styles from "./project-pane.module.css";
 
+const stoppedText={
+  cancel:"Bạn đã dừng tác vụ.",
+  switch:"Đã dừng vì bạn chuyển tab.",
+  closed:"Đã dừng vì khung bản vẽ đã đóng.",
+  chat:"Đã dừng vì bạn chuyển cuộc trò chuyện.",
+  changed:"Đã dừng vì bản vẽ hoặc phiên CAD đã thay đổi."
+};
+
 function reason(e:unknown){
   if(e instanceof ZodError)return "Lệnh AI không hợp lệ ở "+(e.issues[0]?.path.join(".")||"dữ liệu gốc")+". Hãy gửi lại yêu cầu.";
   return e instanceof Error?e.message:"Không dựng được bản vẽ.";
 }
 
-export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
+export function AiCadPane({path,storeId,history,selected,applied,cache,draft,waitingForEdit,compact}:{
+  compact?:boolean;
+  waitingForEdit?:boolean;
   draft?:import("../preview/preview-file-store").CadDraft;
   path:string;storeId:string|null;history:History;selected?:Part;
   applied:()=>void;
@@ -30,14 +42,19 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
   const {send,stop}=useChat();
   const [request,setRequest]=useState(draft?.request??"");
   const [error,setError]=useState("");
+  const [recoverToken,setRecoverToken]=useState<string>();
   const [job,setJob]=useState<AbortController>();
   const [step,setStep]=useState<number|"look">();
+  const live=useLiveBuild();
+  const [preview,setPreview]=useState<{pass:number;items:BuiltPart[];total:number}>();
   const [base]=useState({history,selected});
   const file=previewStoreFor(storeId).getState().files.find(f=>f.path===path);
-  const source=draft?.base??file?.review?.doc??history.current;
+  const source=file?.review?.doc??draft?.base??history.current;
   const stale=base.history!==history || base.selected!==selected;
-  useEffect(()=>()=>job?.abort(),[job]);
-  const [initialReview]=useState(()=>()=>propose(undefined,draft));
+  useEffect(()=>()=>job?.abort("closed"),[job]);
+  const [initialReview]=useState(()=>()=>propose(undefined,
+    draft && file?.review && !file.review.incomplete && file.review.token===draft.token
+      ? {...draft,restored:file.review} : draft));
   useEffect(()=>{
     if(!draft)return;
     const timer=setTimeout(initialReview,0);
@@ -50,24 +67,28 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
     const previous=store.getState().turns[replyToken];
     const automatic=!parameters && !incoming?.restored && !incoming?.repaired && !previous?.failed &&
       !previous?.saved && !previous?.looked && previous?.repairAttempts===undefined;
-    let revision=file?.sessionRevision;
+    let sessionFile=file;
+    let checkpoint=incoming?.restored;
     let attempts=0;
+    let pass=0;
     let traceWarning="";
     const {signal}=controller;
-    setError("");setStep(undefined);setJob(controller);
+    setError("");setRecoverToken(undefined);setStep(undefined);setJob(controller);
     function current(){
       const state=store.getState(),live=state.files.find(f=>f.path===path);
-      return !stale && state.active===path && live?.sessionRevision===revision && live?.cadDraft===draft &&
+      return !stale && state.active===path && live?.sessionRevision===sessionFile?.sessionRevision && live?.cadDraft===draft &&
         canApplyCad(base.history,live?.project) && (!storeId || useChatStore.getState().id===storeId);
     }
-    const unsubscribe=store.subscribe(state=>{if(state.active!==path)controller.abort();});
+    const unsubscribe=store.subscribe(state=>{
+      if(state.active!==path)controller.abort(state.files.some(f=>f.path===path)?"switch":"closed");
+    });
     function check(){
+      if(!current())controller.abort(storeId && useChatStore.getState().id!==storeId?"chat":"changed");
       signal.throwIfAborted();
-      if(!current())throw new DOMException("Dự án đã thay đổi.","AbortError");
     }
     // Parameter edits have no chat reply to report on.
     function report(text:string,failed=false,saved=false){
-      if(!parameters)recordCadTurn(storeId,replyToken,{path,text:text.slice(0,300),failed,saved});
+      if(!parameters)recordCadTurn(storeId,replyToken,{path,text:text.slice(0,300),failed,saved,stopped:undefined});
     }
     function chatReady(){
       const chat=useChatStore.getState();
@@ -83,7 +104,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
       const attachments=[...pictures,...(shot?[shot]:[])];
       const token=crypto.randomUUID();
       replyToken=token;
-      const prompt=repair?cadRepairPrompt(repair,attempts,token):cadPrompt(source,selected,request+"\n"+feedback,token);
+      const prompt=repair?cadRepairPrompt(repair,attempts,token):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
       const mode=spaceMode();
       const space=mode==="off" || (mode==="manual" && incoming?.space!=="manual")?undefined:incoming?.space;
       function cancelRequest(){
@@ -106,7 +127,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
       const root=replyToken;
       const program=(command as {op?:unknown}|undefined)?.op==="program";
       if(allowRepair && program)recordCadTurn(storeId,root,{path,repairAttempts:0});
-      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,file,command,selected?.id);
+      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,sessionFile,command,selected?.id);
       async function repair(data:RepairData,attempt:number,error:Error){
         if(!canRepair(command,error) || !chatReady())throw error;
         try{await reserveCadRepair(storeId,file,root,attempt);}
@@ -126,7 +147,13 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
       let previous:History["current"]|undefined;
       const {doc,items,repairs,bounds}=await reviewProgram(plan.doc,async candidate=>{
         const input=projectSchema.parse(candidate);
-        const result=await buildProject(input,signal,cache.current,!incoming?.restored);
+        const itemsReady:BuiltPart[]=[];
+        const currentPass=++pass;
+        const result=await buildProject(input,signal,cache.current,!incoming?.restored,item=>{
+          if(!current())return;
+          itemsReady.push(item);
+          setPreview({pass:currentPass,items:itemsReady.slice(),total:input.parts.length});
+        });
         check();
         const {doc,items,issues}=result;
         cache.current=result.cache;
@@ -151,6 +178,18 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
       const measured=verifyGeometry(items,bounds!,plan.expected);
       return {doc,items,program,focus:plan.part.id,summary:[plan.summary,measured,...repairs].join(" · ")};
     }
+    // Stage each verified version before an optional image pass. Only apply commits to undo history.
+    async function stage(built:Awaited<ReturnType<typeof review>>,token:string){
+      check();
+      partial=undefined;
+      const staged=await cadAction(storeId,path,{op:"stage",proposal:{
+        token,request,doc:built.doc,focus:built.focus
+      }},sessionFile);
+      if(!staged?.review || staged.review.token!==token || !sessionFile)throw Error("Dự án đã đổi nên chưa lưu được.");
+      checkpoint=staged.review;
+      sessionFile={...sessionFile,...staged};
+      check();
+    }
     // Retain the last successful build and its reply token if a correction fails.
     async function look(built:Awaited<ReturnType<typeof review>>){
       const drawn=replyToken;
@@ -161,7 +200,8 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
         const command=await ask(cadReviewFeedback(built.summary),{id,mime,name:"ban-ve.webp"});
         if(command)return await review(command);
       }catch(e){
-        if(signal.aborted)throw e;
+        if(signal.aborted || !current())throw e;
+        partial=undefined;
         if(replyToken!==drawn)report("Giữ bản dựng gần nhất, chưa dùng được bản sửa sau khi xem ảnh: "+reason(e),true);
       }
       replyToken=drawn;
@@ -171,43 +211,45 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
       let result=await review(command,automatic);
       check();
       const key=replyToken;
+      if(!incoming?.restored)await stage(result,key);
       // Mark the whole review before starting so reopening cannot restart the loop.
       if(automatic && !attempts && result.program && chatReady()){
         recordCadTurn(storeId,key,{path,looked:true});
         result=await reviewPictures(result,async built=>{
           check();
-          if(chatReady())return look(built);
+          if(!chatReady())return;
+          const correction=await look(built);
+          if(correction)await stage(correction,key);
+          return correction;
         });
         check();
       }
-      // A rejected picture review must not replace an already verified model.
-      partial=undefined;
-      if(!incoming?.restored){
-        const staged=await cadAction(storeId,path,{op:"stage",proposal:{
-          token:replyToken,request,doc:result.doc,focus:result.focus
-        }},file);
-        if(!staged)throw Error("Dự án đã đổi nên chưa lưu được.");
-        revision=staged.sessionRevision;
-        check();
-      }
       // Every chat command is saved once it builds. "Hoàn tác" takes it back.
-      const token=incoming?.restored?.token??replyToken;
-      const saved=await cadAction(storeId,path,{op:"apply",token});
+      const saved=await cadAction(storeId,path,{op:"apply",token:key},sessionFile);
       if(!saved) throw Error("Dự án đã đổi nên chưa lưu được.");
       const miss=/lệch [^·]+/.exec(result.summary)?.[0].trim();
       if(miss)updateCadFile(storeId,path,{miss:{text:miss,history:saved.project}});
       report(result.summary+traceWarning,false,true);
+      if(key!==replyToken)recordCadTurn(storeId,key,{path,text:result.summary+traceWarning,failed:false,saved:true,stopped:undefined});
       applied();
     }catch(e){
-      if(signal.aborted){
-        const text="Đã dừng dựng bản vẽ.";
-        if(incoming?.token && !incoming.restored && store.getState().files.find(f=>f.path===path)?.cadDraft===incoming)
-          recordCadTurn(storeId,incoming.token,{path,text,failed:true});
+      const live=store.getState().files.find(f=>f.path===path);
+      const recoverable=checkpoint && live?.review?.token===checkpoint.token &&
+        live.sessionRevision===sessionFile?.sessionRevision && live.cadDraft===draft;
+      if(recoverable)setRecoverToken(checkpoint?.token);
+      if(signal.aborted || !current()){
+        const stopped:keyof typeof stoppedText=storeId && useChatStore.getState().id!==storeId?"chat":
+          signal.reason==="cancel"?"cancel":signal.reason==="switch"?"switch":
+          signal.reason==="closed"?"closed":"changed";
+        const text=stoppedText[stopped]+(recoverable?" Bản dựng đã được lưu tạm.":"");
+        const token=incoming?.token??checkpoint?.token??replyToken;
+        if(!parameters && !store.getState().turns[token]?.saved)
+          recordCadTurn(storeId,token,{path,text,failed:!recoverable,stopped});
         setError(text);
         return;
       }
       const message=reason(e)+traceWarning;
-      if(partial && current()){
+      if(!checkpoint && partial && current()){
         const {doc,focus,token,count,solids}=partial;
         try {
           const staged=await cadAction(storeId,path,{op:"stage",proposal:{
@@ -224,18 +266,36 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
         }
       }
       setError(message);report(message,true);
-    }finally{unsubscribe();setJob(undefined);}
+    }finally{unsubscribe();setJob(undefined);setPreview(undefined);}
   }
   // A chat command is on its way until it saves or fails: no form to fill in meanwhile.
-  const busy=!!job || (!!draft && !error);
-  return <section className={styles.pane} aria-label="AI CAD">
-    <div className={styles.row}>
+  const busy=waitingForEdit || !!job || (!!draft && !error);
+  const recovery=file?.review && !file.review.incomplete && file.review.token===recoverToken?file.review:undefined;
+  const showing=live && job && !job.signal.aborted && preview;
+  const small=!!compact || !!showing;
+  const progress=<div className={small?styles.editStatus:styles.progress}>
+    <Spinner inline={small} />
+    <span role="status">{waitingForEdit?"AI đang chỉnh sửa bản vẽ…":step==="look"?"AI đang xem ảnh bản vẽ…":step?"Đang tự sửa bản vẽ lần "+step+"/"+MAX_CAD_REPAIRS+"…":compact?"Đang cập nhật mô hình…":"Đang vẽ…"}
+      {showing && <small>Đã dựng {showing.items.length}/{showing.total} chi tiết</small>}
+    </span>
+    {waitingForEdit?<Button size="sm" onClick={()=>void stop()}>Dừng sửa</Button>
+      :job && <Button size="sm" onClick={()=>job.abort("cancel")}>Dừng dựng</Button>}
+    <LiveBuildToggle/>
+  </div>;
+  if(showing)return <><LiveBuildPreview key={showing.pass} items={showing.items}/>{progress}</>;
+  if(compact && busy)return progress;
+  function dismiss(){
+    if(draft && file?.cadDraft===draft)updateCadFile(storeId,path,{cadDraft:undefined});
+    applied();
+  }
+  const notice=compact && !!draft;
+  return <section className={compact?styles.editPanel:styles.pane} aria-label="AI CAD">
+    {!notice && <div className={styles.row}>
       <strong>AI CAD · {selected?.name??"Chi tiết mới"}</strong>
-    </div>
-    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:busy?<div className={styles.empty} role="status">
-      <Spinner />{step==="look"?"AI đang xem ảnh bản vẽ…":step?"Đang tự sửa bản vẽ lần "+step+"/"+MAX_CAD_REPAIRS+"…":"Đang vẽ…"}
-      {job && <Button onClick={()=>job.abort("cancel")}>Dừng dựng</Button>}
-    </div>:<div className={styles.ai}>
+      {compact && <Button size="sm" onClick={dismiss}>Đóng</Button>}
+    </div>}
+    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:busy?progress:!notice && <div className={styles.ai}>
+      <LiveBuildToggle/>
       <label htmlFor="cad-request">Tạo mô hình hoặc chỉnh sửa dự án</label>
       <textarea id="cad-request" value={request} maxLength={2000} rows={4}
         placeholder="Tạo ghế 450 × 480 × 850 mm, mặt ngồi cao 450 mm, tựa lưng 5 nan."
@@ -254,6 +314,10 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft}:{
         <button type="submit">Đổi tham số</button>
       </form>}
     </div>}
-    {error && <p role="alert">{error}</p>}
+    {error && !waitingForEdit && <p role="alert">{error}</p>}
+    {error && !stale && !busy && recovery && <Button onClick={()=>propose(undefined,{
+      request:recovery.request,token:recovery.token,command:null,restored:recovery
+    })}>Dùng bản đã dựng</Button>}
+    {notice && <Button size="sm" onClick={dismiss}>Đóng</Button>}
   </section>;
 }

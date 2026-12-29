@@ -31,10 +31,22 @@ async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | 
     : legacyProposal(history.current, undefined, command).doc;
 }
 
+/** Share the same colours and native geometry between live previews and review pictures. */
+export async function appendPreview(viewer:import("@/lib/cad/model-viewer").ModelViewer, reader:ModelReader,
+  cache:GeometryCache, parts:Project["parts"], solids:Solid[], signal:AbortSignal) {
+  const { Color } = await import("three");
+  let index = 0;
+  for await (const model of decodeParts(solids, 1, cache, solid => reader.read(
+    Object.assign(new Uint8Array(solid.step.slice(0)), { nativePacket: solid.packet.slice(0) }), "part.step", false), signal)) {
+    signal.throwIfAborted();
+    const { r, g, b } = new Color(parts[index++].color);
+    await viewer.append({ ...model, meshes: model.meshes.map(mesh => ({ ...mesh, color: [r, g, b] as [number, number, number] })) }, signal);
+  }
+}
+
 /** One square picture of the built parts per direction, side by side on one canvas. */
 async function picture(doc: Project, solids: Solid[], signal: AbortSignal, size: number, views: [number, number, number][], review = false) {
   const { ModelViewer } = await import("@/lib/cad/model-viewer");
-  const { Color } = await import("three");
   signal.throwIfAborted();
   // Off screen, not hidden: the viewer takes its drawing size from the host.
   const host = document.createElement("div");
@@ -48,13 +60,7 @@ async function picture(doc: Project, solids: Solid[], signal: AbortSignal, size:
     viewer.setDisplayMode("CAD");
     // Edge lines paint thin lattices black, and the AI would then "correct" their colour.
     if (review) viewer.setEdges(false);
-    let index = 0;
-    for await (const model of decodeParts(solids, 1, new GeometryCache(), solid => reader.read(
-      Object.assign(new Uint8Array(solid.step.slice(0)), { nativePacket: solid.packet.slice(0) }), "part.step", false), signal)) {
-      const part = doc.parts[index++];
-      const { r, g, b } = new Color(part.color);
-      await viewer.append({ ...model, meshes: model.meshes.map(mesh => ({ ...mesh, color: [r, g, b] as [number, number, number] })) }, signal);
-    }
+    await appendPreview(viewer,reader,new GeometryCache(),doc.parts,solids,signal);
     const columns = Math.ceil(Math.sqrt(views.length));
     const canvas = document.createElement("canvas"), tile = document.createElement("canvas");
     canvas.width = canvas.height = size * columns;

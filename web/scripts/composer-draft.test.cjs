@@ -215,22 +215,24 @@ test("retries only the latest failed turn in the same chat with its original att
     "@/lib/chat-sound": { playChatSound: noop },
     "@/lib/desktop-attention": { desktopAttention: noop },
     "@/lib/composer-draft": drafts,
-    "@/apis/chat.api": { chatApi: { send: (body, _signal, event) => {
+    "@/apis/chat.api": { chatApi: { stop:async()=>{}, send: (body, _signal, event) => {
       calls.push(body);
       return new Promise(resolve => { reply = (type, data) => { event(type, data); resolve(); }; });
     } } },
     "@/apis/config.api": {}, "@/lib/http": {}, "./chat-store": storeModule,
-    "../preview/preview-file-store": preview, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {},
-    "../preview/cad-session": {}, "@/lib/cad/spacesift": { spaceRequest: noop },
+    "../preview/preview-file-store": preview, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {cancelActiveCard:()=>false},
+    "../preview/cad-session": { cadIntent: async (_id,_file,text) => ({
+      action:text.includes("bản vẽ mới")?"new":text.endsWith("?")?"context":text.includes("phần tròn")?"edit":"chat",context:{pending:false}
+    }) }, "@/lib/cad/spacesift": { spaceRequest: noop },
     "@/lib/cad/mscad": { start: current => ({ current, past: [], future: [] }) },
-    "@/lib/cad/ai-cad": aiCad, "@/lib/preview-selection": {}, "@/components/toast/toast": {},
+    "@/lib/cad/ai-cad": aiCad, "@/lib/preview-selection": {splitPreviewSelectionText:text=>({text,selections:[]})}, "@/components/toast/toast": {},
     "./card-store": { useCardStore: { getState: () => ({ running: null }) } },
     "@/components/features/settings/pet/companion/companion-store": { companionReact: noop, setCompanionMode: noop, useCompanion: { getState: () => ({ mode: null }) } },
   });
   const store = useChatStore.getState;
   store().load(record);
   store().setDraftText("Keep draft");
-  const { retryTurn, send } = useChat();
+  const { retryTurn, send, stop } = useChat();
   assert.equal(failedTurnIndex(store()), 2);
   assert.equal(retryTurn(id, 0), undefined);
   assert.equal(retryTurn("other-chat", 2), undefined);
@@ -292,6 +294,56 @@ test("retries only the latest failed turn in the same chat with its original att
   assert.equal(store().drawingBrief, undefined);
   assert.equal(failedTurnIndex(store()), -1);
   assert.equal(preview.activeCad(id).cadDraft.request, "Đèn USB 60 mm");
+  const lampPath=preview.activeCad(id).path;
+  const base={name:"Đèn",parts:["Thân","Viền","Mặt","Dây"].map(name=>({name,id:crypto.randomUUID()}))};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  preview.updateCadFile(id,lampPath,{project:{current:base},sessionRevision:crypto.randomUUID(),cadDraft:undefined});
+  const view=preview.previewStoreFor(id).getState;
+  view().setOpen(false);
+  const question=send("phần tròn này đường kính bao nhiêu?",true);
+  await tick();
+  assert.equal(view().editingCadPath,undefined);
+  assert.equal(view().open,false);
+  reply("delta",{text:"60 mm"});
+  await question;
+  const cancelled=send("sửa phần tròn",true);
+  await tick();
+  assert.equal(view().editingCadPath,lampPath);
+  assert.equal(view().open,true);
+  await stop();
+  reply("error",{text:"stopped"});
+  await cancelled;
+  assert.equal(view().editingCadPath,undefined);
+  assert.equal(preview.activeCad(id).project.current,base);
+  const late=send("vẽ thêm hộp cho phần tròn này",true);
+  await tick();
+  const countBeforeSwitch=calls.length;
+  preview.previewStoreFor(id).getState().setActive("other");
+  reply("delta",{text:"MUTIS_DRAW: Hộp bao đèn"});
+  await late;
+  assert.equal(view().editingCadPath,undefined);
+  assert.equal(calls.length,countBeforeSwitch);
+  assert.match(store().messages.at(-1).error,/Đã đổi bản vẽ/);
+  preview.previewStoreFor(id).getState().setActive(lampPath);
+  assert.equal(preview.activeCad(id).cadDraft,undefined);
+  for(const text of ["thiết kế một box hình vuông và phần tròn này là đèn chiếu từ dưới lên","bao bên ngoài nó","tạo bản vẽ mới"]){
+    preview.updateCadFile(id,lampPath,{project:{current:base},sessionRevision:crypto.randomUUID(),cadDraft:undefined});
+    const next=send(text,true);
+    await tick();
+    reply("delta",{text:"MUTIS_DRAW: Hộp bao đèn"});
+    await tick();
+    const prompt=calls.at(-1).messages.at(-1).content;
+    const separate=text.includes("bản vẽ mới");
+    assert.equal(view().editingCadPath,separate?undefined:lampPath);
+    for(const part of base.parts)assert.equal(prompt.includes(part.id),!separate,text);
+    if(!separate)assert.match(prompt,/Reuse existing components by ID/);
+    reply("delta",{text:prompt.match(/CAD_[\da-f-]{36}/)[0]+'\n{"op":"program","parts":[{"name":"Hộp"}]}'});
+    await next;
+    assert.equal(view().editingCadPath,undefined);
+    assert.equal(preview.activeCad(id).path===lampPath,!separate);
+    assert.equal(preview.previewStoreFor(id).getState().files.length,separate?2:1);
+    if(!separate)assert.equal(preview.activeCad(id).cadDraft.base,base);
+  }
   preview.clearChatPreview(id);
   const background = send("Background request", true);
   await Promise.resolve();

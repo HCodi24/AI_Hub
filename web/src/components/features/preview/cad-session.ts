@@ -46,7 +46,7 @@ export async function deleteCadDrawing(path:string){
   forgetCadDrawing(path);
 }
 
-export async function cadIntent(id:string,file:PreviewFile,text:string,face:boolean):Promise<{action:"chat"|"confirm"|"undo"|"redo"|"cancel"|"edit"|"context";context?:{pending:boolean;lastRequest?:string;selected?:string;face?:string}}>{
+export async function cadIntent(id:string,file:PreviewFile,text:string,face:boolean):Promise<{action:"chat"|"new"|"confirm"|"undo"|"redo"|"cancel"|"edit"|"context";context?:{pending:boolean;lastRequest?:string;selected?:string;face?:string}}>{
   return request(id,file,{op:"intent",text,face});
 }
 

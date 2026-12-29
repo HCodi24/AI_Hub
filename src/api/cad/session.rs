@@ -146,8 +146,22 @@ fn intent(text: &str, face: bool) -> &'static str {
         && !has("cad|3d|ban ve|dang ve") {
         return "chat";
     }
+    if !face
+        && has("ban ve moi|ban ve rieng|ban ve khac|mo hinh moi|mo hinh rieng|mo hinh khac|model moi|model rieng|du an moi|tab moi|ve rieng|ve moi|ve lai tu dau|new drawing|new model|separate model|separate drawing|start from scratch")
+        && !has("khong tao|khong can tao|khong muon tao|khong ve|khong mo|dung tao|dung ve|dung mo|do not|don t")
+    {
+        return "new";
+    }
     if text.contains('?') {
         return "context";
+    }
+    if has("ve them|ve tiep|thiet ke them|lap them|gan them")
+        || (has("vua du|vua khit|om sat|thu gon|gon lai")
+            && has("hinh tron|phan tron|den|hop|duong kinh|khe ho|chi tiet|mo hinh|ban ve"))
+        || (has("thiet ke|ve|them|lap|gan|lam|tao|sua|dung|tich hop|bo sung|phat trien")
+            && (face || has("phan nay|phan tron nay|hinh tron nay|chi tiet nay|hien co|dang mo|dang ve|vua ve|co san|bao quanh|xung quanh|model nay|mo hinh nay")))
+    {
+        return "edit";
     }
     let words = s.trim();
     let words = ["ok ", "oke ", "okay ", "dong y "]
@@ -207,7 +221,7 @@ fn refers_to_drawing(text: &str, doc: &Value, pending: bool) -> bool {
             !key.trim().is_empty() && s.contains(&format!(" {} ", key.trim()))
         })
     };
-    let drawing = "dang ve|dang dung hinh|vua ve|da ve gi|model nay|model hien tai|model 3d|mau nay co hinh dang|hinh dang cua mau|hinh khoi nay|what am i drawing|current drawing|3d model";
+    let drawing = "dang ve|dang dung hinh|vua ve|da ve gi|model nay|model hien tai|model 3d|mau nay co hinh dang|hinh dang cua mau|hinh khoi nay|phan tron nay|hinh tron nay|what am i drawing|current drawing|3d model";
     has_dimension(&s)
         || drawing.split('|').any(|term| s.contains(&format!(" {term} ")))
         || terms.split('|').any(|term| s.contains(&format!(" {term} ")))

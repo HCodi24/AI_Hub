@@ -14,6 +14,7 @@ import { cadDeleted, drawingName, onCadDeleted, previewStoreFor, takeTab, thumbK
 import { PrimitiveDialog } from "./primitive-dialog";
 import { FeatureDialog } from "./feature-dialog";
 import { AiCadPane } from "./ai-cad-pane";
+import { LiveBuildToggle } from "./live-build";
 import { AssemblyTools } from "./assembly-tools";
 import { TechnicalSheet } from "./technical-sheet";
 import { solidRequest } from "@/lib/cad/mscad";
@@ -130,6 +131,7 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
         catch (e) { setError(e instanceof Error ? e.message : "Không đọc được tệp .mscad."); }
       }} />
     </header>
+    <LiveBuildToggle/>
     {items.length > 0 && <><p>Bản vẽ trên máy này ({items.length})</p>
       <ul className={styles.cards}>{items.map(({path,name:saved,empty,thumb}) => {
         const result = found[path];
@@ -158,7 +160,8 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
   </section>;
 }
 
-export function ProjectPane({ path, history, storeId, hidden, draft }: {
+export function ProjectPane({ path, history, storeId, hidden, draft, waitingForEdit }: {
+  waitingForEdit?:boolean;
   draft?:import("../preview/preview-file-store").CadDraft;
   path: string; history: History; storeId: string | null; hidden: boolean;
 }) {
@@ -357,11 +360,12 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   if(!ready)return <section className={styles.pane} hidden={hidden}>
     <div className={styles.empty}>{openError || <><Spinner />Đang mở phiên CAD…</>}</div>
   </section>;
-  if(ai===history || draft) return <section className={styles.pane} hidden={hidden}>
-    <AiCadPane key={draft?.token} path={path} storeId={storeId} history={history}
+  const hasModel=doc.parts.length>0;
+  const aiPane=(waitingForEdit || ai===history || draft) &&
+    <AiCadPane key={draft?.token} compact={hasModel} path={path} storeId={storeId} history={history}
       selected={draft?.base?.parts.find(p=>p.id===id)??selected}
-      draft={draft} cache={cache} applied={()=>setAi(undefined)}/>
-  </section>;
+      draft={draft} waitingForEdit={waitingForEdit} cache={cache} applied={()=>setAi(undefined)}/>;
+  if(aiPane && !hasModel)return <section className={`${styles.pane} ${styles.workspace}`} hidden={hidden}>{aiPane}</section>;
   const toList = () => {
     previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" });
     takeTab(storeId,path);
@@ -373,7 +377,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
       {!drawing && <>
       <Button size="sm" onClick={()=>setPanel(panel==="assembly"?null:"assembly")}>Lắp ráp</Button>
       <Button size="sm" disabled={!selected || !complete || !!pending} onClick={()=>setPanel(panel==="sheet"?null:"sheet")}>Bản vẽ</Button>
-      {storeId!==null && <Button size="sm" onClick={()=>setAi(history)}>AI CAD</Button>}
+      {storeId!==null && !aiPane && <Button size="sm" onClick={()=>setAi(history)}>AI CAD</Button>}
+      {storeId!==null && !aiPane && <LiveBuildToggle/>}
       <select aria-label="Mặt phẳng" value={planeIndex} onChange={e=>setPlane(Number(e.target.value))}>
         {planes.map((p,i)=><option key={p.label} value={i}>{p.label}</option>)}
       </select>
@@ -437,7 +442,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
     </details>
     {assembly}
   </div>;
-  return <section className={styles.pane} hidden={hidden}>
+  return <section className={`${styles.pane} ${styles.workspace}`} hidden={hidden}>
     {!inPanel && <div className={styles.row}>{back}{manual}{common}</div>}
     {!saved && <div role="alert">Không tự lưu được. Hãy lưu tệp trước khi đóng.</div>}
     {!inPanel && assembly}
@@ -486,5 +491,6 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
       <div className={styles.empty}><Spinner />Đang dựng {doc.parts.length} chi tiết…</div>}
     {/* Under the view: nothing goes above its button row. */}
     {file?.miss && file.miss.history===history && <div role="status" className={styles.miss}>Bản vẽ {file.miss.text}</div>}
+    {aiPane}
   </section>;
 }

@@ -154,7 +154,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
   const dev = devStatus?.dev === true;
   const folder = useChatStore(s => s.settings.folder);
   const chatId = useChatStore(s => s.id);
-  const { files, active, open, url, setOpen, setUrl, setActive, closeFile } = useStore(previewStoreFor(standalone ? null : chatId));
+  const { files, active, open, url, editingCadPath, setOpen, setUrl, setActive, closeFile } = useStore(previewStoreFor(standalone ? null : chatId));
   const client = useQueryClient();
   const { data: demoFiles } = useQuery({
     queryKey: ["demo-files", folder],
@@ -445,7 +445,8 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
       {files.map(file => file.path === projectsPath ? (
         file.path === active && <ProjectList key={file.path} storeId={storeId} />
       ) : file.project ? (
-        <ProjectPane key={file.path} storeId={storeId} history={file.project} path={file.path} hidden={file.path !== active} draft={file.cadDraft} />
+        <ProjectPane key={file.path} storeId={storeId} history={file.project} path={file.path} hidden={file.path !== active}
+          waitingForEdit={editingCadPath===file.path} draft={file.cadDraft} />
       ) : (file.path === active || file.assembly || MODEL_FILE.test(file.path)) && (
         <FilePane key={file.path} path={file.path} assembly={file.assembly} hidden={file.path !== active}
           folder={folder} storeId={storeId} />

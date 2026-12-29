@@ -302,7 +302,8 @@ export type PartIssue = {part:Part; status:"failed"|"waiting"; error:Error};
 type ReadyPart = {part:Part; solid:Solid; key:string};
 
 /** Build parents first, then return solids in document order for picking and export. */
-export async function buildProject(project:Project, signal:AbortSignal, previous:Map<string,Solid>, repair=false) {
+export async function buildProject(project:Project, signal:AbortSignal, previous:Map<string,Solid>, repair=false,
+  onReady?:(item:{part:Part;solid:Solid})=>void) {
   const doc={...project};
   const byId=new Map(doc.parts.map(p=>[p.id,p]));
   const results=new Map<string,ReadyPart|PartIssue>();
@@ -322,6 +323,7 @@ export async function buildProject(project:Project, signal:AbortSignal, previous
       return results.get(part.id)!;
     }
     stack.push(part);
+    let ready:ReadyPart;
     try {
       let dependency="";
       if(part.mount && part.mount.kind!=="free"){
@@ -355,9 +357,8 @@ export async function buildProject(project:Project, signal:AbortSignal, previous
       solid??=await buildSolid(part,signal,doc.sketches,doc.parts);
       signal.throwIfAborted();
       cache.set(key,solid);
-      const ready={part,solid,key};
+      ready={part,solid,key};
       results.set(part.id,ready);
-      return ready;
     } catch(e) {
       signal.throwIfAborted();
       if(!(e instanceof Error) || e.name==="AbortError" || e.cause==="service" || e instanceof TypeError)throw e;
@@ -367,6 +368,9 @@ export async function buildProject(project:Project, signal:AbortSignal, previous
     } finally {
       stack.pop();
     }
+    // Report each successful dependency once, in build order. Export still uses document order.
+    onReady?.({part,solid:ready.solid});
+    return ready;
   }
   const issues:PartIssue[]=[];
   const items:{part:Part;solid:Solid}[]=[];
