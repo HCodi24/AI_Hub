@@ -78,6 +78,60 @@ async fn cad_session_api() {
     let empty = json!({"name":"QA","parts":[]});
     let open = json!({"op":"open","history":{"current":empty,"past":[],"future":[]}});
     let initial = call(open.clone()).await.unwrap();
+    // Independent project: reservations persist without editing the drawing revision.
+    {
+        let qa = Uuid::new_v4();
+        let mut start = open.clone();
+        start["project"] = json!(qa);
+        let rev = call(start.clone()).await.unwrap()["revision"].clone();
+        let event = |token: Uuid, e: Value| json!({"op":"coordinate","project":qa,
+            "revision":rev,"token":token,"event":e});
+        let repair = |n:u8,count:u8,mm:f64| json!({"kind":"repair","attempt":n,"failures":count,
+            "diagnostic":{"partId":part,"step":1,"code":"OPEN_PROFILE","errorMm":mm}});
+        let first = event(token,repair(1,2,3.));
+        assert_eq!(call(first.clone()).await.unwrap()["action"],"repair");
+        assert_eq!(call(first).await,Err(STALE));
+        assert_eq!(call(start.clone()).await.unwrap()["revision"],rev);
+        assert_eq!(call(event(token,repair(2,1,3.))).await.unwrap()["attempt"],2);
+        assert_eq!(call(event(token,repair(3,1,2.))).await.unwrap()["attempt"],3);
+        assert_eq!(call(event(token,repair(4,1,1.))).await.unwrap()["reason"],"limit");
+        let repeated = Uuid::new_v4();
+        call(event(repeated,repair(1,1,2.))).await.unwrap();
+        assert_eq!(call(event(repeated,repair(2,1,2.))).await.unwrap()["reason"],"unchanged");
+        let stopped = Uuid::new_v4();
+        call(event(stopped,json!({"kind":"stop"}))).await.unwrap();
+        assert_eq!(call(event(stopped,repair(1,1,1.))).await.unwrap()["reason"],"cancelled");
+        let mut manual = repair(1,1,1.);
+        manual["fixedCut"] = json!(true);
+        assert_eq!(call(event(Uuid::new_v4(),manual)).await.unwrap()["reason"],"manual");
+        assert_eq!(call(event(token,repair(5,0,1.))).await,Err(STALE));
+        let photo=Uuid::new_v4();
+        let picture=|n| event(photo,json!({"kind":"picture","attempt":n}));
+        assert_eq!(call(picture(1)).await,Err(STALE));
+        let staged=call(json!({"op":"stage","project":qa,"revision":rev,"proposal":{
+            "token":photo,"focus":part,"request":"QA","doc":{"name":"QA","parts":[{
+            "id":part,"name":"Plate","xyz":[0,0,0],"folder":"","color":"#123456","yaw":0,
+            "shape":{"kind":"box","length":10,"width":10,"height":5}}]}}})).await.unwrap();
+        for n in 1..=3 {
+            let mut e=picture(n);
+            e["revision"]=staged["revision"].clone();
+            let decision=call(e).await.unwrap();
+            assert_eq!(decision["action"],if n==3 {"stop"}else{"picture"});
+            assert_eq!(decision["limit"],2);
+        }
+        let mut cancel=event(photo,json!({"kind":"stop"}));
+        cancel["revision"]=staged["revision"].clone();
+        assert_eq!(call(cancel).await.unwrap()["reason"],"cancelled");
+        for mut late in [json!({"op":"apply","token":photo}),json!({"op":"stage","proposal":staged["pending"]})] {
+            late["project"]=json!(qa);
+            late["revision"]=staged["revision"].clone();
+            late["run"]=json!(photo);
+            assert_eq!(call(late).await,Err(STALE));
+        }
+        let restored=call(start).await.unwrap();
+        assert_eq!(restored["pending"],staged["pending"]);
+        assert_eq!(restored["revision"],staged["revision"]);
+    }
     let log = root.join("cad-sessions").join(chat.to_string()).join(format!("{project}.trace.json"));
     let frame = json!({"geometry":{"name":"CAD","parts":[{"id":part,"name":"CAD","xyz":[0,0,0],
         "shape":{"kind":"box","length":10,"width":8,"height":5},"features":[{"kind":"fillet","value":12}]}]},
@@ -231,27 +285,34 @@ async fn cad_session_api() {
     let mut partial = stage.clone();
     partial["revision"] = cancelled["revision"].clone();
     partial["proposal"]["incomplete"] = json!(true);
+    partial["proposal"]["expected"] = json!([320.,400.,170.]);
+    partial["proposal"]["expectedPart"] = json!(part);
     partial["proposal"]["doc"]["name"] = json!("Unfinished");
     let staged = call(partial).await.unwrap();
     assert_eq!(call(open.clone()).await.unwrap(), staged);
     assert_eq!(staged["history"]["current"], doc);
     assert_eq!(call(json!({"op":"apply","token":token,"revision":staged["revision"]})).await, Err(STALE));
+    let rejected = call(json!({"op":"apply","finish":true,"token":token,"revision":staged["revision"]})).await;
+    assert_eq!(rejected, Err(if cfg!(feature="native-step") {BAD} else {StatusCode::NOT_IMPLEMENTED}));
+    assert_eq!(call(open.clone()).await.unwrap(), staged);
     let mut fixed = doc.clone();
     fixed["name"] = json!("Fixed");
+    fixed["parts"][0]["shape"] = json!({"kind":"box","length":320,"width":400,"height":170});
     let change = call(json!({"op":"change","doc":fixed,"revision":staged["revision"]})).await.unwrap();
     let undone = call(json!({"op":"undo","revision":change["revision"]})).await.unwrap();
     assert_eq!(undone["pending"]["doc"]["name"], "Unfinished");
     let redone = call(json!({"op":"redo","revision":undone["revision"]})).await.unwrap();
     assert_eq!(redone["pending"]["doc"], fixed);
+    assert_eq!(redone["pending"]["expected"],json!([320.,400.,170.]));
+    assert_eq!(redone["pending"]["expectedPart"],json!(part));
     assert_eq!(redone["history"], staged["history"]);
-    let mut complete = stage.clone();
-    complete["revision"] = redone["revision"].clone();
-    complete["proposal"]["doc"] = fixed.clone();
-    let verified = call(complete).await.unwrap();
-    let saved = call(json!({"op":"apply","token":token,"revision":verified["revision"]})).await.unwrap();
+    #[cfg(feature="native-step")]
+    {
+    let saved = call(json!({"op":"apply","finish":true,"token":token,"revision":redone["revision"]})).await.unwrap();
     assert_eq!(saved["history"]["current"], fixed);
     let reverted = call(json!({"op":"undo","revision":saved["revision"]})).await.unwrap();
     assert_eq!(reverted["history"]["current"], doc);
+    }
     let mut local = open;
     local["chat"] = Value::Null;
     let draft = call(local).await.unwrap();
@@ -383,6 +444,15 @@ fn extending_lamp_preserves_existing_part_ids_and_geometry() {
     ],"expect":{"count":5}}), None).unwrap();
     assert_eq!(correction["doc"]["parts"][4]["id"], parts[4]["id"]);
     assert_eq!(correction["doc"]["parts"][4]["shape"]["height"], 62);
+    let mut scoped = json!({"op":"program","parts":[{"id":parts[4]["id"],"shape":{"height":62}}],
+        "expect":{"size":[68,68,62],"part":5}});
+    for target in [json!(5),parts[4]["id"].clone()] {
+        scoped["expect"]["part"]=target;
+        let plan = compiler::compile(&extended["doc"], &scoped, None).unwrap();
+        assert_eq!(plan["expectedPart"],parts[4]["id"]);
+    }
+    scoped["expect"]["part"]=json!(6);
+    assert!(compiler::compile(&extended["doc"], &scoped, None).is_err());
 }
 
 #[test]

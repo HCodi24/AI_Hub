@@ -12,6 +12,34 @@ function loadSource(file, imports = {}) {
   return exports;
 }
 
+test("copy to another chat keeps five images in order and plain text cannot revive them", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../src/lib/message-clipboard.ts"), "utf8");
+  const api = {};
+  let clipboard;
+  const browser = { clipboard: { write: async ([item]) => { clipboard = await item["text/html"]; } } };
+  const document = { createElement: () => ({ get outerHTML() { return `<div id="${this.id}"></div>`; } }) };
+  const images = Array.from({ length: 5 }, (_, i) => ({ name: i + ".jpg", src: "/" + i }));
+  const text = "https://example.com/?a=1&b=2\nVẽ hộp";
+  class Item {
+    constructor(data) { Object.assign(this, data); browser.plain = data["text/plain"]; }
+  }
+  const fetch = async url => new Response(url, { headers: { "Content-Type": "image/jpeg" } });
+  new Function("exports", "navigator", "document", "ClipboardItem", "fetch",
+    ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 })
+  )(api, browser, document, Item, fetch);
+  await api.copyWithImages(text, images);
+  const html = await clipboard.text();
+  assert.equal(await browser.plain.text(), text);
+  const files = api.pastedImages({ getData: type => type === "text/html" ? html : text });
+  assert.deepEqual(files.map(file => file.name), images.map(image => image.name));
+  assert.deepEqual(await Promise.all(files.map(file => file.text())), images.map(image => image.src));
+  assert.equal(api.pastedImages({ getData: () => "" }), undefined);
+  await api.copyWithImages("", images.slice(0, 2));
+  assert.equal(api.pastedImages({ getData: () => html }), undefined);
+  const next = await clipboard.text();
+  assert.equal(api.pastedImages({ getData: () => next }).length, 2);
+});
+
 const drafts = loadSource("lib/composer-draft.ts");
 const recentFolders = loadSource("lib/recent-folders.ts");
 const { readComposerDraft, writeComposerDraft, replaceComposerDraft } = drafts;

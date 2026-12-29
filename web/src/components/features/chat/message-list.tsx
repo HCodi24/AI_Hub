@@ -75,14 +75,15 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     ? replayCad(raw.content) : undefined, [raw, streaming]);
   const token = useMemo(() => !streaming && raw?.role === "assistant" ? cadToken(raw.content) : undefined, [raw, streaming]);
   const turn = useStore(previewStoreFor(id), s => token ? s.turns[token] : undefined);
-  const building = useStore(previewStoreFor(id), s => !!token && s.cadBuild?.token === token);
+  const building = useStore(previewStoreFor(id), s => token && s.cadBuild?.token === token ? s.cadBuild : undefined);
   const editing = useStore(previewStoreFor(id), s => streaming && !!s.editingCadPath);
   const deleted = token && cadDeleted(turn?.path ?? cadDraftPath(id, token));
   const directCad = askedText.startsWith("Propose MutiS CAD commands only.") && askedText.includes("CAD_");
   const followUp = directCad && cadRepairNote(askedText);
   const cadActivity = drawing || editing || (streaming && directCad)
     ? {label:followUp ? "Đang "+followUp : editing ? "Đang chuẩn bị chỉnh sửa" : "Đang chuẩn bị bản vẽ",running:true}
-    : describeCadActivity(turn,building,!!deleted) ?? (cad ? {label:"Đã nhận lệnh vẽ"} : undefined);
+    : building?.progress && !deleted ? {label:building.progress,running:true}
+    : describeCadActivity(turn,!!building,!!deleted) ?? (cad ? {label:"Đã nhận lệnh vẽ"} : undefined);
   function reopenCad() {
     if (!token) return;
     const own = cadDraftPath(id, token);
@@ -127,7 +128,7 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
         <Button size="sm" disabled={cardRunning} onClick={() => retryTurn(id, retryDrawing)}>Thử dựng lại</Button>
       </div>
       : (cad || turn) && <div>
-      {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.stopped ? "" : turn.failed ? "Chưa dựng được: " : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
+      {turn?.text && <p role="status" className={turn.failed ? styles.cadFailed : styles.cadBuilt}>{turn.stopped ? "" : turn.failed ? (turn.text.startsWith("Bản nháp ·") ? "" : "Chưa dựng được: ") : turn.saved ? "Đã vẽ và lưu: " : "Đã dựng: "}{turn.text}</p>}
       <Button size="sm" onClick={reopenCad}><Box size={16} />Mở lại bản vẽ</Button>
     </div>}
     hideQuestion={hideQuestion} onRetry={canRetry || retrying ? () => retryTurn(id, index) : undefined} retryDisabled={retrying || cardRunning}

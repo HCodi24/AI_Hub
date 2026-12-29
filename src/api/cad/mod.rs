@@ -1,5 +1,11 @@
 //! Opens the SolidCraft window with its control port, so a chat's AI draws where the user is watching.
 mod apps;
+mod mates;
+pub(crate) mod drawing;
+pub(crate) mod step_export;
+pub(crate) mod build_plan;
+pub(crate) mod project_build;
+pub(crate) mod dimensions;
 pub(crate) mod mscad;
 pub(crate) mod session;
 pub(crate) mod native_step;

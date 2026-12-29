@@ -427,7 +427,7 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
     let parts = list(&doc["parts"])?;
     let expected = &cmd["expect"];
     if !expected.is_null() {
-        fields(expected, "size count")?;
+        fields(expected, "size count part")?;
     }
     if let Some(count) = expected.get("count") {
         ensure!(
@@ -445,6 +445,18 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
             "Invalid expected size"
         )
     }
+    // New parts have no UUID in the prompt. Resolve a 1-based final position once.
+    let expected_part = if let Some(target) = expected.get("part") {
+        ensure!(expected.get("size").is_some(), "Missing expected size");
+        let part = if let Some(n) = target.as_u64() {
+            n.checked_sub(1).and_then(|i| parts.get(i as usize))
+        } else {
+            parts.iter().find(|p| target.is_string() && p["id"] == *target)
+        }.context("Unknown measurement target")?;
+        Some(&part["id"])
+    } else {
+        None
+    };
     for p in parts {
         let mut copies = 1u64;
         for f in list(&p["features"])? {
@@ -488,7 +500,7 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
         .filter(|p| b.touched.contains(p["id"].as_str().unwrap_or("")))
         .collect::<Vec<_>>();
     let focus = &changed.first().context("No affected part")?["id"];
-    Ok(json!({"doc":doc,"focus":focus,"expected":expected["size"],"changed":changed.len()}))
+    Ok(json!({"doc":doc,"focus":focus,"expected":expected["size"],"expectedPart":expected_part,"changed":changed.len()}))
 }
 
 fn legacy(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {

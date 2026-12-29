@@ -11,9 +11,6 @@ export type ScrollAreaProps = HTMLAttributes<HTMLElement> & {
   children?: ReactNode;
 };
 
-/** Shared themed scrollbar appearance class, composable into other scroll containers. */
-export const scrollbarClass = styles.scrollbar;
-
 /**
  * Native scroll container with the shared themed scrollbar.
  * Forwards ref, DOM props, style and events to the rendered host element.
@@ -23,5 +20,5 @@ export const ScrollArea = forwardRef<HTMLElement, ScrollAreaProps>(function Scro
   ref,
 ) {
   const Tag = as as "div";
-  return <Tag ref={ref as Ref<HTMLDivElement>} className={cn(styles.scrollArea, styles.scrollbar, className)} {...props}>{children}</Tag>;
+  return <Tag ref={ref as Ref<HTMLDivElement>} className={cn(styles.scrollArea, className)} {...props}>{children}</Tag>;
 });

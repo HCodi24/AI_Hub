@@ -1,4 +1,5 @@
 mod compiler;
+mod coordinator;
 mod expression;
 mod trace;
 #[cfg(test)]
@@ -53,6 +54,10 @@ pub(crate) struct Proposal {
     request: String,
     #[serde(default)]
     incomplete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected: Option<[f64; 3]>,
+    #[serde(default, rename = "expectedPart", skip_serializing_if = "Option::is_none")]
+    expected_part: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     past: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -70,10 +75,13 @@ pub(crate) struct Session {
     last_request: Option<String>,
     #[serde(default)]
     repairs: std::collections::HashMap<Uuid, u8>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    reviews: std::collections::HashMap<Uuid, coordinator::Review>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub(crate) enum Action {
+    Coordinate { token: Uuid, event: coordinator::Event },
     Trace {
         token: Uuid,
         attempt: u8,
@@ -101,10 +109,16 @@ pub(crate) enum Action {
     },
     Stage {
         proposal: Proposal,
+        run: Option<Uuid>,
     },
     Apply {
         token: Uuid,
+        run: Option<Uuid>,
+        #[serde(default)]
+        finish: bool,
     },
+    #[serde(skip)]
+    Inspect { token: Uuid, run: Option<Uuid>, finish: bool },
     Cancel,
     Change {
         doc: Value,
@@ -296,14 +310,23 @@ impl Session {
             // Reserve before sending. A reconnect or a concurrent tab cannot reuse a turn.
             Action::Repair { token, attempt } => {
                 let used = self.repairs.get(&token).copied().unwrap_or(0);
-                if !(1..=3).contains(&attempt) || used != attempt - 1 {
+                if self.reviews.contains_key(&token) || !(1..=coordinator::MAX_REPAIRS).contains(&attempt) || used != attempt - 1 {
                     return Err(STALE);
                 }
                 self.repairs.insert(token, attempt);
                 return Ok(()); // No geometry or selection change.
             }
-            Action::Stage { proposal } => {
+            Action::Stage { mut proposal, run } => {
+                self.check_run(run)?;
                 validate(&proposal.doc)?;
+                if let Some(old) = self.pending.as_ref().filter(|p| p.token == proposal.token && p.expected.is_some()) {
+                    proposal.expected = old.expected;
+                    proposal.expected_part = old.expected_part;
+                }
+                if proposal.expected.is_some_and(|size| size.iter().any(|v| !v.is_finite() || *v <= 0.))
+                    || proposal.expected_part.is_some_and(|id| proposal.expected.is_none() || !contains(&proposal.doc, id)) {
+                    return Err(BAD);
+                }
                 if !contains(&proposal.doc, proposal.focus) || proposal.request.len() > 192000
                     || !proposal.past.is_empty() || !proposal.future.is_empty() {
                     return Err(BAD);
@@ -336,15 +359,19 @@ impl Session {
                 self.selected = selected;
                 self.face = face;
             }
-            Action::Apply { token } => {
+            Action::Apply { token, run, finish, .. } => {
+                self.check_run(run)?;
                 let p = self
                     .pending
                     .take()
-                    .filter(|p| p.token == token && !p.incomplete)
+                    .filter(|p| p.token == token && p.incomplete == finish)
                     .ok_or(STALE)?;
                 self.last_request = Some(p.request);
+                self.selected = if finish {
+                    self.selected.filter(|id| contains(&p.doc,*id))
+                        .or_else(|| contains(&p.doc,p.focus).then_some(p.focus))
+                } else { Some(p.focus) };
                 self.history.commit(p.doc);
-                self.selected = Some(p.focus);
                 self.face = None;
                 self.applied = true;
             }
@@ -473,11 +500,25 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
     };
     let trace_path = dir.join(format!("{}.trace.json", input.project));
     trace::expire(&trace_path);
+    let mut progress = None;
     let session = match input.action {
+        Action::Inspect { token, run, finish } => {
+            let session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if input.revision != Some(session.revision) { return Err(STALE); }
+            session.check_run(run)?;
+            let p = session.pending.filter(|p| p.token == token && p.incomplete == finish).ok_or(STALE)?;
+            return serde_json::to_value(p).map_err(|_| IO);
+        }
+        Action::Coordinate { token, event } => {
+            let mut session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if input.revision != Some(session.revision) { return Err(STALE); }
+            progress = Some(session.coordinate(token, event)?);
+            session
+        }
         Action::Trace { token, attempt, frame } => {
             let session = existing.ok_or(StatusCode::NOT_FOUND)?;
             if input.revision != Some(session.revision)
-                || session.repairs.get(&token).copied().unwrap_or(0) != attempt || attempt > 3 {
+                || session.repairs.get(&token).copied().unwrap_or(0) != attempt || attempt > coordinator::MAX_REPAIRS {
                 return Err(STALE);
             }
             return trace::save(&trace_path, input.chat, input.project, session.revision, token, attempt, frame);
@@ -546,6 +587,7 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
                 applied: false,
                 last_request: None,
                 repairs: Default::default(),
+                reviews: Default::default(),
             }
         }
         action => {
@@ -563,6 +605,7 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
     }
     std::fs::create_dir_all(&dir).map_err(|_| IO)?;
     crate::core::fs::write_atomic(&path, &data, true).map_err(|_| IO)?;
+    if let Some(result) = progress { return Ok(result); }
     serde_json::to_value(session).map_err(|_| IO)
 }
 pub(crate) async fn handle(
@@ -575,6 +618,17 @@ pub(crate) async fn handle(
         }
     }
     let root = crate::core::paths::data_dir(&state.config_path).map_err(|_| IO)?;
+    // Read the persisted proposal, release the file lock for OCCT, then compare
+    // the revision and cancellation state again in the committing transaction.
+    if let Action::Apply { token, run, finish } = &input.action {
+        let read = Input { project: input.project, chat: input.chat, revision: input.revision,
+            action: Action::Inspect { token: *token, run: *run, finish: *finish } };
+        let dir = root.clone();
+        let proposal = tokio::task::spawn_blocking(move || transact(&dir, read)).await.map_err(|_| IO)??;
+        if cfg!(feature="native-step") || *finish || !proposal["expected"].is_null() {
+            super::project_build::verify(&proposal).await?;
+        }
+    }
     tokio::task::spawn_blocking(move || transact(&root, input))
         .await
         .map_err(|_| IO)?

@@ -3,7 +3,7 @@ import { createStore, type StoreApi } from "zustand";
 import type { History, Project } from "@/lib/cad/mscad";
 
 export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean;space?:"auto"|"manual"};
-export type CadReview={token:string;request:string;doc:Project;focus:string;incomplete?:boolean;past?:Project[];future?:Project[]};
+export type CadReview={token:string;request:string;doc:Project;focus:string;incomplete?:boolean;expected?:number[];expectedPart?:string;past?:Project[];future?:Project[]};
 export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: History; cadDraft?:CadDraft;
   galleryRestore?:{doc:Project;partial:boolean};
   sourcePath?: string;
@@ -18,7 +18,7 @@ export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;loo
 type PreviewView = {
   turns: Record<string,CadTurn>;
   /** Only the running job owns this marker. Never restore it from chat history. */
-  cadBuild?: {token:string};
+  cadBuild?: {token:string;progress?:string};
   editingCadPath?: string;
   files: PreviewFile[];
   active: string | null;

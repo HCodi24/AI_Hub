@@ -7,7 +7,7 @@ import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {buildProject,projectSchema} from "../src/lib/cad/mscad.ts";
 import {cadTraceFrame,repairScope} from "../src/lib/cad/cad-program.ts";
-import {projections,pageFor} from "../src/lib/cad/technical.ts";
+import {projections,pageFor} from "./drawing-reference.ts";
 import {replayCadTrace} from "./replay-cad.mjs";
 
 globalThis.self=globalThis;
@@ -21,10 +21,7 @@ test("replay verifies the original gap and the corrected sketch",{skip:!process.
   const strokes=[line([0,0],[20,0]),line([20,0],[20,10]),line([20,10],[0,10]),line([0,10],[0,0])];
   const native=globalThis.fetch;
   t.mock.method(globalThis,"fetch",async(route,init)=>{
-    assert.equal(route,"/api/cad/primitive");
-    if(JSON.parse(init.body).features[0].sketch.strokes.at(-1).b[1]!==0)
-      return Response.json({code:"OPEN_PROFILE",step:1,sketch:1,
-        repair:{strokes,removed:0,joined:1,maxShiftMm:1e-6}},{status:422});
+    assert.ok(["/api/cad/build-project","/api/cad/dimensions"].includes(route));
     return native(new URL(route,base),init);
   });
   const id=uuid();
@@ -43,17 +40,14 @@ test("replay verifies the original gap and the corrected sketch",{skip:!process.
 
 const uuid=()=>crypto.randomUUID();
 const base=process.env.MUTIS_CAD_TEST_URL;
-for(const code of ["INVALID_SUPPORT","EXTRUDE_FAILED"]){
+for(const code of ["INVALID_SUPPORT","INVALID_VALUE"]){
   test("tray replay: "+code+" preserves the bottom and recovers the rear rim",{skip:!base},async t=>{
     const dir=await mkdtemp(join(tmpdir(),"qa-mscad-"));
     t.after(()=>rm(dir,{recursive:true,force:true}));
     const path=join(dir,"rim.trace.json");
     const native=globalThis.fetch;
     t.mock.method(globalThis,"fetch",async(route,init)=>{
-      assert.equal(route,"/api/cad/primitive");
-      const first=JSON.parse(init.body).features?.[0];
-      // The native zero-depth guard is tested directly in Rust. Public preflight rejects zero earlier.
-      if(first?.value===0)return Response.json({code:"EXTRUDE_FAILED",step:1,sketch:1},{status:422});
+      assert.ok(["/api/cad/build-project","/api/cad/dimensions"].includes(route));
       return native(new URL(route,base),init);
     });
     const bottom={id:uuid(),name:"private",folder:"private",color:"#123456",yaw:0,xyz:[0,0,0],
@@ -62,7 +56,7 @@ for(const code of ["INVALID_SUPPORT","EXTRUDE_FAILED"]){
       strokes:[{kind:"rect",a,b,construction:false,sides:4,width:1,sweep:90}]});
     const rim=rect([0,0,5],[0,0,1],[0,0],[315,10]);
     const tab=rect([160,5,15],[0,1,0],[-5,-5],[5,5]);
-    const features=[{kind:"extrude",axis:0,count:2,value:code==="EXTRUDE_FAILED"?0:20,sketch:rim.id}];
+    const features=[{kind:"extrude",axis:0,count:2,value:code==="INVALID_VALUE"?0:20,sketch:rim.id}];
     if(code==="INVALID_SUPPORT")features.push({kind:"fuse",support:"end",axis:0,count:2,value:20,sketch:tab.id});
     const rear={...bottom,id:uuid(),shape:null,features};
     const doc=projectSchema.parse({name:"private",parts:[bottom,rear],sketches:[rim,tab,rect([0,0,0],[0,0,1],[1,1],[2,2])]});

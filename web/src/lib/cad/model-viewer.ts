@@ -282,7 +282,7 @@ export class ModelViewer {
     return {plane,outline:Array.from(edges.values()).slice(0,2048)};
   }
 
-  showSketches(sketches: Sketch[]) {
+  showSketches(sketches: Sketch[],color=0x1677ef) {
     const sketchOnly = this.box.isEmpty();
     for (const sketch of sketches) {
       const {world} = frame(sketch.plane);
@@ -297,7 +297,7 @@ export class ModelViewer {
         const geometry=new THREE.BufferGeometry();
         geometry.setAttribute("position",new THREE.Float32BufferAttribute(coords,3));
         const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({
-          color:construction ? 0xda8112 : 0x1677ef,depthTest:false,depthWrite:false,
+          color:construction ? 0xda8112 : color,depthTest:false,depthWrite:false,
         }));
         lines.renderOrder=900;
         this.group.add(lines);

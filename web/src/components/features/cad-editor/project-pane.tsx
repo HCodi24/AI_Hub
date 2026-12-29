@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
-import { Box, Folder, Plus, Redo2, Save, Settings, Trash2, Undo2 } from "lucide-react";
+import { ArrowLeft, Box, ChevronDown, FileText, Folder, MoreHorizontal, PencilRuler, Plus, Redo2, Save, Scissors, Settings, Trash2, Undo2 } from "lucide-react";
 import { Dialog } from "@/components/dialog/dialog";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
@@ -18,9 +18,10 @@ import { AiCadPane } from "./ai-cad-pane";
 import { LiveBuildToggle } from "./live-build";
 import { AssemblyTools } from "./assembly-tools";
 import { TechnicalSheet } from "./technical-sheet";
-import { solidRequest } from "@/lib/cad/mscad";
+import { previewBeforeFailure, sideCutCandidate, solidRequest } from "@/lib/cad/mscad";
 import { ModelPane } from "../preview/model-pane";
 import { GeometryCache, ProjectStream } from "@/lib/cad/geometry-cache";
+import { DimensionMismatch, formatMeasurement, measureGeometry } from "@/lib/cad/cad-program";
 import { SketchEditor } from "./sketch-editor";
 import { planes } from "@/lib/cad/sketch";
 import type { Sketch } from "@/lib/cad/mscad";
@@ -193,9 +194,24 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     return ()=>{active=false;};
   },[storeId,path,ready,history]);
   const pending=file?.review?.incomplete?file.review:undefined;
-  const doc = pending?.doc??history.current;
+  const savedDoc=history.current;
+  const doc = pending?.doc??savedDoc;
   const [planeIndex,setPlane] = useState(0);
-  const [tools,setTools] = useState(()=>{try{return localStorage.getItem("mscad-tools")==="1";}catch{return false;}});
+  const [menu,setMenu] = useState<"Sketch"|"Tạo khối"|"Thêm công cụ"|"Khung tên"|"Mặt cắt"|null>(null);
+  const toolbar=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!menu)return;
+    if(hidden || !toolbar.current){setMenu(null);return;}
+    function dismiss(event:Event){
+      if(!toolbar.current?.contains(event.target as Node))setMenu(null);
+    }
+    document.addEventListener("pointerdown",dismiss,true);
+    document.addEventListener("focusin",dismiss);
+    return ()=>{
+      document.removeEventListener("pointerdown",dismiss,true);
+      document.removeEventListener("focusin",dismiss);
+    };
+  },[menu,hidden]);
   const [shift,setShift] = useState("0");
   const [feature,setFeature] = useState<boolean|number>(false);
   const [ai,setAi] = useState<History>();
@@ -223,8 +239,15 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   const selected = doc.parts.find(p => p.id === id) ?? doc.parts[0];
   const [editing,edit] = useState<Part | "new" | null>(null);
   const [load,setLoad]=useState<{doc:Project;stream:ProjectStream;visible?:Sketch[]}>();
-  const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; issues:PartIssue[] }>();
+  const [focusIssue,setFocusIssue]=useState<{id:string}>();
+  const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; issues:PartIssue[]; mismatch?:DimensionMismatch }>();
+  const mismatch=built?.doc===doc?built.mismatch:undefined;
+  const [kept,setKept]=useState<Project>();
+  const compact=!!mismatch && kept===doc;
+  const correction=doc.bindings?.length?undefined:mismatch?.correction;
   const issues=built?.doc===doc?built.issues:[];
+  const selectedIssue=issues.find(i=>i.part===selected);
+  const fixedCut=pending && selectedIssue && sideCutCandidate(doc,selectedIssue);
   const [error,setError] = useState("");
   const complete=built?.doc===doc && !issues.length && !error;
   const [retry,rebuild] = useState(0);
@@ -232,6 +255,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   const editJob=useRef<AbortController|null>(null);
   useEffect(()=>()=>editJob.current?.abort(),[]);
   const cache = useRef(new Map<string,Solid>());
+  const lastGood=useRef<{doc:Project;items:BuiltPart[]}|null>(null);
   const [decoded]=useState(()=>new GeometryCache());
   // ModelPane assigns the picture once the model is drawn: keep a small copy for the drawing list.
   const [thumbnail] = useState(() => {
@@ -265,15 +289,37 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       setError("");
       const result=await buildProject(doc,job.signal,cache.current,false,item=>stream.append(item));
       job.signal.throwIfAborted();
+      const failure=result.issues.find(i=>i.status==="failed" && i.error.diagnostic?.step)??result.issues.find(i=>i.status==="failed");
+      if(failure){
+        stream.fallback=await previewBeforeFailure(doc,failure,job.signal,cache.current);
+        job.signal.throwIfAborted();
+        if(!stream.fallback && pending && lastGood.current?.doc===savedDoc){
+          const prior=lastGood.current.items.find(i=>i.part.id===failure.part.id);
+          if(prior)stream.fallback={...prior,part:{...prior.part,name:prior.part.name+" · Bản đã lưu",color:"#d89232"}};
+        }
+        if(stream.fallback)stream.append(stream.fallback);
+      }else if(!pending && !result.issues.length)lastGood.current={doc,items:result.items};
       cache.current = result.cache;
-      setBuilt({doc,items:result.items,issues:result.issues});
+      let mismatch:DimensionMismatch|undefined;
+      if(pending?.expected && !result.issues.length){
+        try {
+          const measurement=await measureGeometry(result.items,job.signal,pending.expected,pending.expectedPart,doc);
+          job.signal.throwIfAborted();
+          formatMeasurement(result.items,measurement,pending.expected,pending.expectedPart);
+        } catch(e) {
+          if(!(e instanceof DimensionMismatch))throw e;
+          mismatch=e;
+          setError(e.message);
+        }
+      }
+      setBuilt({doc,items:result.items,issues:result.issues,mismatch});
     }
     void build().catch(e => { if (!job.signal.aborted) setError(String(e.message)); }).finally(()=>stream.finish());
     return () => {
       job.abort();
       repairJob.current?.abort();
     };
-  }, [doc,retry,thumbnail,ready]);
+  }, [doc,retry,thumbnail,ready,pending,savedDoc]);
 
   function update(next: History["current"]|"undo"|"redo",focus?:string,note?:string) {
     editJob.current?.abort();
@@ -287,9 +333,12 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       }
       // Editing a sketch can invalidate several existing parts at once.
       // Keep the last complete revision until the whole edit has been checked.
-      if(!pending && next.parts.length && (next.parts!==doc.parts || next.sketches!==doc.sketches)){
-        const result=await buildProject(next,job.signal,cache.current);
+      const mate=next.parts.findIndex(p=>p.id===focus && p.mount && p.mount!==doc.parts.find(q=>q.id===focus)?.mount);
+      if(mate>=0 || (!pending && next.parts.length && (next.parts!==doc.parts || next.sketches!==doc.sketches))){
+        const result=await buildProject(next,job.signal,cache.current,false,undefined,pending?mate:undefined);
         job.signal.throwIfAborted();
+        const rejected=result.issues.find(i=>i.part.id===focus);
+        if(mate>=0 && rejected)throw rejected.error;
         const failed=result.issues.find(i=>i.status==="failed");
         if(failed){
           const saved=await cadAction(storeId,path,{op:"stage",proposal:{
@@ -299,7 +348,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
           else notify("Không lưu được bản nháp. Kiểm tra phiên bản backend.");
           return;
         }
-        cache.current=result.cache;
+        if(!pending)cache.current=result.cache;
       }
       const saved=await cadAction(storeId,path,{op:"change",doc:next,
         selected:focus??next.parts.find(p=>p.id===selected?.id)?.id},file);
@@ -320,7 +369,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     void buildWithRepair(part,job.signal,doc).then(({repair,solid})=>{
       if(job.signal.aborted || !repair || repair.before!==drawing)return;
       const next=sketches.map(s=>s===drawing?repair.after:s);
-      cache.current.set(solidRequest(part,next,doc.parts),solid);
+      if(!part.mount)cache.current.set(solidRequest(part,next),solid);
       update({...doc,sketches:next},part.id,repair.summary);
     }).catch(e=>{if(!job.signal.aborted)notify(String(e.message));});
   }
@@ -331,10 +380,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     try {
       if(discard)await cadAction(storeId,path,{op:"cancel"},file);
       else {
-        const {token,request}=pending;
-        const staged=await cadAction(storeId,path,{op:"stage",proposal:{token,request,doc,focus:selected!.id}},file);
-        if(!staged)throw Error("Bản nháp đã thay đổi.");
-        await cadAction(storeId,path,{op:"apply",token});
+        await cadAction(storeId,path,{op:"apply",token:pending.token,finish:true},file);
       }
       setSketch("");setPanel(null);resetEditor(n=>n+1);
     } catch(e){notify(String(e));}
@@ -374,12 +420,13 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
             f.kind==="revolve"?f.value+"°":f.kind==="mirror"?["YZ","XZ","XY"][f.axis]:
             f.support==="through"?"Xuyên · "+Math.abs(list[0].value)+" mm":
             ["loft","sweep"].includes(f.kind)?"":(f.kind==="fillet"?"R":"")+f.value+" mm";
-          return <section key={i}>
+          const failed=selectedIssue?.error.diagnostic?.step===i+1;
+          return <section key={i} data-failed={failed || undefined}>
             {[f.sketch,f.second].map(ref=>{
               const s=sketches.find(item=>item.id===ref);
               return s && <button key={ref} onClick={()=>setSketch(s.id)}>{s.name}<small>{s.plane.label}</small></button>;
             })}
-            <button onClick={()=>setFeature(i)}>{label}<small>{f.support==="end"?"Mặt cuối · ":""}{dimension}</small></button>
+            <button onClick={()=>setFeature(i)}>{failed && "Lỗi bước "+(i+1)+" · "}{label}<small>{f.support==="end"?"Mặt cuối · ":""}{dimension}</small></button>
           </section>;
         })}
       </div>
@@ -397,15 +444,13 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" });
     takeTab(storeId,path);
   };
-  const back = !drawing && <>
-      <Button size="sm" aria-label="Về danh sách MSCAD" title="Về danh sách MSCAD" onClick={toList}><img src="/app/brand/mutis-logo.svg" width={18} height={18} alt="" /></Button>
-  </>;
-  const manual = <>
-      {!drawing && <>
-      <Button size="sm" onClick={()=>setPanel(panel==="assembly"?null:"assembly")}>Lắp ráp</Button>
+  const extra=storeId!==null && !aiPane;
+  const commands = <>
+      <Button size="sm" aria-pressed={panel==="assembly"} onClick={()=>setPanel(panel==="assembly"?null:"assembly")}>Lắp ráp</Button>
       <Button size="sm" disabled={!selected || !complete || !!pending} onClick={()=>setPanel(panel==="sheet"?null:"sheet")}>Bản vẽ</Button>
-      {storeId!==null && !aiPane && <Button size="sm" onClick={()=>setAi(history)}>AI CAD</Button>}
-      {storeId!==null && !aiPane && <LiveBuildToggle/>}
+      {extra && <Button size="sm" onClick={()=>setAi(history)}>AI CAD</Button>}
+  </>;
+  const sketchTools = <>
       <select aria-label="Mặt phẳng" value={planeIndex} onChange={e=>setPlane(Number(e.target.value))}>
         {planes.map((p,i)=><option key={p.label} value={i}>{p.label}</option>)}
       </select>
@@ -419,11 +464,15 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         addSketch({plane:{...plane,origin,label:plane.label+(+shift?" · "+shift+" mm":"")}});
       }}>+ Sketch</Button>
       {inUse.size>0 && <Button size="sm" onClick={()=>toggleProfiles(!showProfiles)}>{showProfiles?"Ẩn biên":"Hiện biên"}</Button>}
-      {sketches.length>0 && <select aria-label="Mở Sketch" value="" onChange={e=>setSketch(e.target.value)}>
+      {sketches.length>0 && <select aria-label="Mở Sketch" value="" onChange={e=>{setMenu(null);setSketch(e.target.value);}}>
         <option value="">Sửa Sketch ({sketches.length})</option>
         {sketches.map(s=><option key={s.id} value={s.id}>{s.name} · {s.plane.label}</option>)}
       </select>}
+  </>;
+  const buildTool=(selected || sketches.length>0) && <Button size="sm" onClick={()=>setFeature(true)}>Dựng 3D</Button>;
+  const solidTools = <>
       <Button size="sm" onClick={() => edit("new")} disabled={doc.parts.length >= 100}>+ Chi tiết</Button>
+      {buildTool}
       {selected && <>
         <select aria-label="Chi tiết" value={selected.id} onChange={e => select(e.target.value)}>
           {folders.map(folder => <optgroup key={folder} label={folder || "Chưa phân nhóm"}>
@@ -432,62 +481,108 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
           </optgroup>)}
         </select>
         {selected.shape && <Button size="sm" onClick={() => edit(selected)}>Sửa khối gốc</Button>}
-        <Button size="sm" disabled={doc.parts.some(p=>p.mount?.parent===selected.id)} onClick={() => update({...doc,parts: doc.parts.filter(p => p !== selected)})}>Xóa</Button>
+        <Button size="sm" variant="danger" disabled={doc.parts.some(p=>p.mount?.parent===selected.id)} onClick={() => update({...doc,parts: doc.parts.filter(p => p !== selected)})}>Xóa chi tiết</Button>
       </>}
-      </>}
-      {(selected || sketches.length>0) && <Button size="sm" onClick={()=>setFeature(true)}>Dựng 3D</Button>}
-      {drawing && <Button size="sm" disabled={inUse.has(drawing.id)} title={inUse.has(drawing.id)?"Sketch đang được dùng để dựng khối":undefined} onClick={()=>{
+  </>;
+  const sketchActions = drawing && <>
+      {buildTool}
+      <Button size="sm" disabled={inUse.has(drawing.id)} title={inUse.has(drawing.id)?"Sketch đang được dùng để dựng khối":undefined} onClick={()=>{
         update({...doc,sketches:sketches.filter(s=>s!==drawing)});
         setSketch("");
-      }}>Xóa Sketch</Button>}
+      }}>Xóa Sketch</Button>
   </>;
-  // With a model on screen everything sits in the view's side panel, so no row is left above the view.
   const sheet=complete && !pending && panel==="sheet" && selected;
-  const inPanel = !drawing && !sheet;
   const edits=pending??history;
   const common = <>
       <Button size="sm" title="Hoàn tác" aria-label="Hoàn tác" disabled={!edits.past?.length} onClick={() => update("undo")}>
-        {inPanel ? <Undo2 size={17} aria-hidden="true" /> : "Hoàn tác"}
+        {drawing ? "Hoàn tác" : <Undo2 size={17} aria-hidden="true" />}
       </Button>
       <Button size="sm" title="Làm lại" aria-label="Làm lại" disabled={!edits.future?.length} onClick={() => update("redo")}>
-        {inPanel ? <Redo2 size={17} aria-hidden="true" /> : "Làm lại"}
+        {drawing ? "Làm lại" : <Redo2 size={17} aria-hidden="true" />}
       </Button>
-      <SaveNameButton small icon={inPanel && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || !complete || !!pending} save={name => void download(name)}
+      <SaveNameButton small icon={!drawing && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || !complete || !!pending} save={name => void download(name)}
         initial={doc.name === "Thiết kế mới" ? doc.parts[0]?.name ?? "" : doc.name} />
   </>;
   const assembly = !drawing && panel==="assembly" && <AssemblyTools key={(selected?.id??"")+revision} doc={doc} part={selected}
     save={(next,id)=>{update(next,id);setPanel(null);}} close={()=>setPanel(null)}/>;
-  const actions = <div className={styles.dock}>
-    <div className={styles.history} role="group" aria-label="Lịch sử và lưu bản vẽ">{common}</div>
-    {!hasModel ? <div className={styles.row}>{manual}</div> : <details open={tools} onToggle={e=>{
-      const open=e.currentTarget.open;
-      setTools(open);
-      try{localStorage.setItem("mscad-tools",open?"1":"0");}catch{/* Storage unavailable. */}
-    }}>
-      <summary>Công cụ</summary>
-      <div className={styles.row}>{manual}</div>
-    </details>}
-    {assembly}
-  </div>;
+  function dropdown(label:NonNullable<typeof menu>, icon:ReactNode, contents:ReactNode){
+    const more=label==="Thêm công cụ";
+    return <div className={more ? styles.more : styles.group} data-compact-only={more && !extra || undefined}>
+      <Button size="sm" variant="ghost" aria-label={label} title={label} aria-expanded={menu===label}
+        onClick={()=>setMenu(menu===label?null:label)}>
+        {icon}{!more && <><span>{label}</span><ChevronDown size={14}/></>}
+      </Button>
+      {menu===label && <div role="group" aria-label={label} className={styles.dropdown}>{contents}</div>}
+    </div>;
+  }
+  function commandBar(children:ReactNode){
+    return <div className={styles.toolbar} ref={toolbar} role="group" aria-label="Công cụ MSCAD" data-sheet={!!sheet || undefined}
+        onKeyDown={e=>{
+          if(e.key!=="Escape" || !menu)return;
+          e.stopPropagation();
+          toolbar.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
+          setMenu(null);
+        }}
+        onClickCapture={e=>{
+          if((e.target as Element).closest("button:not([aria-expanded])"))setMenu(null);
+        }}>
+        <div className={styles.history} role="group" aria-label="Lịch sử và lưu bản vẽ">{common}</div>
+        {children}
+      </div>;
+  }
   return <section className={`${styles.pane} ${styles.workspace}`} hidden={hidden}>
-    {!inPanel && <div className={styles.row}>{back}{manual}{common}</div>}
+    {drawing ? <div className={styles.row}>{sketchActions}{common}</div> :
+      !sheet && ready && !showing && commandBar(<>
+        {dropdown("Sketch",<PencilRuler size={16}/>,sketchTools)}
+        {dropdown("Tạo khối",<Box size={16}/>,solidTools)}
+        <div className={styles.direct}>{commands}</div>
+        {dropdown("Thêm công cụ",<MoreHorizontal size={18}/>,<>
+          <div className={styles.compact}>{commands}</div>
+          {extra && <LiveBuildToggle/>}
+        </>)}
+      </>)}
     {!saved && <div role="alert">Không tự lưu được. Hãy lưu tệp trước khi đóng.</div>}
-    {!inPanel && assembly}
-    {error && !drawing && <div role="alert" className={styles.row}>{error} <Button onClick={()=>rebuild(n => n+1)}>Thử lại</Button></div>}
+    {!showing && assembly}
+    {error && !drawing && !compact && <div role="alert" className={styles.row}>{error} {!mismatch && <Button onClick={()=>rebuild(n => n+1)}>Thử lại</Button>}</div>}
     {!drawing && !showing && (pending || issues.length>0) && <div className={styles.partial}>
       <div className={styles.row}>
-        <strong role="status">Bản nháp · {built?.doc===doc?`Đã dựng ${built.items.length}/${doc.parts.length} chi tiết`:"Đang dựng…"}</strong>
+        <strong role="status">Bản nháp · {built?.doc===doc?`Đã dựng ${built.items.length}/${doc.parts.length} chi tiết`:"Đang dựng…"}
+          {mismatch && " · Chưa đạt kích thước"}
+        </strong>
         {issues.length>0 && <Button size="sm" onClick={()=>rebuild(n=>n+1)}>Thử lại</Button>}
+        {fixedCut && <Button size="sm" title="Giữ nguyên Sketch và chiều sâu, bỏ liên kết mặt cuối trong bản nháp"
+          onClick={()=>update(fixedCut,selected.id,"Đã đổi sang mặt phẳng cố định trong bản nháp. Kiểm tra khe trước khi áp dụng.")}>
+          Thử cắt trên mặt phẳng cố định
+        </Button>}
         {pending && <>
+          {mismatch && <Button size="sm" onClick={()=>{
+            setKept(compact?undefined:doc);
+            if(!compact){
+              const part=mismatch.details.find(d=>d.part.id===selected?.id && d.axes)?.part??mismatch.details.find(d=>d.axes)?.part;
+              if(part){select(part.id);setFocusIssue({id:part.id});}
+              setPanel("assembly");
+            }else setPanel(null);
+          }}>{compact?"Xem sai lệch":"Giữ nháp và chỉnh sửa"}</Button>}
+          {!compact && correction && <Button size="sm" disabled={saving} onClick={()=>{
+            const parts=doc.parts.map(p=>p.id===correction.part.id?correction.part:p);
+            update({...doc,parts},correction.part.id,"Đã sửa bản nháp. Kiểm tra hình dạng trước khi áp dụng.");
+          }}>{correction.label}</Button>}
           <Button size="sm" disabled={saving} onClick={()=>void finishDraft(true)}>Bỏ bản nháp</Button>
           <Button size="sm" disabled={saving || !complete || !selected} onClick={()=>void finishDraft(false)}>Áp dụng bản đã sửa</Button>
         </>}
       </div>
+      {!compact && !!mismatch?.details.length && <ul>{mismatch.details.map(({part,axes,gap})=><li key={part.id}>
+        <button type="button" aria-pressed={focusIssue?.id===part.id} onClick={()=>{select(part.id);setPanel(null);setFocusIssue({id:part.id});}}>
+          <strong>{part.name}</strong>{axes && " · Biên "+axes}
+          {gap>0.05 && " · Cách chi tiết gần nhất ít nhất "+(Math.floor(gap*100)/100)+" mm"}
+        </button>
+      </li>)}</ul>}
       {issues.length>0 && <>
         <p>Chưa thể xuất STEP hoặc lưu tệp .mscad. Chọn chi tiết để sửa.</p>
         <ul>{issues.map(({part,status,error})=><li key={part.id}>
-          <button type="button" aria-pressed={selected?.id===part.id} onClick={()=>{select(part.id);setTools(true);}}>
+          <button type="button" aria-pressed={selected?.id===part.id} onClick={()=>{select(part.id);setPanel(null);setFocusIssue({id:part.id});}}>
             <strong>{status==="failed"?"Lỗi":"Đang chờ"} · {part.name}</strong> — {error.message}
+            {load?.doc===doc && load.stream.fallback?.part.id===part.id && <strong> · {load.stream.fallback.step===undefined?"Đang xem bản đã lưu":"Chỉ xem đến bước "+load.stream.fallback.step}</strong>}
           </button>
         </li>)}</ul>
       </>}
@@ -496,7 +591,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       full={doc.parts.length>=100} close={()=>setFeature(false)}
       save={(part,solid,repair)=>{
         const next=repair?sketches.map(s=>s===repair.before?repair.after:s):sketches;
-        cache.current.set(solidRequest(part,next,doc.parts),solid);
+        if(!part.mount)cache.current.set(solidRequest(part,next),solid);
         update({...doc,sketches:next,parts:doc.parts.some(p=>p.id===part.id)?doc.parts.map(p=>p.id===part.id?part:p):[...doc.parts,part]},part.id,repair?.summary);
         setSketch("");
       }}/>}
@@ -507,15 +602,20 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     {drawing ? <SketchEditor key={drawing.id+revision} sketch={drawing} exit={finishSketch}
       save={next=>update({...doc,sketches:sketches.map(s=>s===drawing?next:s)})} /> :
       built?.doc===doc && sheet ? <TechnicalSheet key={revision} doc={doc} items={built.items}
-        save={sheet=>update({...doc,sheet})} close={()=>setPanel(null)}/> :
+        save={sheet=>update({...doc,sheet})}
+        renderToolbar={(title,section,output)=>commandBar(<>
+          <Button size="sm" variant="ghost" aria-label="Về 3D" title="Về 3D" onClick={()=>setPanel(null)}><ArrowLeft size={16}/><span>Về 3D</span></Button>
+          {dropdown("Khung tên",<FileText size={16}/>,title)}
+          {dropdown("Mặt cắt",<Scissors size={16}/>,section)}
+          <div className={styles.sheetOutput}>{output}</div>
+        </>)}/> :
       <ModelPane path={path} hidden={hidden} project={showing??(ready && load?.doc===doc?load.stream:null)}
         projectName={drawingName(doc)} decoded={decoded} previewing={!!showing}
         exportBlocked={!!showing || !!pending || !complete || !hasModel}
         thumbnail={!showing && !pending && hasModel?thumbnail:undefined}
         sketches={showing?undefined:showProfiles?doc.sketches:load?.visible}
-        onSketch={showing?undefined:addSketch} onBack={toList}
-        actions={showing?undefined:actions} outline={showing?undefined:outline} />}
-    {/* Under the view: nothing goes above its button row. */}
+        focusIssue={focusIssue} onSketch={showing || issues.length?undefined:addSketch} onBack={toList}
+        outline={showing?undefined:outline} />}
     {file?.miss && file.miss.history===history && <div role="status" className={styles.miss}>Bản vẽ {file.miss.text}</div>}
     {aiPane}
   </section>;

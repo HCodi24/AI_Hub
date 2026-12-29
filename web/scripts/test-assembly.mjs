@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assemblyTransform,start,change,serialize,deserialize,solidRequest} from "../src/lib/cad/mscad.ts";
-import {projections,pageFor,dxf,pdfFromJpeg} from "../src/lib/cad/technical.ts";
+import {start,change,serialize,deserialize} from "../src/lib/cad/mscad.ts";
+import {assemblyTransform} from "./mate-reference.ts";
+import {projections,pageFor,dxf,pdfFromJpeg} from "./drawing-reference.ts";
 
 const part={id:crypto.randomUUID(),shape:{kind:"box",length:10,width:20,height:30},folder:"",name:"Base",color:"#000000",xyz:[10,20,30],yaw:0};
 const sheet={title:"Đế",author:"Test",code:"A1",dimensions:true,cut:15};
@@ -17,7 +18,7 @@ test("four local mates, chained move, cycle rejection and history",()=>{
   const h=start({parts:[part,child],sheet,name:"Assembly"});
   const moved={...part,mount:{...mount,kind:"free",fixed:true,parent:undefined,offset:[50,10,5]}};
   const next=deserialize(serialize(change(h,{...h.current,parts:[moved,child]})));
-  assert.deepEqual(JSON.parse(solidRequest(child,[],next.current.parts)).transform.slice(0,3),[52,13,12]);
+  assert.deepEqual(assemblyTransform(child,next.current.parts).slice(0,3),[52,13,12]);
   assert.deepEqual(change(next,"undo").current,h.current);
   assert.throws(()=>assemblyTransform(child,[child,{...part,mount:{...mount,parent:child.id}}]),/vòng/);
 });

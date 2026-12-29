@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculate,canRepair,compileProgram,repairScope,reviewPictures,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
+import {calculate,canRepair,compileProgram,repairScope,reviewPictures,reviewProgram,measureGeometry,formatMeasurement,DimensionMismatch} from "../src/lib/cad/cad-program.ts";
+import {verifyGeometry} from "./mesh-reference.mjs";
 import {cadPayload,cadPrompt,cadRepairPrompt,cadRepairNote,canApplyCad} from "../src/lib/cad/ai-cad.ts";
 import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad.ts";
-import {projections} from "../src/lib/cad/technical.ts";
+import {projections} from "./drawing-reference.ts";
 
 const empty={name:"Ghế",parts:[]};
 const compile=(input,doc=empty)=>compileProgram(doc,input,x=>projectSchema.parse(x));
@@ -50,7 +51,7 @@ function failed(part,code,extra={}){
   const diagnostic={partId:part.id,step:1,code,...extra};
   return {part,status:"failed",error:Object.assign(Error(code),{diagnostic})};
 }
-test("repairs stop at success, repeated location, or three requests and retain the original target",async()=>{
+test("repairs respect the coordinator stop decision and retain the original target",async()=>{
   assert.throws(()=>compile({...chair,expect:{...chair.expect,count:20}}),/20/);
   for(const [codes,limit,ok] of [[[],0,true],[["A","B","C"],3,true],[["A","B","B"],2,false],
     [["A","B","C","D"],3,false],[["A","B","A"],2,false],[["A","A"],1,false],
@@ -61,7 +62,9 @@ test("repairs stop at success, repeated location, or three requests and retain t
       const code=codes[builds++];
       const issues=code?[typeof code==="number"?failed(next.parts[0],"GAP",{errorMm:code}):failed(next.parts[0],code)]:[];
       return {doc:next,issues};
-    },async ({part,diagnostic},attempt)=>{
+    },async ({part,diagnostic},attempt,error,failures)=>{
+      assert.equal(failures,1);
+      if(attempt>limit)throw error;
       assert.equal(++calls,attempt);
       assert.equal(part.features[0].value,13-attempt);
       return {op:"repair",partId:part.id,step:diagnostic.step,feature:{value:12-attempt}};
@@ -105,6 +108,66 @@ test("a repair is asked only for faults in the program and keeps the original ta
   assert.equal(projectSchema.parse(scope.apply(valid)).parts[0].features[0].value,9);
   assert.equal(part.features[0].value,12);
 });
+test("native measurements require a server decision and preserve the requested scope",async t=>{
+  const signal=new AbortController().signal;
+  const items=[{part:{id:"rim",name:"Vành"},solid:{}}];
+  const expected=[320,400,170];
+  let reply;
+  const request=t.mock.method(globalThis,"fetch",async(url,init)=>{
+    assert.equal(url,"/api/cad/dimensions");
+    assert.equal(init.signal,signal);
+    assert.deepEqual(JSON.parse(init.body),{parts:[{id:"rim",bounds:[0,0,0,321,400,170]}],expected,expectedPart:"rim"});
+    return reply;
+  });
+  await assert.rejects(measureGeometry(items,signal,expected,"rim"),/OCCT/);
+  assert.equal(request.mock.calls.length,0);
+  items[0].solid.bounds=[0,0,0,321,400,170];
+  reply=new Response(null,{status:404});
+  await assert.rejects(measureGeometry(items,signal,expected,"rim"),/404/);
+  reply=Response.json({});
+  await assert.rejects(measureGeometry(items,signal,expected,"rim"));
+  // Simulate a backend with stricter tolerance. The UI must not overrule it.
+  reply=Response.json({status:"mismatch",size:[321,400,170],overall:[321,400,170],deviation:1,
+    edges:[{axis:"X",min:["rim"],max:["rim"]}],details:[{id:"rim",axes:["X"],gap:0}]});
+  const result=await measureGeometry(items,signal,expected,"rim");
+  assert.throws(()=>formatMeasurement(items,result,expected,"rim"),e=>
+    e instanceof DimensionMismatch && e.details[0].part===items[0].part && e.details[0].axes==="X");
+});
+
+test("draft applies the backend proposal without changing the original",()=>{
+  const part={id:"block",name:"Block",xyz:[27,0,0],shape:{kind:"box",length:10,width:10,height:10}};
+  for(const correction of [{id:"block",axis:0,delta:-7},{id:"block",resize:[12,10,10]},null]){
+    const result={status:"mismatch",size:[37,10,10],edges:[],details:[],correction};
+    assert.throws(()=>formatMeasurement([{part}],result,[30,10,10]),e=>{
+      if(!correction)assert.equal(e.correction,undefined);
+      else if(correction.resize)assert.equal(e.correction.part.shape.length,12);
+      else assert.deepEqual(e.correction.part.xyz,[20,0,0]);
+      return e instanceof DimensionMismatch;
+    });
+    assert.equal(part.xyz[0],27);
+    assert.equal(part.shape.length,10);
+  }
+});
+
+test("334 × 414 draft reports tied edges and proven gaps without assuming contact",()=>{
+  const items=["Ống","Vành","Đáy"].map(name=>({part:{name,id:name}}));
+  const bounds={min:[-14,-14,0],max:[320,400,170],perPart:[
+    {min:[-14,-14,10],max:[10,10,170]},
+    {min:[0,0,10],max:[320,400,170]},
+    {min:[0,0,0],max:[320,400,3]}
+  ]};
+  assert.throws(()=>verifyGeometry(items,bounds,[320,400,170]),error=>{
+    assert.deepEqual(error.details.map(d=>[d.part.name,d.axes,d.gap]),[
+      ["Ống","X, Y",0],["Vành","X, Y",0],["Đáy","X, Y",7]
+    ]);
+    return true;
+  });
+  assert.throws(()=>verifyGeometry(items,bounds,[320,400,6],"Đáy"),error=>{
+    assert.deepEqual(error.details.map(d=>d.axes),["Z"]);
+    return true;
+  });
+});
+
 test("a small size miss is saved and reported, a large one is rejected",()=>{
   const check=(size,expected)=>verifyGeometry([],{min:[0,0,0],max:size},expected);
   assert.doesNotMatch(check([450,494,800],[450,494,800]),/lệch/);
@@ -217,7 +280,7 @@ test("CAD repair receives the same failed feature, sketch and location as the ed
   const side={...sketch,id:crypto.randomUUID(),name:"Rãnh",plane:{normal:[0,1,0]}};
   const part={...doc.parts[0],shape:null,features:[{kind:"extrude",sketch:sketch.id},
     {kind:"cut",support:"end",sketch:side.id}]};
-  let body;
+  let body={code:"INVALID_SUPPORT",step:2,source:"validation",sketch:1};
   const fetch=t.mock.method(globalThis,"fetch",async()=>Response.json(body,{status:422}));
   const build=()=>buildSolid(part,new AbortController().signal,[sketch,side]).catch(e=>e);
   async function verify(error,code,step,target){
@@ -243,7 +306,7 @@ test("CAD repair receives the same failed feature, sketch and location as the ed
     }
   }
   await verify(await build(),"INVALID_SUPPORT",2,side);
-  assert.equal(fetch.mock.callCount(),0);
+  assert.equal(fetch.mock.callCount(),1);
   part.features.pop();
   for(const code of ["OPEN_PROFILE","CONTOURS_TOUCH","EXTRUDE_FAILED","INVALID_SOLID"]){
     body={code,step:1,sketch:1,stroke:0,contour:0,other:0};
@@ -288,7 +351,8 @@ test("picture review checks revisions twice at most and retains the latest good 
   const initial={program:true,n:0};
   for(const stop of [0,1,2,3]){
     const seen=[];
-    const result=await reviewPictures(initial,async built=>{
+    const result=await reviewPictures(initial,async (built,attempt)=>{
+      if(attempt>2)return;
       seen.push(built.n);
       if(built.n<stop)return {...built,n:built.n+1};
     });

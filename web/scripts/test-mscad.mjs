@@ -1,8 +1,10 @@
+import frames from "./cad-frames.cjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { unzipSync } from "fflate";
 import { start, change, serialize, deserialize, pack, unpack, buildSolid, buildWithRepair, buildProject } from "../src/lib/cad/mscad.ts";
 
+const baseUrl=process.env.MUTIS_CAD_TEST_URL??"http://127.0.0.1:7878";
 const part = {
   id: crypto.randomUUID(), name: "Đế", folder: "Khung", color: "#26735b",
   xyz: [10,20,30], yaw: Math.PI / 2,
@@ -20,17 +22,19 @@ test("partial tray keeps independent solids, retries only rim and attachment, ne
   const original=globalThis.fetch;
   const calls=[];
   t.mock.method(globalThis,"fetch",async(url,init)=>{
-    assert.equal(url,"/api/cad/primitive");
-    const data=JSON.parse(init.body);
-    calls.push(data.shape.length);
-    if(process.env.MSCAD_LOCAL)return original("http://127.0.0.1:7878"+url,init);
-    if(data.features?.length)return Response.json({code:"NO_MATCHING_EDGE",step:1},{status:422});
-    return new Response(new Uint8Array(24),{headers:{"x-step-size":"12","x-volume-mm3":"1"}});
+    assert.equal(url,"/api/cad/build-project");
+    const input=JSON.parse(init.body);
+    calls.push(input);
+    if(process.env.MSCAD_LOCAL)return original(baseUrl+url,init);
+    const failed=input.parts[3].features?.length;
+    return frames([0,3,1,2,4].map(index=>failed && index===3?{index,error:{code:"NO_MATCHING_EDGE",step:1}}:
+      failed && index===1?{index,waiting:3}:{index,cached:input.cached[index] && (index!==1 || input.cached[3])}));
   });
   const signal=new AbortController().signal;
   const stream=[];
-  const full=await buildProject(source.current,signal,new Map(),false,item=>stream.push([item.part.name,calls.length]));
-  assert.deepEqual(stream,[["Đáy",1],["Viền sau",2],["Gá",3],["Thành trái",4],["Thành phải",5]]);
+  const full=await buildProject(source.current,signal,new Map(),false,item=>stream.push(item.part.name));
+  assert.deepEqual(stream,["Đáy","Viền sau","Gá","Thành trái","Thành phải"]);
+  assert.equal(calls.length,1);
   assert.equal(full.items.length,5);
   const bad={...rim,features:[{kind:"fillet",value:10000,axis:0,count:2}]};
   const draft=deserialize(serialize(change(source,{...source.current,parts:[base,clip,left,bad,right]})));
@@ -46,13 +50,15 @@ test("partial tray keeps independent solids, retries only rim and attachment, ne
   assert.equal(reopened.issues.length,2);
   calls.length=0;
   const fixed=await buildProject(change(draft,"undo").current,signal,partial.cache);
-  assert.deepEqual(calls,[315,25]);
+  assert.deepEqual(calls.map(c=>c.cached),[[true,false,true,false,true]]);
   assert.deepEqual(fixed.items.map(i=>i.part.id),source.current.parts.map(p=>p.id));
   assert.equal(fixed.issues.length,0);
   calls.length=0;
   const wider={...rim,shape:{...rim.shape,length:317}};
-  await buildProject({...source.current,parts:[base,clip,left,wider,right]},signal,fixed.cache);
-  assert.deepEqual(calls,[317,25]);
+  const rebuilt=await buildProject({...source.current,parts:[base,clip,left,wider,right]},signal,fixed.cache);
+  // Only Rust can resolve the current placement of the mounted clip.
+  assert.deepEqual(calls.map(c=>c.cached),[[true,false,true,false,true]]);
+  assert.notEqual(rebuilt.items[1].solid,fixed.items[1].solid);
   const stopped=new AbortController(),seen=[];
   await assert.rejects(buildProject(source.current,stopped.signal,full.cache,false,item=>{
     seen.push(item.part.name);
@@ -66,14 +72,21 @@ test("shared sketches invalidate only their consumers, cycles and missing parent
   const a=box("A",10),b=box("B",20),other=box("Đáy",50);
   const feature=value=>({kind:"extrude",value,sketch:id,count:2,axis:0});
   const consumers=[{...a,shape:null,features:[feature(5)]},{...b,shape:null,features:[feature(10)]}];
-  const doc={name:"Test",parts:[...consumers,other],sketches:[{id,plane:{normal:[0,0,1]},strokes:[]}]};
+  const doc={name:"Test",parts:[...consumers,other],sketches:[{id,plane:{origin:[0,0,0],normal:[0,0,1]},strokes:[{kind:"rect",a:[0,0],b:[10,10],width:1,sides:4,sweep:90,construction:false}]}]};
   const signal=new AbortController().signal;
-  const calls=t.mock.method(globalThis,"fetch",async()=>new Response(new Uint8Array(16),{headers:{"x-step-size":"8"}}));
+  const native=globalThis.fetch;
+  const calls=t.mock.method(globalThis,"fetch",async(url,init)=>{
+    if(process.env.MSCAD_LOCAL)return native(baseUrl+url,init);
+    const {cached}=JSON.parse(init.body);
+    return frames(cached.length===5?[{index:1,error:{cycle:[1,2],code:"CYCLE"}},{index:2,error:{cycle:[1,2],code:"CYCLE"}},
+      {index:3,error:{code:"MISSING_PARENT"}},{index:0,waiting:1},{index:4,cached:true}]:cached.map((hit,index)=>({index,cached:hit})));
+  });
   const initial=await buildProject(doc,signal,new Map());
   calls.mock.resetCalls();
-  doc.sketches[0].strokes=[{kind:"rect",a:[0,0],b:[20,10]}];
+  doc.sketches[0].strokes=[{kind:"rect",a:[0,0],b:[20,10],width:1,sides:4,sweep:90,construction:false}];
   const edited=await buildProject(doc,signal,initial.cache);
-  assert.equal(calls.mock.callCount(),2);
+  assert.equal(calls.mock.callCount(),1);
+  assert.deepEqual(JSON.parse(calls.mock.calls[0].arguments[1].body).cached,[false,false,true]);
   assert.equal(edited.items[2].solid,initial.items[2].solid);
   const blocked=mounted(box("Gá",30),a);
   const missing=mounted(box("Thiếu",40),box("Missing",60));
@@ -97,17 +110,19 @@ test("repair is verified once, stays reversible and never changes shared or boun
   const initial=serialize(history);
   const signal=new AbortController().signal;
   const failure={code:"OPEN_PROFILE",step:1,sketch:1,repair:{strokes,removed:0,joined:1,maxShiftMm:1e-6}};
-  let retryFails=false,requests=0;
-  t.mock.method(globalThis,"fetch",async(_,init)=>{
+  const native=globalThis.fetch;
+  let requests=0, reject=false;
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
     requests++;
-    const sent=JSON.parse(init.body).features[0].sketch;
-    if(sent.strokes.at(-1).b[1]!==0)return Response.json(failure,{status:422});
-    if(retryFails)return Response.json({...failure,code:"SELF_INTERSECTION"},{status:422});
-    return new Response(new Uint8Array(24),{headers:{"x-step-size":"12","x-volume-mm3":"1000"}});
+    if(process.env.MSCAD_LOCAL)return native(baseUrl+url,init);
+    if(url==="/api/cad/primitive")return Response.json(failure,{status:422});
+    const input=JSON.parse(init.body);
+    return frames([{index:input.only,...(reject?{error:failure}:input.sketches[0].strokes.at(-1).b[1]!==0?
+      {correction:{...failure,id}}:{})}]);
   });
   const {repair,solid}=await buildWithRepair(body,signal,history.current);
-  assert.equal(requests,2);
-  assert.equal(solid.volume,1000);
+  assert.equal(requests,1);
+  assert.ok(Math.abs(solid.volume-1000)<1e-6);
   assert.match(repair.summary,/Viền.*0,000001 mm/);
   assert.equal(serialize(history),initial);
   assert.deepEqual(repair.before,sketch);
@@ -116,7 +131,13 @@ test("repair is verified once, stays reversible and never changes shared or boun
   assert.deepEqual(change(fixed,"undo").current,history.current);
   assert.deepEqual(change(change(fixed,"undo"),"redo"),fixed);
   assert.equal((await buildWithRepair(body,signal,fixed.current)).repair,undefined);
-  assert.equal(requests,3);
+  assert.equal(requests,2);
+  reject=true;
+  // Once the gap is closed the oversized fillet fails. Keep the original
+  // diagnostic and never commit the temporary sketch to the input document.
+  const failsAfterRepair={...body,features:[...body.features,{kind:"fillet",value:10000,axis:0,count:2}]};
+  await assert.rejects(buildWithRepair(failsAfterRepair,signal,history.current),/OPEN_PROFILE/);
+  assert.equal(serialize(history),initial);
   for(const patch of [
     {parts:[body,{...body,id:crypto.randomUUID()}]},
     {bindings:[{id,field:"strokes.0.b.0"}]},
@@ -127,14 +148,17 @@ test("repair is verified once, stays reversible and never changes shared or boun
     await assert.rejects(buildWithRepair(body,signal,{...history.current,...patch}),/OPEN_PROFILE/);
     assert.equal(requests,1);
   }
-  retryFails=true;
-  requests=0;
-  await assert.rejects(buildWithRepair(body,signal,history.current),/OPEN_PROFILE/);
-  assert.equal(requests,2);
-  assert.equal(serialize(history),initial);
   requests=0;
   await assert.rejects(buildSolid(body,signal,[sketch]),/OPEN_PROFILE/);
   assert.equal(requests,1);
+});
+test("incomplete and duplicate project frames never produce a finished drawing",async t=>{
+  const doc={name:"QA",parts:[part,box("Other",12)]};
+  let response;
+  t.mock.method(globalThis,"fetch",async()=>response);
+  for(response of [frames([{index:0}]),frames([{index:0},{index:0}]),frames([{index:0,cached:true}]),new Response(new Uint8Array([1,0]))]){
+    await assert.rejects(buildProject(doc,new AbortController().signal,new Map()),{cause:"service"});
+  }
 });
 test("archive API uses binary frames and restores the returned manifest", async t => {
   const fake = new Map([[part.id,{step: new ArrayBuffer(12), packet: new ArrayBuffer(4)}]]);
@@ -171,7 +195,7 @@ test("reject invalid archives, versions, duplicate IDs and dimensions", async t 
 });
 test("live OCCT builds, saves, reopens and resizes", {skip: !process.env.MSCAD_LOCAL}, async () => {
   const fetchLocal = globalThis.fetch;
-  globalThis.fetch = (path,init) => fetchLocal("http://127.0.0.1:7878" + path,init);
+  globalThis.fetch = (path,init) => fetchLocal(baseUrl + path,init);
   try {
     let history = h;
     for (const length of [100,200]) {
@@ -181,7 +205,7 @@ test("live OCCT builds, saves, reopens and resizes", {skip: !process.env.MSCAD_L
       const bytes = await pack(history,new Map([[p.id,solid]]));
       const reopened = await unpack(bytes);
       assert.deepEqual(reopened,history);
-      const response = await fetchLocal("http://127.0.0.1:7878/api/cad/primitive", {
+      const response = await fetchLocal(baseUrl+"/api/cad/primitive", {
         method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({shape:reopened.current.parts[0].shape}),
       });
@@ -190,7 +214,7 @@ test("live OCCT builds, saves, reopens and resizes", {skip: !process.env.MSCAD_L
       const files=unzipSync(new Uint8Array(await bytes.arrayBuffer()));
       const step=files["geometry/"+p.id+".step"];
       assert.equal(new TextDecoder().decode(step.subarray(0,13)),"ISO-10303-21;");
-      const read=await fetchLocal("http://127.0.0.1:7878/api/step-engine",{method:"POST",body:step});
+      const read=await fetchLocal(baseUrl+"/api/step-engine",{method:"POST",body:step});
       assert.equal(read.status,200);
       assert.ok((await read.arrayBuffer()).byteLength>100);
       history = change(reopened, { ...reopened.current, parts: [{ ...p, shape: { ...p.shape, length: 200 } }] });

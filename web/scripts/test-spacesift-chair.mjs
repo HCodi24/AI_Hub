@@ -4,9 +4,10 @@ import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import test from "node:test";
 import {cadPayload, cadPrompt, cadReviewFeedback, referenceImages} from "../src/lib/cad/ai-cad.ts";
-import {compileProgram, verifyGeometry} from "../src/lib/cad/cad-program.ts";
+import {compileProgram} from "../src/lib/cad/cad-program.ts";
+import {verifyGeometry} from "./mesh-reference.mjs";
 import {buildSolid, change, pack, projectSchema, unpack} from "../src/lib/cad/mscad.ts";
-import {projections} from "../src/lib/cad/technical.ts";
+import {projections} from "./drawing-reference.ts";
 
 test("SpaceSift chair review keeps the original reference when editing",()=>{
   const ref={id:"photo",mime:"image/jpeg"}, shot={id:"render",mime:"image/webp"};

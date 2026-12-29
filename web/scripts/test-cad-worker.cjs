@@ -14,7 +14,8 @@ function load(name) {
 
 const { ModelReader, StepReferenceError, stepConcurrency } = load("load-model");
 const { stepCache } = load("step-cache");
-const { mergeStep, stepExportName, verifyStep, verifyStepSources } = load("merge-step");
+const { prepareStep, stepExportName, verifyStep, verifyStepSources } = load("merge-step");
+const {mergeStep}=require("./step-reference.ts");
 const { partsFor, partTree, filterGroups, changeVisibility, isVisible } = load("assembly-parts");
 
 async function testFolder(input) {
@@ -163,7 +164,16 @@ async function testProjectExport() {
       groups.push({ file, partName, source, meshes: model.meshes.map(m => ({ ...m, name: partName, color: [1,0,0] })) });
     }
     const files = groups.map(g => ({ name: g.partName, visible: [true] }));
-    const output = mergeStep(groups.map(g => g.source), { name, files });
+    const sources = groups.map(g => g.source);
+    let output;
+    if (process.env.MSCAD_DESKTOP_QA === "1") {
+      const response = await fetch("http://127.0.0.1:7878/api/cad/export-step", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(prepareStep(sources, {name,files})), signal: AbortSignal.timeout(30000)
+      });
+      assert.equal(response.status,200);
+      output = new Uint8Array(await response.arrayBuffer());
+    } else output = mergeStep(sources, { name, files });
     const result = await reader.read(output, "assembly.step", "verify");
     assert.deepEqual(result.roots, [name]);
     await verifyStepSources(reader, groups, files, result.meshes, result.source);

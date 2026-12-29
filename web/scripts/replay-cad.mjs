@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import {readFile,stat} from "node:fs/promises";
 import {buildProject,projectSchema} from "../src/lib/cad/mscad.ts";
-import {cadTraceFrame} from "../src/lib/cad/cad-program.ts";
-import {projections} from "../src/lib/cad/technical.ts";
+import {cadTraceFrame,measureGeometry} from "../src/lib/cad/cad-program.ts";
+import {meshVerdict} from "./mesh-reference.mjs";
+import {projections} from "./drawing-reference.ts";
 
 export async function replayCadTrace(path){
   assert.ok((await stat(path)).size<=8*1024*1024,"Trace exceeds 8 MiB");
@@ -30,7 +31,10 @@ export async function replayCadTrace(path){
     const built=await buildProject(input,AbortSignal.timeout(120000),new Map(),false);
     const packets=built.items.map(item=>item.solid.packet);
     const bounds=packets.length?projections(packets,null):undefined;
-    const actual=cadTraceFrame(built,previous,bounds,frame.expected);
+    const check=!built.issues.length && built.items.length && built.items.every(i=>i.solid.bounds)
+      ?await measureGeometry(built.items,AbortSignal.timeout(10000),frame.expected,frame.expectedPart):undefined;
+    const actual=cadTraceFrame(built,previous,check?{min:[0,0,0],max:check.overall}:bounds,frame.expected,frame.expectedPart,
+      check?.status??meshVerdict(built.items,bounds,frame.expected,frame.expectedPart));
     const label="CAD attempt "+attempt+" (original OCCT "+run.engine+")";
     assert.deepEqual(JSON.parse(JSON.stringify(actual.result)),frame.result,label);
     assert.deepEqual(actual.changes,frame.changes,label);
@@ -45,7 +49,7 @@ if(import.meta.main){
   assert.ok(url.protocol==="http:" && url.hostname==="127.0.0.1","Only local OCCT is allowed");
   const native=globalThis.fetch;
   globalThis.fetch=(route,options)=>{
-    assert.equal(route,"/api/cad/primitive");
+    assert.ok(["/api/cad/build-project","/api/cad/dimensions"].includes(route));
     return native(new URL(route,url),{...options,redirect:"error"});
   };
   console.log(JSON.stringify(await replayCadTrace(process.argv[2]),null,2));

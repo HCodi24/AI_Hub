@@ -131,7 +131,12 @@ export function describeCadActivity(turn:CadTurn|undefined, building:boolean, de
   if(building)return {label:turn?.looked?"Đang kiểm tra bản vẽ":"Đang dựng mô hình",running:true};
   if(!turn)return;
   if(turn.stopped)return {label:"Đã dừng",detail:turn.text};
-  if(turn.failed)return {label:"Chưa dựng được",detail:turn.text,failed:true};
+  if(turn.failed){
+    // Older saved turns only carry the draft summary and measurement as text.
+    const match=turn.text?.match(/^Bản nháp · Đã dựng (\d+)\/(\d+) chi tiết\. .* · Đo được .* mm, cần /);
+    const label=match && match[1]===match[2] ? `Đã dựng ${match[1]}/${match[2]} · Sai kích thước` : "Chưa dựng được";
+    return {label,detail:turn.text,failed:true};
+  }
   if(turn.saved)return {label:"Đã vẽ và lưu",detail:turn.text};
   return {label:turn.text?"Đã dựng mô hình":"Đã nhận lệnh vẽ",detail:turn.text};
 }

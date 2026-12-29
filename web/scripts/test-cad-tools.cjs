@@ -67,7 +67,8 @@ function load(name) {
 }
 const { ModelViewer } = load("model-viewer");
 const { stepPlaneGap } = load("load-model");
-const { mergeStep, verifyStep } = load("merge-step");
+const { verifyStep } = load("merge-step");
+const {mergeStep}=require("./step-reference.ts");
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
 
 async function testEdges(occt) {

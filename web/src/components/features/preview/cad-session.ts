@@ -5,15 +5,18 @@ type Action =
   | {op:"compile";command:unknown;selected?:string}
   | {op:"open"}
   | {op:"select";selected?:string;face?:string}
-  | {op:"stage";proposal:CadReview}
-  | {op:"apply";token:string}
+  | {op:"stage";proposal:CadReview;run?:string}
+  | {op:"apply";token:string;run?:string;finish?:boolean}
   | {op:"cancel"|"redo"}
   | {op:"undo";chatUndo?:boolean}
   | {op:"change";doc:Project;selected?:string};
 
-async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevision"|"project">,action:Action|{op:"intent";text:string;face:boolean}|{op:"delete"}|{op:"repair";token:string;attempt:number}|{op:"trace";token:string;attempt:number;frame:unknown}){
+type ReviewEvent = {kind:"stop"} | {kind:"picture";attempt:number} |
+  {kind:"repair";attempt:number;failures:number;diagnostic:unknown;fixedCut:boolean};
+
+async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevision"|"project">,action:Action|{op:"intent";text:string;face:boolean}|{op:"delete"}|{op:"coordinate";token:string;event:ReviewEvent}|{op:"trace";token:string;attempt:number;frame:unknown}){
   const response=await fetch("/api/cad/session",{
-    signal:action.op==="trace"?AbortSignal.timeout(3000):undefined,
+    signal:action.op==="trace" || action.op==="coordinate"?AbortSignal.timeout(3000):undefined,
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({chat:id||null,project:file.path.split(":").at(-1),revision:file.sessionRevision,
       ...action,...(action.op==="open"?{history:file.project}:{})})
@@ -32,11 +35,14 @@ export async function saveCadTrace(id:string|null,file:PreviewFile,token:string,
   return data.recorded===attempt;
 }
 
-export async function reserveCadRepair(id:string|null,file:PreviewFile|undefined,token:string,attempt:number){
+export async function coordinateCad(id:string|null,file:PreviewFile|undefined,token:string,event:ReviewEvent){
   if(!id || !file?.sessionRevision)throw Error("Phiên CAD chưa sẵn sàng.");
-  const data=await request(id,file,{op:"repair",token,attempt});
-  if(data.revision!==file.sessionRevision || data.repairs?.[token]!==attempt)
-    throw Error("Máy chủ chưa xác nhận lượt sửa.",{cause:"service"});
+  const data=await request(id,file,{op:"coordinate",token,event});
+  if(data.revision!==file.sessionRevision || data.token!==token ||
+    (data.action!=="stop" && (event.kind==="stop" || data.action!==event.kind ||
+      data.attempt!==event.attempt || !Number.isInteger(data.limit) || data.limit<data.attempt)))
+    throw Error("Máy chủ chưa xác nhận lượt AI CAD.",{cause:"service"});
+  return data as {action:"stop"|"repair"|"picture";attempt:number;limit:number;reason?:string};
 }
 
 export async function deleteCadDrawing(path:string){
@@ -54,7 +60,7 @@ export async function compileCad(id:string|null,file:PreviewFile|undefined,comma
   if(!file?.sessionRevision)throw Error("Phiên CAD chưa sẵn sàng.",{cause:"service"});
   const data=await request(id,file,{op:"compile",command,selected});
   if(data.error)throw Error(data.error);
-  return {doc:projectSchema.parse(data.doc),part:{id:String(data.focus)},expected:data.expected??undefined,
+  return {doc:projectSchema.parse(data.doc),part:{id:String(data.focus)},expected:data.expected??undefined,expectedPart:data.expectedPart??undefined,
     summary:data.changed+" chi tiết thay đổi"};
 }
 

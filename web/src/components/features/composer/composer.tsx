@@ -23,6 +23,7 @@ import { canChangeDraftFolder, useChatStore } from "@/components/features/chat/c
 import { ChatToolbar } from "./toolbar/chat-toolbar";
 import { ComposerFolderMenu } from "./toolbar/composer-folder-menu";
 import { GitBranchMenu } from "./toolbar/git-branch-menu";
+import { pastedImages } from "@/lib/message-clipboard";
 import { AttachmentMenu } from "./box/attachment-menu";
 import { SendButton } from "./box/send-button";
 import { SkillSuggestions } from "./skill-suggestions";
@@ -539,6 +540,23 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         trackSelection(event.currentTarget);
       }}
       onPaste={(event) => {
+        const images = pastedImages(event.clipboardData);
+        if (images) {
+          if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) {
+            event.preventDefault();
+            notify(chatText.pasteBusy);
+            return;
+          }
+          if (attached.current.length + images.length > MAX_FILES) {
+            event.preventDefault();
+            notify(chatText.maxFiles);
+            return;
+          }
+          // Let the textarea paste plain text at the selection, including long prompts.
+          if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+          void addFiles(images);
+          return;
+        }
         const files = [...event.clipboardData.items].flatMap(item => item.kind === "file" ? [item.getAsFile()] : []).filter((file): file is File => file !== null);
         if (files.length) { event.preventDefault(); void addFiles(files); return; }
         const text = event.clipboardData.getData("text/plain");

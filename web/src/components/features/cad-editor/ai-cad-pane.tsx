@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
-import { cadTraceFrame, canRepair, MAX_CAD_REPAIRS, reviewPictures, reviewProgram, verifyGeometry, type RepairData } from "@/lib/cad/cad-program";
-import { projections } from "@/lib/cad/technical";
+import { cadTraceFrame, canRepair, reviewPictures, reviewProgram, measureGeometry, formatMeasurement, type RepairData } from "@/lib/cad/cad-program";
 import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, drawingPictures } from "@/lib/cad/ai-cad";
 import { http } from "@/lib/http";
 import { spaceMode } from "@/lib/cad/spacesift";
@@ -14,7 +13,7 @@ import { ProjectStream } from "@/lib/cad/geometry-cache";
 import { buildProject, projectSchema, type History, type Part, type Solid } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
-import { cadAction, compileCad, reserveCadRepair, saveCadTrace } from "../preview/cad-session";
+import { cadAction, compileCad, coordinateCad, saveCadTrace } from "../preview/cad-session";
 import { previewStoreFor, recordCadTurn, updateCadFile } from "../preview/preview-file-store";
 import styles from "./project-pane.module.css";
 
@@ -44,7 +43,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
   const [error,setError]=useState("");
   const [recoverToken,setRecoverToken]=useState<string>();
   const [job,setJob]=useState<AbortController>();
-  const [step,setStep]=useState<number|"look">();
+  const [step,setStep]=useState<string>();
   const live=useLiveBuild();
   const [preview,setPreview]=useState<{stream:ProjectStream;done:number}>();
   const showing=live && job && !job.signal.aborted ? preview?.stream : undefined;
@@ -70,10 +69,10 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     const controller=new AbortController();
     let replyToken=incoming?.token??crypto.randomUUID();
     const store=previewStoreFor(storeId);
-    let buildMarker:{token:string}|undefined;
-    function markBuilding(){
+    let buildMarker:{token:string;progress?:string}|undefined;
+    function markBuilding(token=replyToken,progress?:string){
       if(parameters)return;
-      buildMarker={token:replyToken};
+      buildMarker={token,progress};
       store.setState({cadBuild:buildMarker});
     }
     function clearBuilding(){
@@ -83,10 +82,15 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     const automatic=!parameters && !incoming?.restored && !incoming?.repaired && !previous?.failed &&
       !previous?.saved && !previous?.looked && previous?.repairAttempts===undefined;
     let sessionFile=file;
+    let reviewToken:string|undefined;
     let checkpoint=incoming?.restored;
     let attempts=0;
     let traceWarning="";
     const {signal}=controller;
+    function stopReview(){
+      if(reviewToken)void coordinateCad(storeId,sessionFile,reviewToken,{kind:"stop"}).catch(()=>{});
+    }
+    signal.addEventListener("abort",stopReview,{once:true});
     setError("");setRecoverToken(undefined);setStep(undefined);setJob(controller);
     function current(){
       const state=store.getState(),live=state.files.find(f=>f.path===path);
@@ -112,7 +116,6 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     async function ask(feedback:string,shot?:ChatAttachmentInput,repair?:RepairData){
       check();
       if(!chatReady())throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
-      setStep(shot?"look":repair?attempts:undefined);
       // A follow-up is judged against the same pictures the drawing was asked from.
       const pictures=feedback?drawingPictures(useChatStore.getState().messages,previewStoreFor(storeId).getState().turns,path):[];
       const attachments=[...pictures,...(shot?[shot]:[])];
@@ -135,53 +138,83 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       if(state.id!==storeId || state.error || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
       return shot?optionalCadPayload(answer.content,token):cadPayload(answer.content,token);
     }
-    let partial: {doc:History["current"];focus:string;token:string;count:number;solids:Map<string,Solid>}|undefined;
+    let partial: {doc:History["current"];focus:string;token:string;count:number;solids:Map<string,Solid>;expected?:number[];expectedPart?:string}|undefined;
+    let target=file?.review?.expected?{size:file.review.expected,part:file.review.expectedPart}:undefined;
     async function review(command:unknown,allowRepair=false){
       check();
       markBuilding();
       const root=replyToken;
       const program=(command as {op?:unknown}|undefined)?.op==="program";
       if(allowRepair && program)recordCadTurn(storeId,root,{path,repairAttempts:0});
-      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,sessionFile,command,selected?.id);
-      async function repair(data:RepairData,attempt:number,error:Error){
+      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,expectedPart:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,sessionFile,command,selected?.id);
+      // A photo correction cannot silently discard or replace the original measurement target.
+      if(plan.expected && (!checkpoint || !target))target={size:plan.expected,part:plan.expectedPart};
+      const expected=target?.size,expectedPart=target?.part;
+      async function repair(data:RepairData,attempt:number,error:Error & {fixedCut?:boolean},failures:number){
         if(!canRepair(command,error) || !chatReady())throw error;
-        try{await reserveCadRepair(storeId,file,root,attempt);}
+        let decision;
+        try{
+          decision=await coordinateCad(storeId,sessionFile,root,{kind:"repair",attempt,failures,
+            diagnostic:data.diagnostic,fixedCut:!!error.fixedCut});
+        }
         catch(e){
           // Another tab may already own this turn. Do not stage our copy over it.
           partial=undefined;
           throw e;
         }
+        if(decision.action==="stop"){
+          if(decision.reason==="cancelled")controller.abort("cancel");
+          if(decision.reason==="unchanged")traceWarning+=" · Dừng vì lỗi không giảm.";
+          if(decision.reason==="limit")traceWarning+=" · Đã hết lượt sửa tự động.";
+          throw error;
+        }
+        reviewToken=root;
+        if(signal.aborted)stopReview();
         check();
-        attempts=attempt;
-        recordCadTurn(storeId,root,{path,repairAttempts:attempt});
-        report(reason(error)+" Đã nhờ AI sửa lần "+attempt+"/"+MAX_CAD_REPAIRS+".",true);
-        clearBuilding();
+        attempts=decision.attempt;
+        const progress="Đang tự sửa bản vẽ lần "+attempts+"/"+decision.limit+"…";
+        recordCadTurn(storeId,root,{path,repairAttempts:attempts});
+        setStep(progress);
+        markBuilding(root,progress);
         const patch=await ask("",undefined,data);
+        setStep(undefined);
         markBuilding();
         recordCadTurn(storeId,replyToken,{path,repairAttempts:attempt});
         return patch;
       }
       let previous:History["current"]|undefined;
-      const {doc,items,repairs,bounds}=await reviewProgram(plan.doc,async candidate=>{
+      const {doc,items,repairs,measured}=await reviewProgram(plan.doc,async candidate=>{
         const input=projectSchema.parse(candidate);
         const stream=new ProjectStream(input.parts.length);
+        let nextProgress=0;
         const result=await buildProject(input,signal,cache.current,!incoming?.restored,item=>{
-          if(!current())return;
+          check();
           stream.append(item);
-          setPreview({stream,done:stream.items.length});
+          const now=performance.now();
+          if(now>=nextProgress || stream.items.length===stream.total){
+            setPreview({stream,done:stream.items.length});
+            nextProgress=now+16;
+          }
         }).finally(()=>stream.finish());
         check();
         const {doc,items,issues}=result;
         cache.current=result.cache;
-        if(issues.length && (!partial || items.length>=partial.count)){
-          const failed=issues.find(i=>i.status==="failed")??issues[0];
-          partial={doc,focus:failed.part.id,token:replyToken,count:items.length,solids:result.cache};
+        // Keep one complete attempt together, including a later build that fails measurement.
+        const failed=issues.find(i=>i.status==="failed")??issues[0];
+        partial={doc,focus:failed?.part.id??expectedPart??plan.part.id,token:replyToken,count:items.length,solids:result.cache,expected,expectedPart};
+        const measurement=issues.length?undefined:await measureGeometry(items,signal,expected,expectedPart);
+        check();
+        let measured="",measurementError:unknown;
+        if(measurement){
+          try{measured=formatMeasurement(items,measurement,expected,expectedPart);}
+          catch(e){measurementError=e;}
         }
-        const packets=items.map(x=>x.solid.packet);
-        const bounds=issues.length?undefined:projections(packets,null);
-        if(file && allowRepair && !traceWarning && (issues.length || attempts || result.repairs.length)){
+        if(file && allowRepair && !traceWarning && (issues.length || attempts || result.repairs.length || measurementError)){
           try{
-            const frame=cadTraceFrame(result,previous,bounds??(items.length?projections(packets,null):undefined),plan.expected);
+            const overall=measurement?.overall??(items.length?await measureGeometry(items,signal).then(m=>m.overall).catch(()=>undefined):undefined);
+            check();
+            const bounds=overall?{min:[0,0,0],max:overall}:undefined;
+            const frame=cadTraceFrame(result,previous,bounds,expected,expectedPart,measurement?.status);
             if(!await saveCadTrace(storeId,file,root,attempts,frame))throw Error();
             previous=doc;
           }catch{
@@ -189,17 +222,18 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
           }
           check();
         }
-        return {...result,bounds};
+        if(measurementError)throw measurementError;
+        return {...result,measured};
       },allowRepair && program?repair:undefined,check);
-      const measured=verifyGeometry(items,bounds!,plan.expected);
+      partial=undefined;
       return {doc,items,program,focus:plan.part.id,summary:[plan.summary,measured,...repairs].join(" · ")};
     }
     // Stage each verified version before an optional image pass. Only apply commits to undo history.
     async function stage(built:Awaited<ReturnType<typeof review>>,token:string){
       check();
       partial=undefined;
-      const staged=await cadAction(storeId,path,{op:"stage",proposal:{
-        token,request,doc:built.doc,focus:built.focus
+      const staged=await cadAction(storeId,path,{op:"stage",run:reviewToken,proposal:{
+        token,request,doc:built.doc,focus:built.focus,expected:target?.size,expectedPart:target?.part
       }},sessionFile);
       if(!staged?.review || staged.review.token!==token || !sessionFile)throw Error("Dự án đã đổi nên chưa lưu được.");
       checkpoint=staged.review;
@@ -231,17 +265,29 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       // Mark the whole review before starting so reopening cannot restart the loop.
       if(automatic && !attempts && result.program && chatReady()){
         recordCadTurn(storeId,key,{path,looked:true});
-        result=await reviewPictures(result,async built=>{
+        result=await reviewPictures(result,async (built,attempt)=>{
           check();
           if(!chatReady())return;
+          const decision=await coordinateCad(storeId,sessionFile,key,{kind:"picture",attempt});
+          if(decision.action==="stop"){
+            if(decision.reason==="cancelled")controller.abort("cancel");
+            return;
+          }
+          reviewToken=key;
+          if(signal.aborted)stopReview();
+          check();
+          const progress="AI đang xem ảnh bản vẽ "+decision.attempt+"/"+decision.limit+"…";
+          setStep(progress);
+          markBuilding(key,progress);
           const correction=await look(built);
+          setStep(undefined);
           if(correction)await stage(correction,key);
           return correction;
         });
         check();
       }
       // Every chat command is saved once it builds. "Hoàn tác" takes it back.
-      const saved=await cadAction(storeId,path,{op:"apply",token:key},sessionFile);
+      const saved=await cadAction(storeId,path,{op:"apply",token:key,run:reviewToken},sessionFile);
       if(!saved) throw Error("Dự án đã đổi nên chưa lưu được.");
       const miss=/lệch [^·]+/.exec(result.summary)?.[0].trim();
       if(miss)updateCadFile(storeId,path,{miss:{text:miss,history:saved.project}});
@@ -266,14 +312,16 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       }
       const message=reason(e)+traceWarning;
       if(!checkpoint && partial && current()){
-        const {doc,focus,token,count,solids}=partial;
+        const {doc,focus,token,count,solids,expected,expectedPart}=partial;
         try {
-          const staged=await cadAction(storeId,path,{op:"stage",proposal:{
-            token,request,doc,focus,incomplete:true
+          const staged=await cadAction(storeId,path,{op:"stage",run:reviewToken,proposal:{
+            token,request,doc,focus,incomplete:true,expected,expectedPart
           }},file);
-          if(!staged?.review?.incomplete)throw Error("Không lưu được bản nháp. Kiểm tra phiên bản backend.");
+          if(!staged?.review?.incomplete || staged.review.token!==token)throw Error("Không lưu được bản nháp. Kiểm tra phiên bản backend.");
           cache.current=solids;
-          report("Bản nháp · Đã dựng "+count+"/"+doc.parts.length+" chi tiết. "+message,true);
+          const text="Bản nháp · Đã dựng "+count+"/"+doc.parts.length+" chi tiết. ";
+          if(token===replyToken)report(text+message,true);
+          else report("Lượt sửa thất bại. Giữ bản nháp trước đó. "+message,true);
           updateCadFile(storeId,path,{cadDraft:undefined});
           applied();
           return;
@@ -283,6 +331,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       }
       setError(message);report(message,true);
     }finally{
+      signal.removeEventListener("abort",stopReview);
       unsubscribe();
       clearBuilding();
       setJob(undefined);setPreview(undefined);
@@ -293,7 +342,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
   const recovery=file?.review && !file.review.incomplete && file.review.token===recoverToken?file.review:undefined;
   if(busy)return <div className={styles.editStatus}>
     <Spinner inline />
-    <span role="status">{waitingForEdit?"AI đang chỉnh sửa bản vẽ…":step==="look"?"AI đang xem ảnh bản vẽ…":step?"Đang tự sửa bản vẽ lần "+step+"/"+MAX_CAD_REPAIRS+"…":selected?"Đang cập nhật mô hình…":"Đang vẽ…"}
+    <span role="status">{waitingForEdit?"AI đang chỉnh sửa bản vẽ…":step??(selected?"Đang cập nhật mô hình…":"Đang vẽ…")}
       {showing && <small>Đã dựng {preview?.done}/{showing.total} chi tiết</small>}
     </span>
     {waitingForEdit?<Button size="sm" onClick={()=>void stop()}>Dừng sửa</Button>
@@ -316,7 +365,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       <textarea id="cad-request" value={request} maxLength={2000} rows={4}
         placeholder="Tạo ghế 450 × 480 × 850 mm, mặt ngồi cao 450 mm, tựa lưng 5 nan."
         onChange={e=>setRequest(e.target.value)}/>
-      <small>Bản dựng thành công sẽ tự lưu. Khi xác định được bước lỗi, AI có thể sửa tối đa {MAX_CAD_REPAIRS} lần và dừng nếu không tiến triển. Lượt xem ảnh được tính riêng.</small>
+      <small>Bản dựng thành công sẽ tự lưu. AI dừng sửa nếu lỗi không giảm. Lượt xem ảnh được tính riêng.</small>
       <Button disabled={!request.trim()} onClick={()=>propose()}>Gửi AI và vẽ</Button>
       {Object.keys(history.current.parameters??{}).length>0&&<form onSubmit={e=>{
         e.preventDefault();

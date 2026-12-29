@@ -82,7 +82,6 @@
   flex-wrap: nowrap;
   align-items: center;
   overflow-x: auto;
-  scrollbar-width: thin;
   padding: 6px;
   margin: -6px -6px 0;
 }

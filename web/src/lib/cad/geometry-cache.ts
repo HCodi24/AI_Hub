@@ -3,6 +3,7 @@ import type { LoadedModel } from "./load-model";
 
 // Reloading the viewport can replay the same solids without restarting the CAD build.
 export class ProjectStream {
+  fallback?:{part:Part;solid:Solid;step?:number;sketch?:import("./mscad").Sketch};
   readonly items:{part:Part;solid:Solid}[]=[];
   readonly total:number;
   private finished=false;

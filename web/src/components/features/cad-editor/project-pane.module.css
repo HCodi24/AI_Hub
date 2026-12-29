@@ -5,7 +5,7 @@
 .row select { max-width: min(200px, 100%); min-height: 32px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; }
-.workspace { position: relative; }
+.workspace { position: relative; container: cad / inline-size; }
 .editStatus, .editPanel {
   position: absolute;
   z-index: 3;
@@ -46,13 +46,45 @@
 .tools { max-height: 40vh; overflow: auto; flex: none; font-size: 13px; }
 .tools input:not([type="checkbox"]) { max-width: 124px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; }
 .tools p { margin: 8px 12px; overflow-wrap: anywhere; }
-.sheet { overflow: auto; flex: 1; min-height: 0; padding: 12px; background: #d4d9de; }
-.sheet svg { display: block; background: white; width: 100%; min-width: 680px; margin: auto; }
+.sheet { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.paperView {
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+}
+.paperView > svg {
+  --fit-paper: min(100cqw, calc(100cqh * 297 / 210));
+  flex: none;
+  aspect-ratio: 297 / 210;
+  margin: auto;
+  background: white;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 14%);
+}
+.sheetZoom {
+  display: flex;
+  align-self: center;
+  margin-bottom: 12px;
+  padding: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-edge);
+  font-variant-numeric: tabular-nums;
+}
+.sheetZoom button:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.sheetField { display: grid; gap: 4px; white-space: normal; }
+.sheetField input { padding-inline: 8px; width: 100%; }
 .outline { box-sizing: border-box; flex: none; width: min(85cqw, clamp(238px, 28cqw, 292px)); border-top: 1px solid var(--border); font-size: 13px; }
 details.outline > summary { display: list-item; padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
 .outline > div { max-height: 30vh; overflow: auto; padding: 0 8px 8px; }
 .outline span { color: var(--muted); }
 .outline section { border-left: 1px solid var(--border); padding-left: 6px; }
+.outline section[data-failed] { border-left: 3px solid var(--danger); background: var(--danger-bg); }
 .outline button { display: flex; align-items: center; gap: 8px; min-height: 32px; width: 100%; padding: 4px 8px; color: inherit; background: transparent; border: none; border-radius: 8px; cursor: pointer; text-align: left; font: inherit; }
 .outline button:hover, .outline button:focus-visible { background: var(--border); }
 .outline small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -108,20 +140,81 @@ dialog.settings { width: min(400px, calc(100vw - 32px)); font-size: var(--font-1
 form.saveName { display: grid; gap: 12px; }
 form.saveName label { display: grid; gap: 6px; }
 form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
-.dock { box-sizing: border-box; flex: none; width: min(85cqw, clamp(238px, 28cqw, 292px)); border-top: 1px solid var(--border); font-size: 13px; }
-.dock .row { border: 0; }
-.history {
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: 36px 36px minmax(0, 1fr);
+.toolbar, .history, .direct {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.toolbar {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  padding: 5px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-13);
+  white-space: nowrap;
+}
+.toolbar button:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.toolbar button[aria-expanded="true"], .toolbar button[aria-pressed="true"] {
+  background: var(--color-muted);
+  color: var(--accent);
+}
+.history { border-right: 1px solid var(--border); padding-right: 6px; margin-right: 3px; }
+.history > button, .direct > button, .group > button, .more > button {
   gap: 6px;
-  padding: 8px;
+  padding-inline: 9px;
+  border-color: transparent;
+  background: transparent;
 }
-.history > button { padding-inline: 0; gap: 6px; white-space: nowrap; }
-.history > button:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
-@container (max-width: 205px) {
-  .history > button > span { display: none; }
+.history > button, .more > button { width: 36px; padding: 0; }
+.history > button > span, .compact, .more[data-compact-only] { display: none; }
+.group, .more { position: relative; }
+.more { margin-left: auto; }
+.dropdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  width: min(244px, 100cqw - 16px);
+  max-height: min(55vh, 400px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
 }
-.dock details { border-top: 1px solid var(--border); }
-.dock details > summary { display: list-item; padding: 8px 10px; cursor: pointer; font-weight: 600; }
-.dock details > .row { max-height: 30vh; overflow: auto; padding-top: 0; }
+.dropdown select { width: 100%; padding: 6px; }
+.dropdown button { justify-content: flex-start; }
+.more .dropdown { left: auto; right: 0; }
+.sheetOutput { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.toolbar[data-sheet] { flex-wrap: wrap; }
+@container cad (max-width: 930px) {
+  .sheetOutput > button:first-child > span { display: none; }
+}
+@container cad (max-width: 720px) {
+  .toolbar[data-sheet] > button > span, .toolbar[data-sheet] .group > button > span { display: none; }
+  .toolbar[data-sheet] button { padding-inline: 6px; gap: 3px; }
+}
+@container cad (max-width: 460px) {
+  .toolbar[data-sheet] { padding-inline: 4px; gap: 1px; }
+  .toolbar[data-sheet] .history { padding-right: 2px; margin-right: 0; gap: 0; }
+  .toolbar[data-sheet] .history > button { width: 30px; }
+  .toolbar[data-sheet] button { padding-inline: 4px; }
+}
+@container cad (max-width: 680px) {
+  .direct { display: none; }
+  .compact { display: contents; }
+  .more[data-compact-only] { display: block; }
+  .group { position: static; }
+  .group .dropdown { left: min(130px, 100% - 252px); top: 100%; }
+}
+@container cad (max-width: 420px) {
+  .group > button > span { display: none; }
+  .group > button { padding-inline: 5px; gap: 2px; }
+  .group .dropdown { left: 8px; }
+}

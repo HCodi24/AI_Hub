@@ -173,7 +173,6 @@
   min-width: 0;
   box-sizing: border-box;
   overflow-x: auto;
-  scrollbar-width: thin;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -355,13 +354,15 @@
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+.backdrop {
   background:
     radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--surface) 72%, var(--bg)) 0%, var(--code) 100%);
 }
 
-.stage[data-background="light"] { background: #fafafa; }
-.stage[data-background="dark"] { background: #20242a; }
-.stage[data-background="gradient"] { background: linear-gradient(160deg, #fff 12%, #d7deeb 56%, #fff 92%); }
+.backdrop[data-background="light"] { background: #fafafa; }
+.backdrop[data-background="dark"] { background: #20242a; }
+.backdrop[data-background="gradient"] { background: linear-gradient(160deg, #fff 12%, #d7deeb 56%, #fff 92%); }
 .displaySelect {
   font: inherit;
   font-size: var(--font-12);

@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronRight, Copy, MousePointerClick, RotateCcw } from "lucide-react";
+import { Check, ChevronRight, Copy, MousePointerClick, RotateCcw, X } from "lucide-react";
 import type { ChatMessage as Message, StreamData } from "@/schema/chat.schema";
 import { MarkdownView } from "@/components/markdown-view/markdown-view";
 import { IconButton } from "@/components/icon-button/icon-button";
+import { copyWithImages } from "@/lib/message-clipboard";
 import { chatText } from "@/text/chat";
 import { previewText } from "@/text/preview";
 import { DebateCard } from "@/components/features/debate/debate-card";
@@ -61,7 +62,24 @@ async function copyMessageText(text: string) {
   }
 }
 
-function CopyMessageButton({ text }: { text: string }) {
+async function imagePng(url: string): Promise<Blob> {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas unavailable");
+  context.drawImage(image, 0, 0);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(), "image/png"));
+}
+
+function CopyMessageButton(props: { text: string; images: { src: string; name: string }[] } | { image: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  const mixed = "images" in props && props.images.length > 0 && !!props.text.trim();
+  const [failed, setFailed] = useState(false);
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   useEffect(() => {
     if (copiedAt === null) return;
@@ -70,13 +88,46 @@ function CopyMessageButton({ text }: { text: string }) {
   }, [copiedAt]);
 
   const copied = copiedAt !== null;
-  const label = copied ? chatText.copiedMessage : chatText.copyMessage;
-  const Icon = copied ? Check : Copy;
-  return <IconButton variant="ghost" size="sm" aria-label={label} title={label} onClick={async () => {
-    if (await copyMessageText(text)) setCopiedAt(performance.now());
-  }}>
+  const label = copied ? (failed ? chatText.copyError : chatText.copiedMessage) : "image" in props
+    ? `${chatText.copyImage} · ${props.name}` : mixed ? chatText.copyMessage : props.images.length ? chatText.copyImages : chatText.copyText;
+  const Icon = copied ? (failed ? X : Check) : Copy;
+  async function copy(all: boolean) {
+    setOpen(false);
+    try {
+      if ("image" in props) {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": imagePng(props.image) })]);
+      } else if (all) {
+        await copyWithImages(props.text, props.images);
+      } else if (!await copyMessageText(props.text)) {
+        throw new Error("Copy failed");
+      }
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+    setCopiedAt(performance.now());
+  }
+  const button = <IconButton variant="ghost" size="sm" aria-label={label} title={label}
+    aria-expanded={mixed ? open : undefined}
+    onClick={() => mixed ? setOpen(!open) : void copy("images" in props && !!props.images.length)}>
     <Icon size={16} aria-hidden="true" />
   </IconButton>;
+  if (!mixed) return button;
+  return <div className={styles.copyGroup}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+    onKeyDown={event => {
+      if (event.key === "Escape" && open) {
+        event.stopPropagation();
+        event.currentTarget.querySelector("button")?.focus();
+        setOpen(false);
+      }
+    }}>
+    {button}
+    {open && <div className={styles.copyOptions}>
+      <button type="button" onClick={() => void copy(true)}>{chatText.copyAll(props.images.length)}</button>
+      <button type="button" onClick={() => void copy(false)}>{chatText.copyText}</button>
+    </div>}
+  </div>;
 }
 
 export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, cadAction, cadActivity, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; cadAction?: ReactNode; cadActivity?: CadActivity; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
@@ -101,7 +152,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     const split = splitImportedFileText(message.content);
     return { ...split, ...splitPreviewSelectionText(stripDevChatPreamble(split.text)) };
   }, [user, message.content]);
-  const imageItems = useMemo<LightboxItem[]>(() => message.attachments.flatMap(attachment => {
+  const imageItems = useMemo<Extract<LightboxItem, { kind: "image" }>[]>(() => message.attachments.flatMap(attachment => {
     if (attachment.mime === PDF_MIME || attachment.mime === DOCX_MIME) return [];
     const ext = attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1];
     const url = `/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${ext}`)}`;
@@ -158,18 +209,21 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     </> : <AiMessageText chatId={chatId} content={own?.text ?? message.content} streaming={streaming} hideQuestion={hideQuestion} />}
     {cadAction}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
-      {message.attachments.map(attachment => {
+      {message.attachments.map((attachment, index) => {
         const docKind = attachment.mime === PDF_MIME ? "pdf" : attachment.mime === DOCX_MIME ? "docx" : null;
         const ext = docKind ?? (attachment.mime === "image/jpeg" ? "jpg" : attachment.mime.split("/")[1]);
         const url = `/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${ext}`)}`;
         const name = attachment.name || (docKind === "docx" ? chatText.docxAttachment : chatText.pdfAttachment);
         return docKind
           ? <a key={attachment.id} href={url} download={name}><AttachmentCard name={name} kind={docKind} /></a>
-          : <button key={attachment.id} type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(attachment.name || chatText.attachments)} onClick={() => setPreviewImageId(attachment.id)}><img className={styles.thumb} alt={attachment.name || chatText.attachments} src={url} /></button>;
+          : <div key={attachment.id} className={styles.imageCard}>
+            <button type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(attachment.name || chatText.attachments)} onClick={() => setPreviewImageId(attachment.id)}><img className={styles.thumb} alt={attachment.name || chatText.attachments} src={url} /></button>
+            <div className={styles.imageCopy}><CopyMessageButton image={url} name={attachment.name || String(index + 1)} /></div>
+          </div>;
       })}
     </section>}
-    {imported && (imported.text.trim() || onRetry) && <div className={styles.messageActions}>
-      {imported.text.trim() && <CopyMessageButton text={imported.text} />}
+    {imported && (imported.text.trim() || imageItems.length > 0 || onRetry) && <div className={styles.messageActions}>
+      {(imported.text.trim() || imageItems.length > 0) && <CopyMessageButton text={imported.text} images={imageItems} />}
       {onRetry && <IconButton className={styles.retryButton} variant="ghost" size="sm" disabled={retryDisabled}
         aria-label={chatText.resendMessage} title={chatText.resendMessage} onClick={onRetry}>
         <RotateCcw size={16} aria-hidden="true" />

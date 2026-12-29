@@ -20,7 +20,7 @@ test("feature references survive MSCAD, changing a profile invalidates the build
   assert.throws(()=>solidRequest(part,[]));
   assert.notEqual(before,solidRequest(part,[{...sketch,strokes:[circle]}]));
 });
-test("extrusion support survives undo, redo and reload, rejects invalid references",()=>{
+test("extrusion support survives undo, redo and reload and is forwarded to Rust",()=>{
   const hole={...drawing,id:crypto.randomUUID(),plane:{...planes[0],origin:[0,0,20]},strokes:[circle]};
   const root={kind:"extrude",value:20,axis:0,count:2,sketch:drawing.id};
   const cut={...root,kind:"cut",value:-20,sketch:hole.id,support:"through"};
@@ -33,8 +33,8 @@ test("extrusion support survives undo, redo and reload, rejects invalid referenc
   assert.equal(key(previous.current),key(h.current));
   assert.notEqual(key(saved.current),key(h.current));
   assert.equal(JSON.parse(key(change(previous,"redo").current)).features[1].support,"through");
-  assert.throws(()=>solidRequest(edited,[drawing,{...hole,plane:planes[1]}]),/Mất liên kết/);
-  assert.throws(()=>solidRequest({...part,features:[{...root,kind:"revolve"},cut]},[drawing,hole]),/Mất liên kết/);
+  assert.deepEqual(JSON.parse(solidRequest(edited,[drawing,{...hole,plane:planes[1]}])).features[1].sketch.plane,planes[1]);
+  assert.equal(JSON.parse(solidRequest({...part,features:[{...root,kind:"revolve"},cut]},[drawing,hole])).features[0].kind,"revolve");
 });
 test("constraints survive history and remap after deletion",()=>{
   const rules=[{kind:"length",i:0,value:100},{kind:"distance",i:0,j:2,value:50},{kind:"width",i:1,value:100}];

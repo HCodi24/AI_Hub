@@ -169,12 +169,14 @@ pub(crate) async fn overlap(
     axum::Json([left, right]): axum::Json<[Request; 2]>,
 ) -> Result<axum::Json<f64>, StatusCode> {
     let (a, b) = (left.program()?, right.program()?);
+    let ticket = solid_cache::ADMISSION.try_acquire().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let permit = SLOT
         .acquire()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let _ticket = ticket;
         unsafe extern "C" {
             fn mutis_overlap(a: *const f64, na: usize, b: *const f64, nb: usize) -> f64;
         }
@@ -190,7 +192,7 @@ pub(crate) async fn overlap(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
-type Output = (Vec<u8>, usize, [f64; 7]);
+pub(super) type Output = (Vec<u8>, usize, [f64; 7]);
 
 // Matches native/modeling/features.hxx. Zero means the location is unknown.
 #[repr(C)]
@@ -210,32 +212,74 @@ struct BuildFailure {
     location: FailureLocation,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PreviewStep {
+    failed: usize,
+    request: serde_json::Value,
+}
+
+// Never deserialize or execute the rejected feature or anything after it.
+pub(crate) async fn preview_step(
+    axum::Json(mut input): axum::Json<PreviewStep>,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    let bad = StatusCode::UNPROCESSABLE_ENTITY;
+    let steps = input.request["features"].as_array_mut().ok_or(bad)?;
+    if !(1..=steps.len()).contains(&input.failed) || steps.len()>32 {
+        return Err(bad);
+    }
+    steps.truncate(input.failed - 1);
+    if input.failed == 1 && input.request["shape"].is_null() {
+        return Err(bad);
+    }
+    let req = serde_json::from_value(input.request).map_err(|_| bad)?;
+    create(axum::Json(req)).await
+}
+
 pub(crate) async fn create(
     axum::Json(req): axum::Json<Request>,
 ) -> Result<impl axum::response::IntoResponse, StatusCode> {
     use axum::response::IntoResponse;
+    let (data, size, metrics) = match generate(req).await {
+        Ok(output) => output,
+        Err((status, detail)) => {
+            if detail.is_null() { return Err(status); }
+            let step = detail["step"].as_u64().unwrap_or_default() as u32;
+            let mut response = (status, axum::Json(detail)).into_response();
+            if step > 0 {
+                response.headers_mut().insert("x-failed-feature", step.into());
+            }
+            return Ok(response);
+        }
+    };
+    Ok(([
+        ("x-step-size", size.to_string()),
+        ("x-volume-mm3", metrics[6].to_string()),
+        ("x-bounds-mm", metrics[..6].iter().map(f64::to_string).collect::<Vec<_>>().join(",")),
+    ], data).into_response())
+}
+
+pub(super) async fn generate(req: Request) -> Result<Output, (StatusCode, serde_json::Value)> {
     let p = match req.checked_program() {
         Ok(p) => p,
-        Err(e) if e.step == 0 => return Err(StatusCode::BAD_REQUEST),
+        Err(e) if e.step == 0 => return Err((StatusCode::BAD_REQUEST, serde_json::Value::Null)),
         Err(e) => {
             let detail = serde_json::json!({
                 "source":"validation", "code":e.code, "step":e.step,
                 "sketch":e.sketch, "stroke":e.stroke
             });
-            return Ok((StatusCode::UNPROCESSABLE_ENTITY,
-                [("x-failed-feature", e.step.to_string())], axum::Json(detail)).into_response());
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, detail));
         }
     };
-    let (data, size, metrics) = match run(p).await {
-        Ok(output) => output,
+    match run(p).await {
+        Ok(output) => Ok(output),
         Err((status, failure)) => {
             if status != StatusCode::UNPROCESSABLE_ENTITY {
-                return Err(status);
+                return Err((status, serde_json::Value::Null));
             }
             let step = failure.location.step;
             let mut detail = serde_json::json!(failure);
-            // Keep the original failure for old clients. Only the editor knows
-            // whether bindings or other parts refer to this sketch.
+            // A candidate is applied only after checking project references and rebuilding.
             if failure.location.sketch == 1
                 && matches!(failure.code, "OPEN_PROFILE" | "DISCONNECTED_STROKE" | "DUPLICATE_EDGE")
             {
@@ -246,23 +290,9 @@ pub(crate) async fn create(
                     detail["repair"] = serde_json::json!(candidate);
                 }
             }
-            let mut response = (status, axum::Json(detail)).into_response();
-            if step > 0 {
-                response
-                    .headers_mut()
-                    .insert("x-failed-feature", step.into());
-            }
-            return Ok(response);
+            Err((status, detail))
         }
-    };
-    Ok((
-        [
-            ("x-step-size", size.to_string()),
-            ("x-volume-mm3", metrics[6].to_string()),
-        ],
-        data,
-    )
-        .into_response())
+    }
 }
 
 #[cfg(not(feature = "native-step"))]
@@ -271,14 +301,23 @@ async fn run(_: Vec<f64>) -> Result<Output, (StatusCode, BuildFailure)> {
 }
 
 #[cfg(feature = "native-step")]
+mod solid_cache;
+#[cfg(feature = "native-step")]
 async fn run(p: Vec<f64>) -> Result<Output, (StatusCode, BuildFailure)> {
+    let ticket = solid_cache::ADMISSION.try_acquire()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, BuildFailure::default()))?;
+    if let Some(hit) = solid_cache::get(&p) { return Ok(hit); }
     let permit = SLOT
         .acquire()
         .await
         .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, BuildFailure::default()))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        build(p).map_err(|failure| (StatusCode::UNPROCESSABLE_ENTITY, failure))
+        let _ticket = ticket;
+        if let Some(hit) = solid_cache::get(&p) { return Ok(hit); }
+        let output = build(p.clone()).map_err(|failure| (StatusCode::UNPROCESSABLE_ENTITY, failure))?;
+        solid_cache::insert(p, &output);
+        Ok(output)
     })
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, BuildFailure::default()))?
@@ -1060,6 +1099,17 @@ async fn contours_make_holes_and_separate_bodies() {
 #[tokio::test]
 async fn primitive_api_response() {
     use axum::{handler::Handler, response::IntoResponse};
+    for (failed,expected) in [(0,422),(1,200),(2,422)] {
+        let body=serde_json::json!({"failed":failed,"request":{
+            "shape":{"kind":"box","length":100,"width":50,"height":20},
+            "features":[{"kind":"invalid"}]}});
+        let req=axum::http::Request::post("/api/cad/preview-step")
+            .header("content-type","application/json")
+            .body(axum::body::Body::from(body.to_string())).unwrap();
+        let response=preview_step.call(req,()).await;
+        assert_eq!(response.status().as_u16(),expected);
+        if expected==200 { assert!(response.headers().contains_key("x-bounds-mm")); }
+    }
     let pair = serde_json::json!([
         {"shape":{"kind":"box","length":10,"width":20,"height":30}},
         {"shape":{"kind":"box","length":10,"width":20,"height":30},
@@ -1093,6 +1143,12 @@ async fn primitive_api_response() {
         .unwrap();
     let response = create.call(req, ()).await.into_response();
     assert_eq!(response.status(), StatusCode::OK);
+    let bounds: Vec<f64> = response.headers()["x-bounds-mm"].to_str().unwrap()
+        .split(',').map(|v| v.parse().unwrap()).collect();
+    assert_eq!(bounds.len(), 6);
+    let input = serde_json::json!({"parts":[{"id":"box","bounds":bounds}],"expected":[100,50,20]});
+    let check = super::dimensions::check(axum::Json(serde_json::from_value(input).unwrap())).await.unwrap();
+    assert_eq!(check.0["status"], "built");
     let size: usize = response.headers()["x-step-size"]
         .to_str()
         .unwrap()

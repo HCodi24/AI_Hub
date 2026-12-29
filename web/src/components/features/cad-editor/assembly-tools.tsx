@@ -1,6 +1,6 @@
 import {useState,useEffect} from "react";
 import {Button} from "@/components/button/button";
-import {assemblyTransform,projectSchema,solidRequest,unpack,type Part,type Project} from "@/lib/cad/mscad";
+import {projectSchema,solidRequest,unpack,type Part,type Project} from "@/lib/cad/mscad";
 import styles from "./project-pane.module.css";
 import {SaveNameButton} from "./save-name-button";
 
@@ -53,14 +53,12 @@ export function AssemblyTools({doc,part,save,close}:{doc:Project;part?:Part;save
     setController(job);
     const hits:string[]=[];
     try{
-      const body=(p:Part)=>solidRequest(p,doc.sketches,doc.parts);
-      for(const other of doc.parts){
-        if(other===part) continue;
-        report("Đang kiểm tra "+other.name+"…");
-        const res=await fetch("/api/cad/overlap",{method:"POST",signal:job.signal,headers:{"Content-Type":"application/json"},body:"["+body(part)+","+body(other)+"]"});
-        if(!res.ok) throw Error("Không kiểm tra được "+other.name);
-        const v:number=await res.json();
-        if(v>1e-6) hits.push(other.name+" #"+(doc.parts.indexOf(other)+1)+" · "+v.toPrecision(6)+" mm³");
+      report("Đang kiểm tra va chạm…");
+      const res=await fetch("/api/cad/collisions",{method:"POST",signal:job.signal,headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({parts:doc.parts,sketches:doc.sketches,only:doc.parts.findIndex(p=>p.id===part.id)})});
+      if(!res.ok)throw Error("Không kiểm tra được va chạm ("+res.status+").");
+      for(const {index,volume} of await res.json()){
+        hits.push(doc.parts[index].name+" #"+(index+1)+" · "+volume.toPrecision(6)+" mm³");
       }
       report(hits.length?"Giao với "+hits.join(", "):"Không có giao thể tích trên 0,000001 mm³.");
     }catch(e){report(String(e));}finally{setBusy(false);}
@@ -86,10 +84,7 @@ export function AssemblyTools({doc,part,save,close}:{doc:Project;part?:Part;save
       const vec=(prefix:string):Part["xyz"]=>[0,1,2].map(i=>Number(data.get(prefix+i))) as Part["xyz"];
       const next:Part={...part,mount:{kind,fixed,parent:kind==="free"?undefined:String(data.get("parent")),
         offset:vec("d"),rotation:vec("r"),value:Number(data.get("value"))}};
-      try{
-        assemblyTransform(next,doc.parts,doc.sketches);
-        save({...doc,parts:doc.parts.map(p=>p===part?next:p)},part.id);
-      }catch(err){report(String(err));}
+      save({...doc,parts:doc.parts.map(p=>p===part?next:p)},part.id);
     }}>
       <label><input type="checkbox" disabled={kind!=="free"} checked={fixed} onChange={e=>lock(e.target.checked)}/>Cố định</label>
       <select aria-label="Mate" value={kind} disabled={fixed} onChange={e=>setKind(e.target.value as typeof kind)}>

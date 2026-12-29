@@ -141,7 +141,7 @@ async function compareSources(reader: ModelReader, groups: StepGroup[],
   verifyStep(expected, actual, sources);
 }
 
-export function mergeStep(files: Uint8Array[], assembly?: AssemblyOptions): Uint8Array<ArrayBuffer> {
+export function prepareStep(files: Uint8Array[], assembly?: AssemblyOptions) {
   if (!files.length) throw new Error("Không có file STEP để xuất.");
   if (assembly && (files.length !== assembly.files.length || !assembly.name.trim())) throw new Error("Thiếu tên hoặc dữ liệu cụm STEP.");
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -210,15 +210,10 @@ export function mergeStep(files: Uint8Array[], assembly?: AssemblyOptions): Uint
     if (!/^(AUTOMOTIVE_DESIGN|CONFIG_CONTROL_DESIGN|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF)$/.test(schema)) {
       throw new Error("Chưa hỗ trợ tạo Assembly cho chuẩn " + schema);
     }
-    sections.push(writeAssembly(assembly, roots, offset));
   }
-  const header = [
-    "ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('MutiS'),'2;1');",
-    "FILE_NAME(" + literal((assembly?.name ?? "Assembly") + ".step") + ",'" + new Date().toISOString().slice(0, 19) + "',('MutiS'),('MutiS'),'MutiS','MutiS','');",
-    "FILE_SCHEMA(('" + schema + "'));", "ENDSEC;", "DATA;",
-  ];
-  return new TextEncoder().encode([...header, ...sections, "ENDSEC;", "END-ISO-10303-21;", ""].join("\n"));
+  return {schema,sections,roots,offset,assembly,date:new Date().toISOString().slice(0,19)};
 }
+
 
 type Root = { product: number; representation: number; context: number; application: number };
 type Entity = { text: string; kind: string; refs: number[] };
@@ -344,54 +339,4 @@ function readProducts(section: string, file: string, visible?: boolean[]) {
     }
   }
   return { roots: selected, section: Array.from(records, ([id, record]) => keep.has(id) ? record.text : "").filter(Boolean).join("\n") };
-}
-
-function literal(value: string) {
-  return "'" + value.replace(/'/g, "''").replace(/[^\x20-\x7e]|\\/g, c =>
-    "\\X2\\" + c.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase() + "\\X0\\") + "'";
-}
-
-function writeAssembly(options: AssemblyOptions, roots: Root[][], next: number) {
-  const lines: string[] = [];
-  const add = (value: string) => {
-    if (next >= 2147483647) throw new Error("Quá nhiều thực thể STEP.");
-    lines.push("#" + next + "=" + value + ";");
-    return next++;
-  };
-  const { application, context } = roots[0][0];
-  const origin = add("CARTESIAN_POINT('',(0.,0.,0.))");
-  const z = add("DIRECTION('',(0.,0.,1.))");
-  const x = add("DIRECTION('',(1.,0.,0.))");
-  const axis = () => add("AXIS2_PLACEMENT_3D('',#" + origin + ",#" + z + ",#" + x + ")");
-  const productContext = add("PRODUCT_CONTEXT('',#" + application + ",'mechanical')");
-  const definitionContext = add("PRODUCT_DEFINITION_CONTEXT('part definition',#" + application + ",'design')");
-  function parent(name: string, items: Root[]): Root {
-    const label = literal(name);
-    const item = add("PRODUCT(" + label + "," + label + ",'',(#" + productContext + "))");
-    add("PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#" + item + "))");
-    const formation = add("PRODUCT_DEFINITION_FORMATION('','',#" + item + ")");
-    const product = add("PRODUCT_DEFINITION('design','',#" + formation + ",#" + definitionContext + ")");
-    const shape = add("PRODUCT_DEFINITION_SHAPE('','',#" + product + ")");
-    const base = axis();
-    const placements = items.map(axis);
-    const representation = add("SHAPE_REPRESENTATION('',(#" + [base, ...placements].join(",#") + "),#" + context + ")");
-    add("SHAPE_DEFINITION_REPRESENTATION(#" + shape + ",#" + representation + ")");
-    items.forEach((child, i) => {
-      const usage = add("NEXT_ASSEMBLY_USAGE_OCCURRENCE('" + next + "','','',#" + product + ",#" + child.product + ",$)");
-      const link = add("PRODUCT_DEFINITION_SHAPE('Placement','',#" + usage + ")");
-      const transform = add("ITEM_DEFINED_TRANSFORMATION('','',#" + base + ",#" + placements[i] + ")");
-      const relation = add("(REPRESENTATION_RELATIONSHIP('','',#" + child.representation + ",#" + representation + ") REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#" + transform + ") SHAPE_REPRESENTATION_RELATIONSHIP())");
-      add("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#" + relation + ",#" + link + ")");
-    });
-    return { product, representation, context, application };
-  }
-  const groups = new Map<string, Root[]>();
-  options.files.forEach((file, i) => {
-    const key = file.group?.trim() ?? "";
-    const list = groups.get(key) ?? [];
-    list.push(parent(file.name, roots[i]));
-    groups.set(key, list);
-  });
-  parent(options.name, Array.from(groups).flatMap(([key, items]) => key ? [parent(key, items)] : items));
-  return lines.join("\n");
 }

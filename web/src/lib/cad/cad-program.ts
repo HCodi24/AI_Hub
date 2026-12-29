@@ -8,6 +8,7 @@ const program=z.object({
   sketches:z.array(fields).max(100).default([]),
   parts:z.array(fields).max(100).default([]),
   expect:z.object({size:z.tuple([z.number().positive(),z.number().positive(),z.number().positive()]).optional(),
+    part:z.union([z.string().uuid(),z.number().int().positive()]).optional(),
     count:z.number().int().positive().optional()}).strict().optional()
 }).strict();
 // A member between two points, its thickness set per end: splayed or tapered legs, raked posts, struts, handles.
@@ -194,31 +195,76 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
   }
   const focus=next.parts.find(p=>touched.has(p.id));
   if(!focus)throw Error("Cần có chi tiết sử dụng Sketch đã sửa.");
-  return {doc:next,part:focus,expected:spec.expect?.size,summary:next.parts.filter(p=>touched.has(p.id)).length+" chi tiết thay đổi"};
+  const target=spec.expect?.part;
+  const expectedPart=typeof target==="number"?next.parts[target-1]?.id:target;
+  if(target!==undefined && (!spec.expect?.size || !next.parts.some(p=>p.id===expectedPart)))
+    throw Error("Thiếu kích thước hoặc chi tiết cần đo.");
+  return {doc:next,part:focus,expected:spec.expect?.size,expectedPart,summary:next.parts.filter(p=>touched.has(p.id)).length+" chi tiết thay đổi"};
 }
 
-function outsideTolerance(size:number[],expected?:number[]){
-  return expected?.some((n,i)=>Math.abs(n-size[i])>Math.max(.05,Math.min(2,n*.01)))??false;
+type Bounds={min:number[];max:number[]};
+type Measurements=Bounds & {perPart?:Bounds[]};
+export class DimensionMismatch extends Error {
+  details: {part:Part;axes:string;gap:number}[]=[];
+  correction?:{part:Part;label:string};
 }
 
-export function verifyGeometry(items:{part:Part;solid:Solid}[],bounds:{min:number[];max:number[]},expected?:number[]){
-  const size=bounds.max.map((n,i)=>n-bounds.min[i]);
-  if(size.some(v=>!Number.isFinite(v)||v<=0))throw Error("Kích thước hình học không hợp lệ.");
-  const dims=size.map(v=>+v.toFixed(3)).join(" × ")+" mm";
-  // A small miss is saved and reported: the AI's own size estimate is rarely exact on rounded or splayed shapes.
-  // shortcut: fixed limit of 1% and 2 mm, make it a setting if precise parts need a stricter bar.
-  const off=expected?.map((n,i)=>Math.abs(n-size[i]))??[];
-  if(outsideTolerance(size,expected))throw Error("Đo được "+dims+", cần "+expected!.join(" × ")+" mm.");
-  const miss=off.some((d,i)=>d>Math.max(.05,expected![i]*.0001))
-    ?" · lệch "+Math.max(...off).toLocaleString("vi-VN",{maximumSignificantDigits:2})+" mm so với dự tính "+expected!.join(" × ")+" mm":"";
+function mm(size:number[]){return size.map(v=>+v.toFixed(3)).join(" × ")+" mm";}
+const sizes=z.tuple([z.number().positive(),z.number().positive(),z.number().positive()]);
+const measurement=z.object({
+  correction:z.union([z.object({id:z.string(),resize:sizes}),
+    z.object({id:z.string(),axis:z.number().int().min(0).max(2),delta:z.number().finite()})]).nullish(),
+  status:z.enum(["built","mismatch"]),size:sizes,overall:sizes,deviation:z.number().nonnegative(),
+  edges:z.array(z.object({axis:z.string(),min:z.array(z.string()),max:z.array(z.string())})),
+  details:z.array(z.object({id:z.string(),axes:z.array(z.string()),gap:z.number().nonnegative()}))
+});
+type Item={part:Part;solid:Solid};
+export async function measureGeometry(items:Item[],signal:AbortSignal,expected?:number[],expectedPart?:string,review?:Project){
+  const parts=items.map(({part,solid})=>({id:part.id,bounds:solid.bounds,
+    model:review?{shape:part.shape,yaw:part.yaw,mount:part.mount,steps:part.features?.length??0,bound:!!review.bindings?.length}:undefined}));
+  if(parts.some(p=>!p.bounds))throw Error("Thiếu số đo OCCT. Cập nhật backend MutiS rồi mở lại bản vẽ.",{cause:"service"});
+  const response=await fetch("/api/cad/dimensions",{method:"POST",signal,headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({parts,expected,expectedPart})});
+  if(!response.ok)throw Error("Không kiểm tra được kích thước ("+response.status+"). Kiểm tra backend MutiS.",{cause:"service"});
+  const result=measurement.parse(await response.json());
+  signal.throwIfAborted();
+  return result;
+}
+
+export function formatMeasurement(items:Item[],result:z.infer<typeof measurement>,expected?:number[],expectedPart?:string){
+  const byId=new Map(items.map(({part})=>[part.id,part]));
+  const scope=expectedPart?byId.get(expectedPart)?.name:"Toàn cụm";
+  const dims=mm(result.size);
+  const overall=expectedPart?" · Toàn cụm "+mm(result.overall):"";
+  if(result.status==="mismatch"){
+    const edges=expectedPart||items.length<2?[]:result.edges.map(e=>e.axis+": "+byId.get(e.min[0])?.name+" → "+byId.get(e.max[0])?.name);
+    const mismatch=new DimensionMismatch(scope+" · Đo được "+dims+", cần "+expected!.join(" × ")+" mm."+overall+(edges.length?" Biên "+edges.join(", "):""));
+    const fix=result.correction;
+    if(fix){
+      const original=byId.get(fix.id);
+      if(!original)throw Error("Không tìm thấy chi tiết cần sửa.");
+      if("resize" in fix){
+        const [length,width,height]=fix.resize;
+        mismatch.correction={part:{...original,shape:{kind:"box",length,width,height}},label:"Thử đặt khối theo "+mm(fix.resize)};
+      }else{
+        const xyz:Part["xyz"]=[...original.xyz];
+        xyz[fix.axis]+=fix.delta;
+        mismatch.correction={part:{...original,xyz},label:`Thử dời ${original.name} · ${"XYZ"[fix.axis]} ${+fix.delta.toFixed(3)} mm`};
+      }
+    }
+    mismatch.details=result.details.map(d=>({part:byId.get(d.id)!,axes:d.axes.join(", "),gap:d.gap}));
+    throw mismatch;
+  }
+  const miss=result.deviation && expected
+    ?" · lệch "+result.deviation.toLocaleString("vi-VN",{maximumSignificantDigits:2})+" mm so với dự tính "+expected.join(" × ")+" mm":"";
   const volume=items.every(x=>x.solid.volume)?items.reduce((v,item)=>v+(item.solid.volume??0),0):0;
-  return items.length+" Part · "+dims+miss+(volume?" · Σ "+Math.round(volume).toLocaleString("vi-VN")+" mm³":"");
+  return items.length+" Part · "+(expectedPart?scope+" · ":"")+dims+miss+overall+(volume?" · Σ "+Math.round(volume).toLocaleString("vi-VN")+" mm³":"");
 }
 
 // Stop on acceptance or a failed correction. Only another built program gets a new picture.
-export async function reviewPictures<T extends {program:boolean}>(built:T,look:(current:T)=>Promise<T|undefined>){
-  for(let pass=0;pass<2 && built.program;pass++){
-    const next=await look(built);
+export async function reviewPictures<T extends {program:boolean}>(built:T,look:(current:T,attempt:number)=>Promise<T|undefined>){
+  for(let attempt=1;built.program;attempt++){
+    const next=await look(built,attempt);
     if(!next)break;
     built=next;
   }
@@ -231,7 +277,6 @@ export function canRepair(command:unknown,e:unknown):e is Error{
     &&e instanceof Error&&e.name!=="AbortError"&&!(e instanceof TypeError)&&e.cause!=="service";
 }
 
-export const MAX_CAD_REPAIRS=3;
 const location=z.object({
   partId:z.string().uuid(),step:z.number().int().positive(),code:z.string(),sketchId:z.string().uuid().optional(),
   stroke:z.number().optional(),instance:z.number().optional(),contours:z.array(z.number()).optional(),
@@ -283,8 +328,8 @@ export function repairScope(doc:Project,issue:PartIssue){
 type Built={doc:Project;issues:PartIssue[]};
 
 // Resolved operations are enough to rebuild. Leave chat, expressions and user labels out.
-export function cadTraceFrame(built:Built & {items:unknown[];corrections:SketchRepair[]}, previous:Project|undefined,
-  bounds:{min:number[];max:number[]}|undefined, expected?:number[]){
+export function cadTraceFrame(built:Built & {items:{part:Part}[];corrections:SketchRepair[]}, previous:Project|undefined,
+  bounds:Measurements|undefined, expected?:number[],expectedPart?:string, verdict?:"built"|"mismatch"){
   const {doc,issues,items}=built;
   const refs=new Set(doc.parts.flatMap(p=>p.features?.flatMap(f=>[f.sketch,f.second])??[]));
   const geometry={
@@ -304,20 +349,18 @@ export function cadTraceFrame(built:Built & {items:unknown[];corrections:SketchR
   }
   const auto=built.corrections.map(({before,failure})=>({id:before.id,strokes:before.strokes,...failure}));
   const size=bounds?.max.map((v,i)=>+(v-bounds.min[i]).toFixed(5))??null;
-  const mismatch=bounds && outsideTolerance(bounds.max.map((v,i)=>v-bounds.min[i]),expected);
-  const result={solids:items.length,size,status:issues.length?"failed":mismatch?"mismatch":"built",
+  const result={solids:items.length,size,status:issues.length?"failed":verdict??"built",
     issues:issues.map(({part,status,error})=>{
       const d=("diagnostic" in error?error.diagnostic:null) as Partial<z.infer<typeof location>>|null;
       return {partId:part.id,status,code:d?.code??"UNKNOWN",step:d?.step,sketchId:d?.sketchId,
         stroke:d?.stroke,instance:d?.instance,contours:d?.contours,errorMm:d?.errorMm};
     })};
-  return {geometry,expected,changes,auto,result};
+  return {geometry,expected,expectedPart,changes,auto,result};
 }
 
 export type RepairData=ReturnType<typeof repairScope>["data"];
 export async function reviewProgram<T extends Built>(doc:Project,build:(candidate:unknown)=>Promise<T>,
-  ask:((data:RepairData,attempt:number,error:Error)=>Promise<unknown>)|undefined,check:()=>void){
-  const seen=new Map<string,{count:number;distance:number}>();
+  ask:((data:RepairData,attempt:number,error:PartIssue["error"],failures:number)=>Promise<unknown>)|undefined,check:()=>void){
   let candidate:unknown=doc;
   for(let attempt=1;;attempt++){
     check();
@@ -326,15 +369,9 @@ export async function reviewProgram<T extends Built>(doc:Project,build:(candidat
     if(!result.issues.length)return result;
     const failures=result.issues.filter(i=>i.status==="failed");
     const issue=failures[0]??result.issues[0];
-    if(!ask || attempt>MAX_CAD_REPAIRS || !failures.length)throw issue.error;
+    if(!ask || !failures.length)throw issue.error;
     const scope=repairScope(result.doc,issue);
-    const {partId,step,code,sketchId,stroke,instance,contours,errorMm}=scope.data.diagnostic;
-    const key=JSON.stringify([partId,step,code,sketchId,stroke,instance,contours]);
-    const prior=seen.get(key);
-    const distance=errorMm??Infinity;
-    if(prior && failures.length>=prior.count && (prior.distance===Infinity || distance>=prior.distance))throw issue.error;
-    seen.set(key,{count:Math.min(prior?.count??Infinity,failures.length),distance:Math.min(prior?.distance??Infinity,distance)});
-    const patch=await ask(scope.data,attempt,issue.error);
+    const patch=await ask(scope.data,attempt,issue.error,failures.length);
     check();
     candidate=scope.apply(patch);
   }

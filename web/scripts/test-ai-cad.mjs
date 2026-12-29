@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {replayCad,legacyProposal,cadInspection} from "../src/lib/cad/ai-cad.ts";
 import {buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
-import {projections} from "../src/lib/cad/technical.ts";
+import {projections} from "./drawing-reference.ts";
 import {compileProgram} from "../src/lib/cad/cad-program.ts";
 import {projectSchema} from "../src/lib/cad/mscad.ts";
 import {activeCad,continueCad,drawingName,takeTab,openCadDraft,openCadFile,previewStoreFor,recordCadTurn,updateCadFile} from "../src/components/features/preview/preview-file-store.ts";

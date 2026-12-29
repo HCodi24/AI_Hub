@@ -50,10 +50,10 @@ fn safe(value: &Value, key: &str) -> bool {
     match value {
         Value::Object(map) => map
             .iter()
-            .all(|(k, v)| KEYS.split_ascii_whitespace().any(|allowed| allowed == k) && safe(v, k)),
+            .all(|(k, v)| (k == "expectedPart" || KEYS.split_ascii_whitespace().any(|allowed| allowed == k)) && safe(v, k)),
         Value::Array(items) => items.iter().all(|v| safe(v, key)),
         Value::String(s) => match key {
-            "id" | "parent" | "sketch" | "second" | "partId" | "sketchId" | "changes" | "auto" => {
+            "id" | "parent" | "sketch" | "second" | "partId" | "expectedPart" | "sketchId" | "changes" | "auto" => {
                 Uuid::parse_str(s).is_ok()
             }
             "kind" => KINDS.split_ascii_whitespace().any(|v| v == s),
