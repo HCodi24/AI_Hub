@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/button/button";
-import { buildSolid, partSchema, type Feature, type Part, type Sketch, type Solid } from "@/lib/cad/mscad";
+import { buildWithRepair, partSchema, type Feature, type Part, type Project, type SketchRepair, type Solid } from "@/lib/cad/mscad";
 import styles from "./primitive-dialog.module.css";
 
 const names = {
@@ -33,12 +33,13 @@ function defaults(kind:Op) {
   return ["extrude","common","fuse"].includes(kind)?20:2;
 }
 
-export function FeatureDialog({selected,sketches,preferred,full,close,save,initial,parts}:{
-  parts:Part[];
+export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
+  doc:Project;
   initial?:number;
-  selected?:Part; sketches:Sketch[]; preferred?:string; full:boolean; close:()=>void;
-  save:(part:Part,solid:Solid)=>void;
+  selected?:Part; preferred?:string; full:boolean; close:()=>void;
+  save:(part:Part,solid:Solid,repair?:SketchRepair)=>void;
 }) {
+  const sketches=doc.sketches??[];
   const dialog=useRef<HTMLDialogElement>(null);
   const job=useRef<AbortController|null>(null);
   const [busy,setBusy]=useState(false);
@@ -97,8 +98,8 @@ export function FeatureDialog({selected,sketches,preferred,full,close,save,initi
     const controller=new AbortController();
     job.current=controller; setBusy(true); setError("");
     try {
-      const solid=await buildSolid(result.data,controller.signal,sketches,parts);
-      if(!controller.signal.aborted){save(result.data,solid);close();}
+      const {solid,repair}=await buildWithRepair(result.data,controller.signal,doc);
+      if(!controller.signal.aborted){save(result.data,solid,repair);close();}
     } catch(err) {
       if(!controller.signal.aborted) setError(err instanceof Error?err.message:"Không dựng được chi tiết.");
     } finally {job.current=null;setBusy(false);}

@@ -83,7 +83,7 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
       const project = saved ? deserialize(saved) : start({ name: "Thiết kế mới", parts: [] });
       // An edit belongs to the drawing it changed, only a new drawing can be replayed from its reply.
       if (path !== own || !cad) openCadFile(id, { path, name: project.current.name + ".mscad", project });
-      else openCadDraft(id, cad.token, { command: cad.command, request: cadChatText(askedText, true, false) }, project);
+      else openCadDraft(id, cad.token, { command: cad.command, request: cadChatText(askedText, true, false), repaired:true }, project);
     } catch {
       notify("Không đọc được bản nháp đã lưu. MutiS đã giữ nguyên dữ liệu.");
     }

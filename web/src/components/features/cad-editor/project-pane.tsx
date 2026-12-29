@@ -5,8 +5,8 @@ import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { notify } from "@/components/toast/toast";
-import { buildSolid, deserialize, maxFile, pack, serialize, start, unpack,
-  type History, type Part, type Project, type Solid } from "@/lib/cad/mscad";
+import { buildProject, buildWithRepair, deserialize, maxFile, pack, serialize, start, unpack,
+  type History, type Part, type PartIssue, type Project, type Solid } from "@/lib/cad/mscad";
 import { drawDrawing } from "./drawing-thumbnail";
 import { SaveNameButton } from "./save-name-button";
 import { cadAction, deleteCadDrawing } from "../preview/cad-session";
@@ -58,7 +58,7 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
   const [error,setError] = useState("");
   // Pictures drawn here for drawings that were never opened, or whose model is not saved yet.
   // Missing: still waiting. Null: there is no model to draw.
-  const [found,setFound] = useState<Record<string,{doc:Project;thumb:string}|"failed"|null>>({});
+  const [found,setFound] = useState<Record<string,{doc:Project;thumb:string;partial:boolean}|"failed"|null>>({});
   const drawn = useRef(new Set<string>());
   useEffect(()=>onCadDeleted(path=>{
     drawn.current.delete(path);
@@ -94,7 +94,7 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
           setFound(all => ({ ...all, [path]: result ?? null }));
           if (!result) continue;
           // An unsaved proposal can still change, so only a saved drawing keeps its picture.
-          if (!empty) localStorage.setItem(thumbKey(path), result.thumb);
+          if (!empty && !result.partial) localStorage.setItem(thumbKey(path), result.thumb);
         } catch {
           if (job.signal.aborted) return;
           setFound(all => ({ ...all, [path]: "failed" }));
@@ -137,13 +137,13 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
         const name = empty && drawing && saved === "Thiết kế mới" ? drawing.doc.parts[0].name : saved;
         const picture = thumb ?? drawing?.thumb;
         const loading = !picture && result === undefined;
-        const note = !picture && result === null ? " · không có model"
+        const note = drawing?.partial ? " · bản nháp chưa đủ chi tiết" : !picture && result === null ? " · không có model"
           : !picture && result === "failed" ? " · không tải được"
           : empty ? " · chưa lưu" : "";
         return <li key={path}>
         <button type="button" className={styles.card} disabled={deleting===path} onClick={() => {
           // Opening an unsaved proposal saves it, the same as a new drawing from the chat.
-          try { open(empty && drawing ? start(drawing.doc) : deserialize(localStorage.getItem(path)!),path); }
+          try { open(empty && drawing && !drawing.partial ? start(drawing.doc) : deserialize(localStorage.getItem(path)!),path); }
           catch { setError("Không thể phục hồi bản nháp."); }
         }}>
           {picture ? <img src={picture} alt="" />
@@ -168,7 +168,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   useEffect(()=>{
     if(!ready)void cadAction(storeId,path,{op:"open"}).catch(e=>setOpenError(String(e.message)));
   },[storeId,path,ready]);
-  const doc = history.current;
+  const pending=file?.review?.incomplete?file.review:undefined;
+  const doc = pending?.doc??history.current;
   const [planeIndex,setPlane] = useState(0);
   const [tools,setTools] = useState(()=>{try{return localStorage.getItem("mscad-tools")==="1";}catch{return false;}});
   const [shift,setShift] = useState("0");
@@ -196,9 +197,14 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   }
   const selected = doc.parts.find(p => p.id === id) ?? doc.parts[0];
   const [editing,edit] = useState<Part | "new" | null>(null);
-  const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; visible?:Sketch[] }>();
+  const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; issues:PartIssue[]; visible?:Sketch[] }>();
+  const issues=built?.doc===doc?built.issues:[];
   const [error,setError] = useState("");
+  const complete=built?.doc===doc && !issues.length && !error;
   const [retry,rebuild] = useState(0);
+  const repairJob=useRef<AbortController|null>(null);
+  const editJob=useRef<AbortController|null>(null);
+  useEffect(()=>()=>editJob.current?.abort(),[]);
   const cache = useRef(new Map<string,Solid>());
   const [decoded]=useState(()=>new GeometryCache());
   // ModelPane assigns the picture once the model is drawn: keep a small copy for the drawing list.
@@ -226,33 +232,86 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
     async function build() {
       thumbnail.current = null;
       setError("");
-      const next = new Map<string,Solid>();
-      const items: BuiltPart[] = [];
-      for (const part of doc.parts) {
-        const key = solidRequest(part,doc.sketches,doc.parts);
-        const solid = next.get(key) ?? cache.current.get(key) ?? await buildSolid(part,job.signal,doc.sketches,doc.parts);
-        job.signal.throwIfAborted();
-        next.set(key,solid);
-        items.push({part,solid});
-      }
-      cache.current = next;
+      const result=await buildProject(doc,job.signal,cache.current);
+      job.signal.throwIfAborted();
+      cache.current = result.cache;
       const used=new Set(doc.parts.flatMap(p=>p.features?.flatMap(f=>[f.sketch,f.second])??[]));
-      setBuilt({doc,items,visible:doc.sketches?.filter(s=>!used.has(s.id))});
+      setBuilt({doc,items:result.items,issues:result.issues,visible:doc.sketches?.filter(s=>!used.has(s.id))});
     }
     void build().catch(e => { if (!job.signal.aborted) setError(String(e.message)); });
-    return () => job.abort();
+    return () => {
+      job.abort();
+      repairJob.current?.abort();
+    };
   }, [doc,retry,thumbnail]);
 
-  function update(next: History["current"]|"undo"|"redo",focus?:string) {
-    const action=typeof next==="string"?{op:next}:{op:"change" as const,doc:next,
-      selected:focus??next.parts.find(p=>p.id===selected?.id)?.id};
-    void cadAction(storeId,path,action,file).then(()=>{
-      if(typeof next==="string")resetEditor(n=>n+1);
-    }).catch(e=>notify(String(e)));
+  function update(next: History["current"]|"undo"|"redo",focus?:string,note?:string) {
+    editJob.current?.abort();
+    const job=new AbortController();
+    editJob.current=job;
+    async function commit(){
+      if(typeof next==="string"){
+        await cadAction(storeId,path,{op:next},file);
+        resetEditor(n=>n+1);
+        return;
+      }
+      // Editing a sketch can invalidate several existing parts at once.
+      // Keep the last complete revision until the whole edit has been checked.
+      if(!pending && next.parts.length && (next.parts!==doc.parts || next.sketches!==doc.sketches)){
+        const result=await buildProject(next,job.signal,cache.current);
+        job.signal.throwIfAborted();
+        const failed=result.issues.find(i=>i.status==="failed");
+        if(failed){
+          const saved=await cadAction(storeId,path,{op:"stage",proposal:{
+            doc:next,token:crypto.randomUUID(),request:"Chỉnh sửa thủ công",focus:failed.part.id,incomplete:true
+          }},file);
+          if(saved?.review?.incomplete)cache.current=result.cache;
+          else notify("Không lưu được bản nháp. Kiểm tra phiên bản backend.");
+          return;
+        }
+        cache.current=result.cache;
+      }
+      const saved=await cadAction(storeId,path,{op:"change",doc:next,
+        selected:focus??next.parts.find(p=>p.id===selected?.id)?.id},file);
+      if(saved && note)notify(note);
+    }
+    void commit().catch(e=>{if(!job.signal.aborted)notify(String(e));});
+  }
+  function finishSketch() {
+    setSketch("");
+    if(!drawing || complete)return;
+    const part=doc.parts.find(p=>p.features?.some(f=>f.sketch===drawing.id));
+    if(!part)return;
+    // Wait until "Xong" so an intermediate open chain stays editable.
+    // update() checks the session revision before committing the repaired copy.
+    repairJob.current?.abort();
+    const job=new AbortController();
+    repairJob.current=job;
+    void buildWithRepair(part,job.signal,doc).then(({repair,solid})=>{
+      if(job.signal.aborted || !repair || repair.before!==drawing)return;
+      const next=sketches.map(s=>s===drawing?repair.after:s);
+      cache.current.set(solidRequest(part,next,doc.parts),solid);
+      update({...doc,sketches:next},part.id,repair.summary);
+    }).catch(e=>{if(!job.signal.aborted)notify(String(e.message));});
   }
   const [saving,setSaving] = useState(false);
+  async function finishDraft(discard:boolean) {
+    if(!pending || saving || (!discard && (!complete || !selected)))return;
+    setSaving(true);
+    try {
+      if(discard)await cadAction(storeId,path,{op:"cancel"},file);
+      else {
+        const {token,request}=pending;
+        const staged=await cadAction(storeId,path,{op:"stage",proposal:{token,request,doc,focus:selected!.id}},file);
+        if(!staged)throw Error("Bản nháp đã thay đổi.");
+        await cadAction(storeId,path,{op:"apply",token});
+      }
+      setSketch("");setPanel(null);resetEditor(n=>n+1);
+    } catch(e){notify(String(e));}
+    finally{setSaving(false);}
+  }
   async function download(name: string) {
-    if (saving || built?.doc !== doc) return;
+    if (saving || !complete || pending || built?.doc !== doc) return;
     setSaving(true);
     try {
       const canvas = thumbnail.current;
@@ -301,7 +360,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   if(ai===history || draft) return <section className={styles.pane} hidden={hidden}>
     <AiCadPane key={draft?.token} path={path} storeId={storeId} history={history}
       selected={draft?.base?.parts.find(p=>p.id===id)??selected}
-      draft={draft} cached={key=>cache.current.get(key)} applied={()=>setAi(undefined)}/>
+      draft={draft} cache={cache} applied={()=>setAi(undefined)}/>
   </section>;
   const toList = () => {
     previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" });
@@ -313,7 +372,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
   const manual = <>
       {!drawing && <>
       <Button size="sm" onClick={()=>setPanel(panel==="assembly"?null:"assembly")}>Lắp ráp</Button>
-      <Button size="sm" disabled={!selected} onClick={()=>setPanel(panel==="sheet"?null:"sheet")}>Bản vẽ</Button>
+      <Button size="sm" disabled={!selected || !complete || !!pending} onClick={()=>setPanel(panel==="sheet"?null:"sheet")}>Bản vẽ</Button>
       {storeId!==null && <Button size="sm" onClick={()=>setAi(history)}>AI CAD</Button>}
       <select aria-label="Mặt phẳng" value={planeIndex} onChange={e=>setPlane(Number(e.target.value))}>
         {planes.map((p,i)=><option key={p.label} value={i}>{p.label}</option>)}
@@ -351,15 +410,17 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
       }}>Xóa Sketch</Button>}
   </>;
   // With a model on screen everything sits in the view's side panel, so no row is left above the view.
-  const inPanel = doc.parts.length>0 && !drawing && !error && !(panel==="sheet" && selected);
+  const sheet=complete && !pending && panel==="sheet" && selected;
+  const inPanel = !!built?.items.length && built.doc===doc && !drawing && !error && !sheet;
+  const edits=pending??history;
   const common = <>
-      <Button size="sm" title="Hoàn tác" aria-label="Hoàn tác" disabled={!history.past.length} onClick={() => update("undo")}>
+      <Button size="sm" title="Hoàn tác" aria-label="Hoàn tác" disabled={!edits.past?.length} onClick={() => update("undo")}>
         {inPanel ? <Undo2 size={17} aria-hidden="true" /> : "Hoàn tác"}
       </Button>
-      <Button size="sm" title="Làm lại" aria-label="Làm lại" disabled={!history.future.length} onClick={() => update("redo")}>
+      <Button size="sm" title="Làm lại" aria-label="Làm lại" disabled={!edits.future?.length} onClick={() => update("redo")}>
         {inPanel ? <Redo2 size={17} aria-hidden="true" /> : "Làm lại"}
       </Button>
-      <SaveNameButton small icon={inPanel && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || built?.doc !== doc} save={name => void download(name)}
+      <SaveNameButton small icon={inPanel && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || !complete || !!pending} save={name => void download(name)}
         initial={doc.name === "Thiết kế mới" ? doc.parts[0]?.name ?? "" : doc.name} />
   </>;
   const assembly = !drawing && panel==="assembly" && <AssemblyTools key={(selected?.id??"")+revision} doc={doc} part={selected}
@@ -380,26 +441,47 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
     {!inPanel && <div className={styles.row}>{back}{manual}{common}</div>}
     {!saved && <div role="alert">Không tự lưu được. Hãy lưu tệp trước khi đóng.</div>}
     {!inPanel && assembly}
-    {feature!==false && <FeatureDialog parts={doc.parts} initial={typeof feature==="number"?feature:undefined} selected={selected} sketches={sketches} preferred={drawing?.id}
+    {!drawing && (pending || issues.length>0) && <div className={styles.partial}>
+      <div className={styles.row}>
+        <strong role="status">Bản nháp · {built?.doc===doc?`Đã dựng ${built.items.length}/${doc.parts.length} chi tiết`:"Đang dựng…"}</strong>
+        {issues.length>0 && <Button size="sm" onClick={()=>rebuild(n=>n+1)}>Thử lại</Button>}
+        {pending && <>
+          <Button size="sm" disabled={saving} onClick={()=>void finishDraft(true)}>Bỏ bản nháp</Button>
+          <Button size="sm" disabled={saving || !complete || !selected} onClick={()=>void finishDraft(false)}>Áp dụng bản đã sửa</Button>
+        </>}
+      </div>
+      {issues.length>0 && <>
+        <p>Chưa thể xuất STEP hoặc lưu tệp .mscad. Chọn chi tiết để sửa.</p>
+        <ul>{issues.map(({part,status,error})=><li key={part.id}>
+          <button type="button" aria-pressed={selected?.id===part.id} onClick={()=>{select(part.id);setTools(true);}}>
+            <strong>{status==="failed"?"Lỗi":"Đang chờ"} · {part.name}</strong> — {error.message}
+          </button>
+        </li>)}</ul>
+      </>}
+    </div>}
+    {feature!==false && <FeatureDialog doc={doc} initial={typeof feature==="number"?feature:undefined} selected={selected} preferred={drawing?.id}
       full={doc.parts.length>=100} close={()=>setFeature(false)}
-      save={(part,solid)=>{
-        cache.current.set(solidRequest(part,sketches,doc.parts),solid);
-        update({...doc,parts:doc.parts.some(p=>p.id===part.id)?doc.parts.map(p=>p.id===part.id?part:p):[...doc.parts,part]},part.id);
+      save={(part,solid,repair)=>{
+        const next=repair?sketches.map(s=>s===repair.before?repair.after:s):sketches;
+        cache.current.set(solidRequest(part,next,doc.parts),solid);
+        update({...doc,sketches:next,parts:doc.parts.some(p=>p.id===part.id)?doc.parts.map(p=>p.id===part.id?part:p):[...doc.parts,part]},part.id,repair?.summary);
         setSketch("");
       }}/>}
     {editing && <PrimitiveDialog part={editing === "new" ? undefined : editing} close={() => edit(null)}
       savePart={part => {
         update({...doc,parts: editing === "new" ? [...doc.parts,part] : doc.parts.map(p => p.id === part.id ? part : p)},part.id);
       }} />}
-    {drawing ? <SketchEditor key={drawing.id+revision} sketch={drawing} exit={()=>setSketch("")}
+    {drawing ? <SketchEditor key={drawing.id+revision} sketch={drawing} exit={finishSketch}
       save={next=>update({...doc,sketches:sketches.map(s=>s===drawing?next:s)})} /> :
       error ? <>{outline}<div className={styles.empty} role="alert">{error} <Button onClick={() => rebuild(n => n+1)}>Thử lại</Button></div></> :
+      issues.length && !built?.items.length ? <>{outline}<div className={styles.empty}>Chưa có chi tiết nào dựng được.</div></> :
       !doc.parts.length && !sketches.some(s=>s.strokes.length) ? <div className={styles.empty}>{sketches.length ? sketches.map(s=>
         <Button key={s.id} onClick={()=>setSketch(s.id)}>{s.name} · {s.plane.label} · {s.strokes.length} nét</Button>) :
         "Chọn mặt phẳng và + Sketch để vẽ hoặc + Chi tiết để tạo khối."}</div> :
-      built?.doc===doc && panel==="sheet" && selected ? <TechnicalSheet key={revision} doc={doc} items={built.items}
+      built?.doc===doc && sheet ? <TechnicalSheet key={revision} doc={doc} items={built.items}
         save={sheet=>update({...doc,sheet})} close={()=>setPanel(null)}/> :
-      built?.doc === doc ? <ModelPane path={path} hidden={hidden} project={built.items} projectName={drawingName(doc)} decoded={decoded} thumbnail={thumbnail}
+      built?.doc === doc ? <ModelPane path={path} hidden={hidden} project={built.items} projectName={drawingName(doc)} decoded={decoded}
+        exportBlocked={!!pending || !complete} thumbnail={complete && !pending?thumbnail:undefined}
         sketches={showProfiles?doc.sketches:built.visible} onSketch={addSketch} onBack={toList} actions={actions} outline={outline} /> :
       <div className={styles.empty}><Spinner />Đang dựng {doc.parts.length} chi tiết…</div>}
     {/* Under the view: nothing goes above its button row. */}

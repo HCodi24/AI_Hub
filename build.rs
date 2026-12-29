@@ -37,6 +37,10 @@ fn native_step() {
     let version = include.join("Standard_Version.hxx");
     println!("cargo:rerun-if-changed={}", version.display());
     let header = fs::read_to_string(version).expect("OCCT version header");
+    let occt = header.lines().find_map(|line| {
+        line.trim().strip_prefix("#define OCC_VERSION_COMPLETE ").map(|v| v.trim_matches('"'))
+    }).unwrap_or("8.x");
+    println!("cargo:rustc-env=MUTIS_OCCT_VERSION={occt}");
     assert!(
         header
             .lines()

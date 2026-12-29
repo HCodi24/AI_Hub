@@ -11,8 +11,9 @@ type Action =
   | {op:"undo";chatUndo?:boolean}
   | {op:"change";doc:Project;selected?:string};
 
-async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevision"|"project">,action:Action|{op:"intent";text:string;face:boolean}|{op:"delete"}){
+async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevision"|"project">,action:Action|{op:"intent";text:string;face:boolean}|{op:"delete"}|{op:"repair";token:string;attempt:number}|{op:"trace";token:string;attempt:number;frame:unknown}){
   const response=await fetch("/api/cad/session",{
+    signal:action.op==="trace"?AbortSignal.timeout(3000):undefined,
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({chat:id||null,project:file.path.split(":").at(-1),revision:file.sessionRevision,
       ...action,...(action.op==="open"?{history:file.project}:{})})
@@ -24,6 +25,18 @@ async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevis
   }
   if(!response.ok)throw Error("Không cập nhật được phiên CAD ("+response.status+"). Kiểm tra phiên bản backend MutiS.",{cause:"service"});
   return response.json();
+}
+
+export async function saveCadTrace(id:string|null,file:PreviewFile,token:string,attempt:number,frame:unknown){
+  const data=await request(id,file,{op:"trace",token,attempt,frame});
+  return data.recorded===attempt;
+}
+
+export async function reserveCadRepair(id:string|null,file:PreviewFile|undefined,token:string,attempt:number){
+  if(!id || !file?.sessionRevision)throw Error("Phiên CAD chưa sẵn sàng.");
+  const data=await request(id,file,{op:"repair",token,attempt});
+  if(data.revision!==file.sessionRevision || data.repairs?.[token]!==attempt)
+    throw Error("Máy chủ chưa xác nhận lượt sửa.",{cause:"service"});
 }
 
 export async function deleteCadDrawing(path:string){
@@ -52,12 +65,13 @@ export async function cadAction(id:string|null,path:string,action:Exclude<Action
       (action.op!=="open" && !file.sessionRevision))throw Error("Phiên CAD chưa sẵn sàng hoặc đã đổi.");
   const data=await request(id,file,action);
   if(current()?.project!==file.project || current()?.sessionRevision!==file.sessionRevision)return;
-  const review:CadReview|undefined=data.pending?{...data.pending,doc:projectSchema.parse(data.pending.doc)}:undefined;
+  const review:CadReview|undefined=action.op==="select"?file.review:
+    data.pending?{...data.pending,doc:projectSchema.parse(data.pending.doc)}:undefined;
   const patch:Partial<PreviewFile>={sessionRevision:data.revision,selectedId:data.selected??undefined,
     faceNote:data.face??undefined,review};
   if(action.op!=="select" && action.op!=="stage" && action.op!=="cancel"){
     patch.project=historySchema.parse(data.history);
-    patch.cadDraft=action.op==="open" ? (review
+    patch.cadDraft=action.op==="open" ? (review?.incomplete?undefined:review
       ? {request:review.request,token:review.token,command:null,restored:review}
       : data.history.current.parts.length || data.history.past.length || data.history.future.length ? undefined : file.cadDraft)
       : undefined;

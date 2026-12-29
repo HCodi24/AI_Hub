@@ -175,7 +175,11 @@ const locationIndex=z.number().int().min(0).max(1000).default(0);
 const nativeFailure=z.object({
   source:z.enum(["validation","native"]).default("native"),
   code:z.string(), step:locationIndex, sketch:z.number().int().min(0).max(2).default(0),
-  stroke:locationIndex, contour:locationIndex, other:locationIndex,
+  stroke:locationIndex, contour:locationIndex, other:locationIndex, errorMm:z.number().nonnegative().optional(),
+  repair:z.object({
+    strokes:z.array(stroke).min(3).max(1000),removed:locationIndex,joined:locationIndex,
+    maxShiftMm:z.number().min(0).max(1e-6),
+  }).optional().catch(undefined),
 });
 
 function geometryError(part:Part, sketches:Sketch[], step:number, code:keyof typeof failureReasons,
@@ -197,13 +201,14 @@ function geometryError(part:Part, sketches:Sketch[], step:number, code:keyof typ
   }
   const contours=location?.contour?[location.contour,...(location.other?[location.other]:[])]:undefined;
   const diagnostic={code,source,partId:part.id,part:part.name,step:step||undefined,
-    operation:feature?.kind,sketchId,sketch:sketch?.name,stroke,instance,contours};
+    operation:feature?.kind,sketchId,sketch:sketch?.name,stroke,instance,contours,
+    ...(location?.errorMm===undefined?{}:{errorMm:location.errorMm})};
   const where=[part.name,step && "bước "+step+(feature?" ("+feature.kind+")":""),
     sketch?.name,stroke && "nét "+stroke,instance && "bản sao "+instance,
     contours && "biên "+contours.join(" và ")].filter(Boolean).join(" · ");
   const service=code==="STEP_EXPORT_FAILED" || code==="MESH_FAILED";
   return Object.assign(Error("Không dựng được "+where+". "+failureReasons[code]+" ["+code+"]",
-    service?{cause:"service"}:undefined),{diagnostic});
+    service?{cause:"service"}:undefined),{diagnostic,repair:location?.repair});
 }
 
 export function solidRequest(part: Part, sketches: Sketch[]=[],parts:Part[]=[part]) {
@@ -252,6 +257,127 @@ export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketc
   const volume=Number(response.headers.get("x-volume-mm3"));
   return { step: bytes.slice(0,n), packet: bytes.slice(n),volume:volume>0?volume:undefined };
 }
+export type SketchRepair = {before:Sketch; after:Sketch; summary:string;
+  failure:{partId:string;code:string;step:number}};
+
+// Only explicit edits may change sketches. Opening, exporting and undoing a
+// document must always rebuild exactly what was saved.
+export async function buildWithRepair(part:Part, signal:AbortSignal, doc:Project):
+  Promise<{solid:Solid; repair?:SketchRepair}> {
+  const {sketches=[],parts}=doc;
+  try {
+    return {solid:await buildSolid(part,signal,sketches,parts)};
+  } catch(error) {
+    signal.throwIfAborted();
+    if(!(error instanceof Error) || !("repair" in error) || !("diagnostic" in error))throw error;
+    const {repair,diagnostic}=error as ReturnType<typeof geometryError>;
+    const before=sketches.find(s=>s.id===diagnostic.sketchId);
+    if(!repair || !before || before.constraints?.length || before.outline?.length ||
+      before.strokes.some(s=>s.construction || s.grid) ||
+      doc.bindings?.some(b=>b.id===before.id) || !["extrude","cut","fuse","common"].includes(diagnostic.operation??""))
+      throw error;
+    const references=[...parts.filter(p=>p.id!==part.id),part].flatMap(p=>
+      p.features?.flatMap(f=>[f.sketch,f.second])??[]).filter(id=>id===before.id);
+    if(references.length!==1)throw error;
+    const after=sketchSchema.parse({...before,strokes:repair.strokes});
+    const candidate=sketches.map(s=>s===before?after:s);
+    // No recursive attempts. An unsuccessful rebuild leaves the source untouched.
+    const solid=await buildSolid(part,signal,candidate,parts).catch(e=>{
+      signal.throwIfAborted();
+      // A diagnostic from the temporary sketch would refer to reordered strokes.
+      if(e instanceof Error && "diagnostic" in e && e.cause!=="service")throw error;
+      throw e;
+    });
+    signal.throwIfAborted();
+    if(!solid.volume)throw error;
+    const edits=[repair.removed && "bỏ "+repair.removed+" nét trùng",
+      repair.joined && "nối "+repair.joined+" đầu mút (dịch tối đa "+repair.maxShiftMm.toLocaleString("vi-VN",{maximumSignificantDigits:5})+" mm)"].filter(Boolean);
+    const summary="Đã sửa "+before.name+" · "+(edits.join(", ")||"sắp lại đường biên");
+    return {solid,repair:{before,after,summary,
+      failure:{partId:part.id,code:diagnostic.code,step:diagnostic.step!}}};
+  }
+}
+
+export type PartIssue = {part:Part; status:"failed"|"waiting"; error:Error};
+type ReadyPart = {part:Part; solid:Solid; key:string};
+
+/** Build parents first, then return solids in document order for picking and export. */
+export async function buildProject(project:Project, signal:AbortSignal, previous:Map<string,Solid>, repair=false) {
+  const doc={...project};
+  const byId=new Map(doc.parts.map(p=>[p.id,p]));
+  const results=new Map<string,ReadyPart|PartIssue>();
+  const stack:Part[]=[];
+  const cache=new Map<string,Solid>();
+  const repairs:string[]=[];
+  const corrections:SketchRepair[]=[];
+
+  async function visit(part:Part):Promise<ReadyPart|PartIssue> {
+    signal.throwIfAborted();
+    const hit=results.get(part.id);
+    if(hit)return hit;
+    const cycle=stack.indexOf(part);
+    if(cycle>=0){
+      const error=Error("Liên kết vòng giữa "+stack.slice(cycle).map(p=>p.name).join(" → ")+".");
+      for(const p of stack.slice(cycle))results.set(p.id,{part:p,status:"failed",error});
+      return results.get(part.id)!;
+    }
+    stack.push(part);
+    try {
+      let dependency="";
+      if(part.mount && part.mount.kind!=="free"){
+        const parent=byId.get(part.mount.parent??"");
+        if(!parent)throw Error("Thiếu chi tiết chuẩn để lắp ráp.");
+        const result=await visit(parent);
+        const loop=results.get(part.id);
+        if(loop)return loop;
+        if("error" in result){
+          const waiting:PartIssue={part,status:"waiting",error:Error("Chờ "+parent.name)};
+          results.set(part.id,waiting);
+          return waiting;
+        }
+        // A parent can change shape without moving its local frame.
+        dependency="\n"+result.key;
+      }
+      const keyForPart=()=>solidRequest(part,doc.sketches,doc.parts)+dependency;
+      let key=keyForPart();
+      let solid=cache.get(key)??previous.get(key);
+      if(!solid && repair){
+        const built=await buildWithRepair(part,signal,doc);
+        solid=built.solid;
+        const fix=built.repair;
+        if(fix){
+          doc.sketches=doc.sketches?.map(s=>s===fix.before?fix.after:s);
+          repairs.push(fix.summary);
+          corrections.push(fix);
+          key=keyForPart();
+        }
+      }
+      solid??=await buildSolid(part,signal,doc.sketches,doc.parts);
+      signal.throwIfAborted();
+      cache.set(key,solid);
+      const ready={part,solid,key};
+      results.set(part.id,ready);
+      return ready;
+    } catch(e) {
+      signal.throwIfAborted();
+      if(!(e instanceof Error) || e.name==="AbortError" || e.cause==="service" || e instanceof TypeError)throw e;
+      const failed:PartIssue={part,status:"failed",error:e};
+      results.set(part.id,failed);
+      return failed;
+    } finally {
+      stack.pop();
+    }
+  }
+  const issues:PartIssue[]=[];
+  const items:{part:Part;solid:Solid}[]=[];
+  for(const part of doc.parts){
+    const result=await visit(part);
+    if("error" in result)issues.push(result);
+    else items.push({part,solid:result.solid});
+  }
+  return {doc,items,issues,cache,repairs,corrections};
+}
+
 export async function pack(history: History, solids: Map<string, Solid>, png?: Blob) {
   const chunks: BlobPart[] = [];
   function frame(value: Blob | ArrayBuffer) {

@@ -1,5 +1,6 @@
 mod compiler;
 mod expression;
+mod trace;
 #[cfg(test)]
 mod tests;
 use super::{AppState, Json, State, StatusCode};
@@ -50,6 +51,12 @@ pub(crate) struct Proposal {
     doc: Value,
     focus: Uuid,
     request: String,
+    #[serde(default)]
+    incomplete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    past: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    future: Vec<Value>,
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
@@ -61,10 +68,21 @@ pub(crate) struct Session {
     applied: bool,
     #[serde(default)]
     last_request: Option<String>,
+    #[serde(default)]
+    repairs: std::collections::HashMap<Uuid, u8>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub(crate) enum Action {
+    Trace {
+        token: Uuid,
+        attempt: u8,
+        frame: Value,
+    },
+    Repair {
+        token: Uuid,
+        attempt: u8,
+    },
     Compile {
         command: Value,
         selected: Option<Uuid>,
@@ -241,12 +259,44 @@ fn contains(doc: &Value, id: Uuid) -> bool {
         .is_some_and(|a| a.iter().any(|p| p["id"] == id))
 }
 impl Session {
+    // A partial build can be edited and reopened without advancing the saved drawing.
+    fn edit_history(&mut self, edit: impl FnOnce(&mut History) -> Result<()>) -> Result<()> {
+        let Some(p) = &mut self.pending else { return edit(&mut self.history) };
+        if !p.incomplete {
+            return Err(STALE);
+        }
+        let mut draft = History {
+            current: p.doc.take(),
+            past: std::mem::take(&mut p.past),
+            future: std::mem::take(&mut p.future),
+        };
+        let result = edit(&mut draft);
+        p.doc = draft.current;
+        p.past = draft.past;
+        p.future = draft.future;
+        result
+    }
+
     fn mutate(&mut self, action: Action) -> Result<()> {
         match action {
+            // Reserve before sending. A reconnect or a concurrent tab cannot reuse a turn.
+            Action::Repair { token, attempt } => {
+                let used = self.repairs.get(&token).copied().unwrap_or(0);
+                if !(1..=3).contains(&attempt) || used != attempt - 1 {
+                    return Err(STALE);
+                }
+                self.repairs.insert(token, attempt);
+                return Ok(()); // No geometry or selection change.
+            }
             Action::Stage { proposal } => {
                 validate(&proposal.doc)?;
-                if !contains(&proposal.doc, proposal.focus) || proposal.request.len() > 192000 {
+                if !contains(&proposal.doc, proposal.focus) || proposal.request.len() > 192000
+                    || !proposal.past.is_empty() || !proposal.future.is_empty() {
                     return Err(BAD);
+                }
+                if proposal.incomplete {
+                    self.selected = Some(proposal.focus);
+                    self.face = None;
                 }
                 self.pending = Some(proposal);
             }
@@ -276,7 +326,7 @@ impl Session {
                 let p = self
                     .pending
                     .take()
-                    .filter(|p| p.token == token)
+                    .filter(|p| p.token == token && !p.incomplete)
                     .ok_or(STALE)?;
                 self.last_request = Some(p.request);
                 self.history.commit(p.doc);
@@ -285,30 +335,30 @@ impl Session {
                 self.applied = true;
             }
             Action::Change { doc, selected } => {
-                if self.pending.is_some() {
-                    return Err(STALE);
-                }
                 validate(&doc)?;
                 if selected.is_some_and(|id| !contains(&doc, id)) {
                     return Err(BAD);
                 }
-                self.history.commit(doc);
+                self.edit_history(|history| { history.commit(doc); Ok(()) })?;
                 self.selected = selected;
                 self.face = None;
-                self.last_request = None;
-                self.applied = false;
+                if self.pending.is_none() {
+                    self.last_request = None;
+                    self.applied = false;
+                }
             }
             Action::Undo { .. } | Action::Redo => {
-                if self.pending.is_some()
-                    || (matches!(action, Action::Undo { chat: true }) && !self.applied)
+                if self.pending.is_none() && matches!(action, Action::Undo { chat: true }) && !self.applied
                 {
                     return Err(STALE);
                 }
-                self.history.step(matches!(action, Action::Redo))?;
+                self.edit_history(|history| history.step(matches!(action, Action::Redo)))?;
                 self.face = None;
                 self.selected = None;
-                self.last_request = None;
-                self.applied = false;
+                if self.pending.is_none() {
+                    self.last_request = None;
+                    self.applied = false;
+                }
             }
             _ => return Err(BAD),
         }
@@ -319,9 +369,8 @@ impl Session {
 
 // A gallery project can be opened in several chats and in the standalone viewer.
 // Keep only its UUID so a delayed open or replay cannot recreate a deleted session.
-fn delete_project(sessions: &std::path::Path, project: Uuid) -> Result<()> {
-    use std::{fs, io::ErrorKind};
-    let filename = format!("{project}.json");
+fn visit_sessions(sessions: &std::path::Path, mut visit: impl FnMut(&std::path::Path) -> Result<()>) -> Result<()> {
+    use std::fs;
     for entry in fs::read_dir(sessions).map_err(|_| IO)? {
         let entry = entry.map_err(|_| IO)?;
         let name = entry.file_name();
@@ -340,13 +389,23 @@ fn delete_project(sessions: &std::path::Path, project: Uuid) -> Result<()> {
                 continue;
             }
         }
-        match fs::remove_file(entry.path().join(&filename)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(_) => return Err(IO),
-        }
+        visit(&entry.path())?;
     }
     Ok(())
+}
+
+fn delete_project(sessions: &std::path::Path, project: Uuid) -> Result<()> {
+    use std::io::ErrorKind;
+    visit_sessions(sessions, |dir| {
+        for file in [dir.join(format!("{project}.json")), dir.join(format!("{project}.trace.json"))] {
+            match std::fs::remove_file(file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(_) => return Err(IO),
+            }
+        }
+        Ok(())
+    })
 }
 
 fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
@@ -354,6 +413,9 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|_| IO)?;
     let sessions = root.join("cad-sessions");
+    if matches!(input.action, Action::Open { .. }) {
+        trace::sweep(&sessions);
+    }
     let marker = sessions.join("deleted").join(input.project.to_string());
     let deleting = matches!(input.action, Action::Delete);
     let marked = marker.try_exists().map_err(|_| IO)?;
@@ -395,7 +457,17 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return Err(IO),
     };
+    let trace_path = dir.join(format!("{}.trace.json", input.project));
+    trace::expire(&trace_path);
     let session = match input.action {
+        Action::Trace { token, attempt, frame } => {
+            let session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if input.revision != Some(session.revision)
+                || session.repairs.get(&token).copied().unwrap_or(0) != attempt || attempt > 3 {
+                return Err(STALE);
+            }
+            return trace::save(&trace_path, input.chat, input.project, session.revision, token, attempt, frame);
+        }
         Action::Compile { command, selected } => {
             let session = existing.ok_or(StatusCode::NOT_FOUND)?;
             if input.revision != Some(session.revision) {
@@ -459,6 +531,7 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
                 pending: None,
                 applied: false,
                 last_request: None,
+                repairs: Default::default(),
             }
         }
         action => {

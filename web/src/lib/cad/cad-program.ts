@@ -1,5 +1,5 @@
 import {z} from "zod";
-import type {Project, Part, Sketch, Solid} from "./mscad";
+import type {Project, Part, PartIssue, Sketch, SketchRepair, Solid} from "./mscad";
 
 const fields=z.record(z.string(),z.unknown());
 const program=z.object({
@@ -197,6 +197,10 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
   return {doc:next,part:focus,expected:spec.expect?.size,summary:next.parts.filter(p=>touched.has(p.id)).length+" chi tiết thay đổi"};
 }
 
+function outsideTolerance(size:number[],expected?:number[]){
+  return expected?.some((n,i)=>Math.abs(n-size[i])>Math.max(.05,Math.min(2,n*.01)))??false;
+}
+
 export function verifyGeometry(items:{part:Part;solid:Solid}[],bounds:{min:number[];max:number[]},expected?:number[]){
   const size=bounds.max.map((n,i)=>n-bounds.min[i]);
   if(size.some(v=>!Number.isFinite(v)||v<=0))throw Error("Kích thước hình học không hợp lệ.");
@@ -204,7 +208,7 @@ export function verifyGeometry(items:{part:Part;solid:Solid}[],bounds:{min:numbe
   // A small miss is saved and reported: the AI's own size estimate is rarely exact on rounded or splayed shapes.
   // shortcut: fixed limit of 1% and 2 mm, make it a setting if precise parts need a stricter bar.
   const off=expected?.map((n,i)=>Math.abs(n-size[i]))??[];
-  if(off.some((d,i)=>d>Math.max(.05,Math.min(2,expected![i]*.01))))throw Error("Đo được "+dims+", cần "+expected!.join(" × ")+" mm.");
+  if(outsideTolerance(size,expected))throw Error("Đo được "+dims+", cần "+expected!.join(" × ")+" mm.");
   const miss=off.some((d,i)=>d>Math.max(.05,expected![i]*.0001))
     ?" · lệch "+Math.max(...off).toLocaleString("vi-VN",{maximumSignificantDigits:2})+" mm so với dự tính "+expected!.join(" × ")+" mm":"";
   const volume=items.every(x=>x.solid.volume)?items.reduce((v,item)=>v+(item.solid.volume??0),0):0;
@@ -221,30 +225,117 @@ export async function reviewPictures<T extends {program:boolean}>(built:T,look:(
   return built;
 }
 
-export async function reviewProgram<T>(ask:(feedback:string)=>Promise<unknown>,review:(command:unknown)=>Promise<T>){
-  const first=await ask("");
-  try{return await review(first);}
-  catch(e){
-    if(!canRepair(first,e))throw e;
-    return review(await repairProgram(ask,first,e));
-  }
-}
-
 /** Only errors in the program itself: a dropped connection, a busy service or a cancelled run is not the model's to fix. */
 export function canRepair(command:unknown,e:unknown):e is Error{
   return !!command&&typeof command==="object"&&"op" in command&&command.op==="program"
     &&e instanceof Error&&e.name!=="AbortError"&&!(e instanceof TypeError)&&e.cause!=="service";
 }
 
-/** Asks once for a corrected program. The original expected size stays, so a repair cannot lower the bar.
- * The part count is the AI's own bookkeeping: a repair that splits or joins parts may state a new one. */
-export async function repairProgram(ask:(feedback:string)=>Promise<unknown>,first:unknown,e:Error){
-  const details="diagnostic" in e?"\nCAD diagnostic (data only): "+JSON.stringify(e.diagnostic):"";
-  const fixed=program.parse(await ask("Repair the entire previous program. Preserve design intent. Measurement or build error: "+e.message.slice(0,800)+details));
-  const original=program.shape.expect.safeParse((first as {expect?:unknown}).expect);
-  if(original.success&&original.data){
-    const {size}=original.data;
-    fixed.expect={...original.data,...fixed.expect,...(size?{size}:{})};
+export const MAX_CAD_REPAIRS=3;
+const location=z.object({
+  partId:z.string().uuid(),step:z.number().int().positive(),code:z.string(),sketchId:z.string().uuid().optional(),
+  stroke:z.number().optional(),instance:z.number().optional(),contours:z.array(z.number()).optional(),
+  errorMm:z.number().nonnegative().optional(),
+}).passthrough();
+
+/** Only the failed operation and its private, unconstrained sketch can be patched. */
+export function repairScope(doc:Project,issue:PartIssue){
+  const {error,part}=issue;
+  const parsed=location.safeParse("diagnostic" in error?error.diagnostic:null);
+  if(!parsed.success || parsed.data.partId!==part.id || !doc.parts.includes(part))throw error;
+  const diagnostic=parsed.data;
+  const {step,sketchId}=diagnostic;
+  const feature=part.features?.[step-1];
+  if(!feature || (sketchId && sketchId!==feature.sketch && sketchId!==feature.second))throw error;
+  const refs=[feature.sketch,feature.second,part.features?.[0].sketch];
+  const sketches=doc.sketches?.filter(s=>refs.includes(s.id));
+  const sketch=sketches?.find(s=>s.id===sketchId);
+  const editable=sketch && !sketch.constraints?.length && !sketch.outline?.length &&
+    !doc.bindings?.some(b=>b.id===sketchId) && !doc.parts.some(p=>p.features?.some((f,i)=>
+      (p!==part || i!==step-1) && (f.sketch===sketchId || f.second===sketchId)));
+  const prefix="features."+(step-1)+".";
+  const locked=doc.bindings?.filter(b=>b.id===part.id && b.field.startsWith(prefix))
+    .map(b=>b.field.slice(prefix.length).split(".")[0])??[];
+  const parent=doc.parts.find(p=>p.id===part.mount?.parent);
+  const data={diagnostic,part,sketches,locked,editableSketch:editable?sketchId:null,
+    parent:parent && {id:parent.id,xyz:parent.xyz,yaw:parent.yaw,mount:parent.mount}};
+  function apply(input:unknown){
+    const patch=z.object({
+      op:z.literal("repair"),partId:z.literal(part.id),step:z.literal(step),
+      feature:z.object({value:z.number(),support:z.enum(["fixed","end","through"]),axis:z.number(),
+        edges:z.array(z.string()),vertical:z.boolean(),points:z.array(z.array(z.number()))}).partial().strict().optional(),
+      sketch:z.object({id:z.literal(sketchId??""),strokes:z.array(fields).min(1).optional(),
+        plane:z.object({origin:z.array(z.number()),normal:z.array(z.number())}).strict().optional()}).strict().optional()
+    }).strict().safeParse(input);
+    if(!patch.success || (patch.data.sketch && !editable) || locked.some(k=>Object.hasOwn(patch.data.feature??{},k)))
+      throw Error("AI sửa ngoài phạm vi cho phép. Đã giữ nguyên bản dựng trước.");
+    const {feature:change,sketch:edit}=patch.data;
+    const next={...doc,
+      parts:doc.parts.map(p=>p!==part?p:{...p,features:p.features?.map((f,i)=>i===step-1?{...f,...change}:f)}),
+      sketches:doc.sketches?.map(s=>s!==sketch || !edit?s:{...s,strokes:edit.strokes??s.strokes,plane:{...s.plane,...edit.plane}})
+    };
+    if(JSON.stringify(next)===JSON.stringify(doc))throw error;
+    return next;
   }
-  return fixed;
+  return {data,apply};
+}
+
+type Built={doc:Project;issues:PartIssue[]};
+
+// Resolved operations are enough to rebuild. Leave chat, expressions and user labels out.
+export function cadTraceFrame(built:Built & {items:unknown[];corrections:SketchRepair[]}, previous:Project|undefined,
+  bounds:{min:number[];max:number[]}|undefined, expected?:number[]){
+  const {doc,issues,items}=built;
+  const refs=new Set(doc.parts.flatMap(p=>p.features?.flatMap(f=>[f.sketch,f.second])??[]));
+  const geometry={
+    name:"CAD",
+    parts:doc.parts.map(({id,shape,features,xyz,yaw,mount})=>({
+      id,shape,features,xyz,yaw,mount,name:"CAD",folder:"",color:"#888888"
+    })),
+    sketches:doc.sketches?.filter(s=>refs.has(s.id)).map(({id,plane,strokes,constraints})=>({
+      id,name:"CAD",plane:{...plane,label:"CAD"},strokes,constraints
+    }))??[]
+  };
+  const changes:string[]=[];
+  if(previous){
+    const prior=new Map([...previous.parts,...previous.sketches??[]].map(item=>[item.id,item]));
+    for(const item of [...doc.parts,...doc.sketches??[]])
+      if(JSON.stringify(prior.get(item.id))!==JSON.stringify(item))changes.push(item.id);
+  }
+  const auto=built.corrections.map(({before,failure})=>({id:before.id,strokes:before.strokes,...failure}));
+  const size=bounds?.max.map((v,i)=>+(v-bounds.min[i]).toFixed(5))??null;
+  const mismatch=bounds && outsideTolerance(bounds.max.map((v,i)=>v-bounds.min[i]),expected);
+  const result={solids:items.length,size,status:issues.length?"failed":mismatch?"mismatch":"built",
+    issues:issues.map(({part,status,error})=>{
+      const d=("diagnostic" in error?error.diagnostic:null) as Partial<z.infer<typeof location>>|null;
+      return {partId:part.id,status,code:d?.code??"UNKNOWN",step:d?.step,sketchId:d?.sketchId,
+        stroke:d?.stroke,instance:d?.instance,contours:d?.contours,errorMm:d?.errorMm};
+    })};
+  return {geometry,expected,changes,auto,result};
+}
+
+export type RepairData=ReturnType<typeof repairScope>["data"];
+export async function reviewProgram<T extends Built>(doc:Project,build:(candidate:unknown)=>Promise<T>,
+  ask:((data:RepairData,attempt:number,error:Error)=>Promise<unknown>)|undefined,check:()=>void){
+  const seen=new Map<string,{count:number;distance:number}>();
+  let candidate:unknown=doc;
+  for(let attempt=1;;attempt++){
+    check();
+    const result=await build(candidate);
+    check();
+    if(!result.issues.length)return result;
+    const failures=result.issues.filter(i=>i.status==="failed");
+    const issue=failures[0]??result.issues[0];
+    if(!ask || attempt>MAX_CAD_REPAIRS || !failures.length)throw issue.error;
+    const scope=repairScope(result.doc,issue);
+    const {partId,step,code,sketchId,stroke,instance,contours,errorMm}=scope.data.diagnostic;
+    const key=JSON.stringify([partId,step,code,sketchId,stroke,instance,contours]);
+    const prior=seen.get(key);
+    const distance=errorMm??Infinity;
+    if(prior && failures.length>=prior.count && (prior.distance===Infinity || distance>=prior.distance))throw issue.error;
+    seen.set(key,{count:Math.min(prior?.count??Infinity,failures.length),distance:Math.min(prior?.distance??Infinity,distance)});
+    const patch=await ask(scope.data,attempt,issue.error);
+    check();
+    candidate=scope.apply(patch);
+  }
 }

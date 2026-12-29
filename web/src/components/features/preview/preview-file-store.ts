@@ -3,7 +3,7 @@ import { createStore, type StoreApi } from "zustand";
 import type { History, Project } from "@/lib/cad/mscad";
 
 export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean;space?:"auto"|"manual"};
-export type CadReview={token:string;request:string;doc:Project;focus:string};
+export type CadReview={token:string;request:string;doc:Project;focus:string;incomplete?:boolean;past?:Project[];future?:Project[]};
 export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: History; cadDraft?:CadDraft;
   sourcePath?: string;
   selectedId?:string; faceNote?:string; review?:CadReview; sessionRevision?:string;
@@ -11,7 +11,7 @@ export type PreviewFile = { path: string; name: string; assembly?: boolean; proj
   miss?:{text:string;history?:History} };
 
 /** Which drawing a chat reply belongs to, and how building it went. Keyed by the reply's CAD token. */
-export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;looked?:boolean};
+export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;looked?:boolean;repairAttempts?:number};
 
 type PreviewView = {
   turns: Record<string,CadTurn>;

@@ -23,6 +23,137 @@ test("a reply opens the preview the first time only; after the user closes it, o
   assert.equal(view().url, "localhost:3000/b");
 });
 
+test("reopening an incomplete CAD proposal restores the draft without scheduling an AI replay", async t => {
+  const session = {};
+  const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad-session.ts"), "utf8");
+  const js = ts.transpileModule(code, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
+  const cad = require("../src/lib/cad/mscad.ts");
+  new Function("exports","require",js.outputText)(session, name=>name==="./preview-file-store"?lib:cad);
+  const chat=crypto.randomUUID(), token=crypto.randomUUID(), focus=crypto.randomUUID();
+  const original=cad.start({name:"Complete",parts:[]});
+  const doc={name:"Draft",parts:[{id:focus,name:"Rim",xyz:[0,0,0],color:"#ffffff",folder:"",yaw:0,
+    shape:{kind:"box",length:20,width:10,height:5}}]};
+  lib.openCadDraft(chat,token,{request:"build",command:{op:"program"}},original);
+  const key=lib.cadDraftPath(chat,token);
+  const calls=[];
+  t.mock.method(global,"fetch",async(_,init)=>{
+    const {op}=JSON.parse(init.body);
+    calls.push(op);
+    return Response.json({revision:crypto.randomUUID(),history:original,
+      pending:op==="cancel"?null:{token,focus,doc,request:"build",incomplete:true}});
+  });
+  await session.cadAction(chat,key,{op:"open"});
+  assert.equal(lib.activeCad(chat).cadDraft,undefined);
+  assert.deepEqual(lib.activeCad(chat).review.doc,doc);
+  assert.deepEqual(lib.activeCad(chat).project,original);
+  await session.cadAction(chat,key,{op:"cancel"});
+  assert.equal(lib.activeCad(chat).review,undefined);
+  assert.deepEqual(lib.activeCad(chat).project,original);
+  assert.deepEqual(calls,["open","cancel"]);
+});
+
+test("AI CAD reserves each repair before sending, rejects late answers and never retries on reopen",async t=>{
+  // Run the pane's draft callback with real project validation, build loop and session client.
+  const cad=require("../src/lib/cad/mscad.ts"), ai=require("../src/lib/cad/ai-cad.ts");
+  function load(file,imports){
+    const source=fs.readFileSync(path.join(__dirname,"../src/components/features",file),"utf8");
+    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
+    const exports={};
+    new Function("exports","require",js.outputText)(exports,name=>imports[name]??{});
+    return exports;
+  }
+  const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
+  for(const scenario of ["third","log-failure","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen"]){
+    const id=crypto.randomUUID(),token=crypto.randomUUID(),key=lib.cadDraftPath(id,token);
+    const history=cad.start({name:"QA",parts:[]}),view=lib.previewStoreFor(id);
+    const part={id:crypto.randomUUID(),name:"Rim",folder:"",xyz:[0,0,0],yaw:0,color:"#224466",
+      shape:{kind:"box",length:20,width:20,height:10},features:[{kind:"fillet",axis:0,count:2,value:9}]};
+    const doc={name:"QA",parts:[part]};
+    lib.openCadDraft(id,token,{command:{op:"program"},request:"Rim"},history);
+    lib.updateCadFile(id,key,{sessionRevision:crypto.randomUUID()});
+    if(scenario==="reopen")lib.recordCadTurn(id,token,{path:key,repairAttempts:1});
+    let start,job,sends=0,stops=0,applied=0,proposal;
+    const state={id,messages:[]},reserved=[],writes=[],traces=[];
+    const fetch=t.mock.method(global,"fetch",async (url,init)=>{
+      const body=JSON.parse(init.body);
+      if(url==="/api/cad/primitive"){
+        const code=["INVALID_RADIUS","NO_MATCHING_EDGE","FILLET_FAILED"][sends];
+        return code?Response.json({code,step:1},{status:422}):new Response(new Uint8Array([1,2]),{headers:{"x-step-size":"1"}});
+      }
+      const {op,revision}=body;
+      if(op==="compile")return Response.json({doc,focus:part.id,changed:1});
+      if(op==="trace"){
+        traces.push(body);
+        if(scenario==="log-failure")return new Response(null,{status:500});
+        return Response.json({recorded:body.attempt});
+      }
+      if(op==="repair"){
+        if(scenario==="conflict")return new Response(null,{status:409});
+        reserved.push(body);
+        return Response.json({revision,repairs:{[token]:body.attempt}});
+      }
+      writes.push(op);
+      if(op==="stage")proposal=body.proposal;
+      return Response.json({revision:crypto.randomUUID(),pending:op==="stage"?proposal:null,history});
+    });
+    const send=async prompt=>{
+      sends++;
+      if(scenario==="cancel"){
+        state.streaming=true;
+        state.messages.push({role:"user",content:prompt},{role:"assistant",content:""});
+        job.abort("cancel");
+      }
+      if(scenario==="switch"){view.getState().setActive("other");view.getState().setActive(key);}
+      if(scenario==="revision")lib.updateCadFile(id,key,{sessionRevision:crypto.randomUUID()});
+      if(scenario==="offline")throw new TypeError("offline");
+      const marker=scenario==="wrong-token"?crypto.randomUUID():/CAD_([a-f0-9-]{36})/.exec(prompt)[1];
+      const patch={op:"repair",partId:scenario==="foreign"?crypto.randomUUID():part.id,step:1,feature:{value:9-sends}};
+      state.messages.push({role:"assistant",content:"CAD_"+marker+"\n"+JSON.stringify(patch)});
+      return true;
+    };
+    const pane=load("cad-editor/ai-cad-pane.tsx",{
+      react:{useEffect(){},useState(init){
+        const value=typeof init==="function"?init():init;
+        if(typeof value==="function")start=value;
+        return [value,next=>{if(next instanceof AbortController)job=next;}];
+      }},"react/jsx-runtime":{jsx(){},jsxs(){}},"./project-pane.module.css":{default:{}},
+      zod:require("zod"),"@/lib/cad/mscad":cad,"@/lib/cad/ai-cad":ai,
+      "@/lib/cad/cad-program":require("../src/lib/cad/cad-program.ts"),
+      "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[20,20,10]})},
+      "@/lib/cad/spacesift":{spaceMode:()=>"off"},"../preview/cad-session":session,
+      "../preview/preview-file-store":lib,"../chat/use-chat":{useChat:()=>({send,stop(){stops++;}})},
+      "../chat/chat-store":{useChatStore:{getState:()=>state}}
+    });
+    pane.AiCadPane({path:key,storeId:id,history,draft:lib.activeCad(id).cadDraft,cache:{current:new Map()},applied(){applied++;}});
+    await start();
+    fetch.mock.restore();
+    const success=["third","log-failure"].includes(scenario);
+    assert.equal(sends,success?3:["reopen","conflict"].includes(scenario)?0:1,scenario);
+    assert.equal(traces.length,scenario==="third"?4:scenario==="reopen"?0:1);
+    assert.ok(traces.every((b,i)=>b.token===token && b.attempt===i && b.chat===id && b.project===token));
+    if(scenario==="third"){
+      assert.deepEqual(traces.map(b=>b.frame.result.issues[0]?.code),["INVALID_RADIUS","NO_MATCHING_EDGE","FILLET_FAILED",undefined]);
+      assert.deepEqual(traces.map(b=>b.frame.changes),[[],[part.id],[part.id],[part.id]]);
+      assert.deepEqual(traces[3].frame.result.size,[20,20,10]);
+    }
+    assert.equal(reserved.length,sends);
+    assert.ok(reserved.every((b,i)=>b.token===token && b.attempt===i+1 && b.chat===id && b.project===token));
+    assert.equal(stops,scenario==="cancel"?1:0);
+    if(["revision","switch","cancel","conflict"].includes(scenario)){
+      assert.deepEqual(writes,[],scenario);
+      assert.equal(applied,0);
+    }else if(success){
+      assert.deepEqual(writes,["stage","apply"]);
+      assert.equal(proposal.doc.parts[0].features[0].value,6);
+      assert.equal(view.getState().turns[token].repairAttempts,3);
+    }else{
+      assert.deepEqual(writes,["stage"],scenario);
+      assert.equal(proposal.incomplete,true);
+      assert.deepEqual(proposal.doc,doc);
+    }
+  }
+});
+
 test("CAD deletion waits for confirmation, closes all copies and blocks old chat replies", async t => {
   const session = {};
   const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad-session.ts"), "utf8");

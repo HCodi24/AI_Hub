@@ -49,6 +49,14 @@ enum Support {
 }
 
 impl Feature {
+    pub fn repair_profile(&self) -> Option<crate::sketch::Repair> {
+        // Paths and loft sections have direction/seam semantics.
+        match self.kind {
+            Op::Extrude | Op::Cut | Op::Fuse | Op::Common => self.sketch.as_ref()?.repair(),
+            _ => None,
+        }
+    }
+
     // Low three bits are minima, high three maxima, in XYZ order.
     pub fn edge_mask(&self) -> Option<u8> {
         let Some(edges) = &self.edges else {

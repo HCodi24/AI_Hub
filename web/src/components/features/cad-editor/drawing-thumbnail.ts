@@ -4,7 +4,7 @@ import { cadToken, legacyProposal, replayCad } from "@/lib/cad/ai-cad";
 import { compileProgram } from "@/lib/cad/cad-program";
 import { GeometryCache, decodeParts } from "@/lib/cad/geometry-cache";
 import { ModelReader } from "@/lib/cad/load-model";
-import { buildSolid, deserialize, projectSchema, solidRequest, type Project, type Solid } from "@/lib/cad/mscad";
+import { buildProject, deserialize, projectSchema, type Project, type Solid } from "@/lib/cad/mscad";
 
 /** The model of a listed drawing. An unapplied one has it in its chat session or only in the AI reply. */
 async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | undefined> {
@@ -78,16 +78,10 @@ async function picture(doc: Project, solids: Solid[], signal: AbortSignal, size:
 export async function drawDrawing(path: string, signal: AbortSignal) {
   const doc = await drawingDoc(path, signal);
   if (!doc?.parts.length) return;
-  const built = new Map<string, Solid>();
-  const solids: Solid[] = [];
-  for (const part of doc.parts) {
-    const key = solidRequest(part, doc.sketches, doc.parts);
-    const solid = built.get(key) ?? await buildSolid(part, signal, doc.sketches, doc.parts);
-    built.set(key, solid);
-    solids.push(solid);
-  }
-  const canvas = await picture(doc, solids, signal, 256, [[1, 1, 1]]);
-  return { doc, thumb: canvas.toDataURL("image/webp", 0.8) };
+  const {items,issues}=await buildProject(doc,signal,new Map());
+  if(!items.length)throw issues[0]?.error??Error("Không có chi tiết để xem trước.");
+  const canvas = await picture({...doc,parts:items.map(i=>i.part)}, items.map(i=>i.solid), signal, 256, [[1, 1, 1]]);
+  return { doc, partial:!!issues.length, thumb: canvas.toDataURL("image/webp", 0.8) };
 }
 
 /** Four views of a built drawing for the AI to check its own work: base64, no data: prefix. */

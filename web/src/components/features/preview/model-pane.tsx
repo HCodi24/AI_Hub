@@ -167,7 +167,8 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
   </div>;
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, actions, outline }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, actions, outline, exportBlocked }: {
+  exportBlocked?: boolean;
   projectName?: string;
   decoded?: GeometryCache;
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
@@ -626,12 +627,12 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               {groups.some(g => !g.parts.length) && <span className={styles.warning} title="Có file lỗi">!</span>}
             </button>
             {treeOpen && actions}
-            <button type="button" className={styles.exportStep} onClick={() => setExportOpen(true)}
-              aria-label="Xuất STEP" title="Xuất STEP">
+            <button type="button" className={styles.exportStep} disabled={exportBlocked} onClick={() => setExportOpen(true)}
+              aria-label="Xuất STEP" title={exportBlocked?"Hoàn tất bản nháp trước khi xuất STEP":"Xuất STEP"}>
               <Download size={16} />
               {treeOpen && "Xuất STEP"}
             </button>
-            {exportOpen && <StepExportDialog groups={groups} visible={visible}
+            {!exportBlocked && exportOpen && <StepExportDialog groups={groups} visible={visible}
               initialName={project ? projectName || "Bản vẽ" : localModelDisplayName(path)}
               close={() => setExportOpen(false)} />}
             {treeOpen && <div className={styles.tools}>

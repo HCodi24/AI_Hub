@@ -152,7 +152,7 @@ impl Request {
         self.checked_program().map_err(|_| StatusCode::BAD_REQUEST)
     }
 
-    fn checked_program(self) -> Result<Vec<f64>, mutis_cad::features::ProgramError> {
+    fn checked_program(&self) -> Result<Vec<f64>, mutis_cad::features::ProgramError> {
         let mut p = mutis_cad::features::checked_program(self.shape, self.placement, &self.features)?;
         mutis_cad::assembly::append_transform(&mut p, self.transform)
             .ok_or_else(mutis_cad::features::ProgramError::default)?;
@@ -233,7 +233,20 @@ pub(crate) async fn create(
                 return Err(status);
             }
             let step = failure.location.step;
-            let mut response = (status, axum::Json(failure)).into_response();
+            let mut detail = serde_json::json!(failure);
+            // Keep the original failure for old clients. Only the editor knows
+            // whether bindings or other parts refer to this sketch.
+            if failure.location.sketch == 1
+                && matches!(failure.code, "OPEN_PROFILE" | "DISCONNECTED_STROKE" | "DUPLICATE_EDGE")
+            {
+                if let Some(candidate) = step.checked_sub(1)
+                    .and_then(|i| req.features.get(i))
+                    .and_then(|f| f.repair_profile())
+                {
+                    detail["repair"] = serde_json::json!(candidate);
+                }
+            }
+            let mut response = (status, axum::Json(detail)).into_response();
             if step > 0 {
                 response
                     .headers_mut()
@@ -455,6 +468,98 @@ async fn primitive_rejects_bad_inputs_before_occt() {
         assert_eq!(detail["code"], code);
         assert_eq!(detail["stroke"], stroke);
     }
+}
+
+#[cfg(all(test, feature = "native-step"))]
+#[tokio::test]
+async fn repair_candidates_preserve_geometry_and_require_a_valid_rebuild() {
+    use axum::response::IntoResponse;
+    use serde_json::{json, Value};
+    let line = |a: [f64; 2], b: [f64; 2]| {
+        json!({"kind":"line","a":a,"b":b,"width":1,"sides":6,"sweep":90})
+    };
+    let profile = |gap: f64| json!({
+        "plane":{"origin":[0,0,0],"normal":[0,0,1]},
+        "strokes":[line([0.,0.],[20.,0.]),line([20.,0.],[20.,10.]),
+            line([20.,10.],[0.,10.]),line([0.,10.],[0.,gap]),
+            {"kind":"circle","a":[5,5],"b":[7,5],"width":1,"sides":6,"sweep":90}]
+    });
+    let request = |s: &Value| serde_json::from_value::<Request>(
+        json!({"features":[{"kind":"extrude","value":5,"sketch":s}]})
+    ).unwrap();
+    async fn rejection(req: Request) -> Value {
+        let response = create(axum::Json(req)).await.unwrap().into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 512*1024).await.unwrap()).unwrap()
+    }
+    let reference = run(request(&profile(0.)).program().unwrap()).await.unwrap().2;
+    assert!((reference[6] - (200. - 4.*std::f64::consts::PI)*5.).abs() < 1e-6);
+    for gap in [5e-7, 1e-6, 1.01e-6] {
+        let mut s = profile(gap);
+        let detail = rejection(request(&s)).await;
+        let repair = &detail["repair"];
+        if gap > 1e-6 {
+            assert!(repair.is_null());
+            continue;
+        }
+        assert_eq!(repair["joined"], 1);
+        assert_eq!(repair["maxShiftMm"], gap);
+        s["strokes"] = repair["strokes"].clone();
+        let req = request(&s);
+        assert!(req.features[0].repair_profile().is_none());
+        let measured = run(req.program().unwrap()).await.unwrap().2;
+        for (actual,expected) in measured.iter().zip(reference) {
+            assert!((actual-expected).abs() < 1e-6);
+        }
+    }
+    let mut shuffled = profile(0.);
+    let strokes = shuffled["strokes"].as_array_mut().unwrap();
+    strokes.swap(1,2);
+    strokes.insert(1,line([20.,0.],[0.,0.]));
+    let repair = rejection(request(&shuffled)).await["repair"].clone();
+    assert_eq!(repair["removed"], 1);
+    shuffled["strokes"] = repair["strokes"].clone();
+    assert_eq!(run(request(&shuffled).program().unwrap()).await.unwrap().2,reference);
+    let mut protected = profile(5e-7);
+    protected["constraints"] = json!([{"kind":"horizontal","i":0}]);
+    assert!(rejection(request(&protected)).await.get("repair").is_none());
+    let mut ambiguous = profile(5e-7);
+    ambiguous["strokes"].as_array_mut().unwrap().push(line([0.,0.],[3.,3.]));
+    assert!(request(&ambiguous).features[0].repair_profile().is_none());
+    let mut outside = profile(5e-7);
+    outside["strokes"][4]["a"] = json!([30,5]);
+    outside["strokes"][4]["b"] = json!([32,5]);
+    assert!(request(&outside).features[0].repair_profile().is_none());
+    let mut changed_bounds = profile(5e-7);
+    changed_bounds["strokes"][3]["b"] = json!([-0.0000005,0]);
+    assert!(request(&changed_bounds).features[0].repair_profile().is_none());
+    let mut gap = profile(5e-7);
+    gap["strokes"][4]["kind"] = json!("slot");
+    assert!(request(&gap).features[0].repair_profile().is_none());
+    let sweep: Request = serde_json::from_value(json!({"features":[{
+        "kind":"sweep","value":0,"sketch":profile(0.),"second":profile(5e-7)
+    }]})).unwrap();
+    assert!(sweep.features[0].repair_profile().is_none());
+    let mut clockwise = profile(0.);
+    let strokes = clockwise["strokes"].as_array_mut().unwrap();
+    strokes[..4].reverse();
+    for edge in &mut strokes[..4] {
+        let start = edge["a"].clone();
+        edge["a"] = edge["b"].clone();
+        edge["b"] = start;
+    }
+    strokes.swap(1,2);
+    let sorted = rejection(request(&clockwise)).await;
+    clockwise["strokes"] = sorted["repair"]["strokes"].clone();
+    assert_eq!(clockwise["strokes"][0]["a"], json!([0.,0.]));
+    assert_eq!(clockwise["strokes"][0]["b"], json!([20.,0.]));
+    assert!(request(&clockwise).features[0].repair_profile().is_none());
+    let mut crossing = profile(0.);
+    crossing["strokes"] = json!([line([0.,0.],[8.,8.]),line([0.,8.],[10.,0.]),
+        line([8.,8.],[0.,8.]),line([10.,0.],[0.,0.])]);
+    let candidate = rejection(request(&crossing)).await;
+    crossing["strokes"] = candidate["repair"]["strokes"].clone();
+    assert_eq!(rejection(request(&crossing)).await["code"],"SELF_INTERSECTION");
 }
 
 #[cfg(all(test, feature = "native-step"))]

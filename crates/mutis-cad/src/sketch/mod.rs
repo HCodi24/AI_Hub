@@ -1,6 +1,8 @@
 //! Parametric 2D entities in millimetres on a fixed world plane.
 pub use crate::{features as feature, solver};
 use serde::Deserialize;
+mod repair;
+pub use repair::Repair;
 
 #[derive(Deserialize)]
 pub struct Sketch {
@@ -16,7 +18,7 @@ pub(crate) struct Plane {
     pub(crate) normal: [f64; 3],
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, serde::Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
     Line,
@@ -27,7 +29,7 @@ pub(crate) enum Kind {
     Slot,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, serde::Serialize, Clone, PartialEq)]
 pub(crate) struct Stroke {
     #[serde(default)]
     pub(crate) construction: bool,
@@ -38,7 +40,7 @@ pub(crate) struct Stroke {
     pub(crate) sides: u8,
     pub(crate) sweep: f64,
     /// [columns, rows, step u, step v]: this closed stroke repeated over a lattice.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) grid: Option<[f64; 4]>,
 }
 

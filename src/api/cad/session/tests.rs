@@ -78,6 +78,37 @@ async fn cad_session_api() {
     let empty = json!({"name":"QA","parts":[]});
     let open = json!({"op":"open","history":{"current":empty,"past":[],"future":[]}});
     let initial = call(open.clone()).await.unwrap();
+    let log = root.join("cad-sessions").join(chat.to_string()).join(format!("{project}.trace.json"));
+    let frame = json!({"geometry":{"name":"CAD","parts":[{"id":part,"name":"CAD","xyz":[0,0,0],
+        "shape":{"kind":"box","length":10,"width":8,"height":5},"features":[{"kind":"fillet","value":12}]}]},
+        "changes":[],"result":{"issues":[{"partId":part,"step":1,"code":"FILLET_FAILED","status":"failed"}],"solids":0}});
+    let trace = |n| json!({"op":"trace","token":token,"attempt":n,"revision":initial["revision"],"frame":frame});
+    let mut secret = trace(0);
+    secret["frame"]["geometry"]["parts"][0]["name"] = json!("private");
+    assert_eq!(call(secret).await, Err(BAD));
+    assert!(!log.exists());
+    let mut foreign = trace(0);
+    foreign["chat"] = json!(Uuid::new_v4());
+    assert_eq!(call(foreign).await, Err(StatusCode::NOT_FOUND));
+    assert_eq!(call(trace(0)).await.unwrap(), json!({"recorded":0}));
+    assert_eq!(call(trace(1)).await, Err(STALE));
+    let read_log = || serde_json::from_slice::<Value>(&std::fs::read(&log).unwrap()).unwrap();
+    assert_eq!(read_log()["frames"][0]["frame"], frame);
+    assert_eq!(call(open.clone()).await.unwrap(), initial);
+    let repair = |n| json!({"op":"repair","token":token,"attempt":n,"revision":initial["revision"]});
+    assert_eq!(call(repair(0)).await, Err(STALE));
+    assert_eq!(call(repair(2)).await, Err(STALE));
+    for n in 1..=3 {
+        let reserved = call(repair(n)).await.unwrap();
+        assert_eq!(call(trace(n)).await.unwrap(), json!({"recorded":n}));
+        assert_eq!(call(trace(n)).await, Err(STALE));
+        assert_eq!(read_log()["frames"].as_array().unwrap().len(), n as usize + 1);
+        assert_eq!(reserved["revision"], initial["revision"]);
+        assert_eq!(reserved["repairs"][token.to_string()], n);
+        assert_eq!(call(open.clone()).await.unwrap()["repairs"], reserved["repairs"]);
+        assert_eq!(call(repair(n)).await, Err(STALE));
+    }
+    assert_eq!(call(repair(4)).await, Err(STALE));
     assert_eq!(
         call(json!({"op":"intent","text":"thực hiện đi","face":false}))
             .await
@@ -88,6 +119,9 @@ async fn cad_session_api() {
     let doc = json!({"name":"QA","parts":[{"id":part,"name":"Plate","xyz":[0,0,0],"folder":"","color":"#123456","yaw":0,"shape":{"kind":"box","length":10,"width":10,"height":5}}]});
     let stage = json!({"op":"stage","revision":initial["revision"],"proposal":{"token":token,"focus":part,"doc":doc,"request":"test"}});
     let staged = call(stage.clone()).await.unwrap();
+    assert_eq!(call(trace(3)).await, Err(STALE));
+    assert_eq!(call(json!({"op":"repair","token":Uuid::new_v4(),"attempt":1,
+        "revision":initial["revision"]})).await, Err(STALE));
     assert_eq!(call(stage.clone()).await, Err(STALE));
     assert_eq!(call(open.clone()).await.unwrap(), staged);
     let select = call(
@@ -178,6 +212,31 @@ async fn cad_session_api() {
         call(json!({"op":"apply","token":token,"revision":cancelled["revision"]})).await,
         Err(STALE)
     );
+    // Keep incomplete proposals in their own history, even across a reopen.
+    let mut partial = stage.clone();
+    partial["revision"] = cancelled["revision"].clone();
+    partial["proposal"]["incomplete"] = json!(true);
+    partial["proposal"]["doc"]["name"] = json!("Unfinished");
+    let staged = call(partial).await.unwrap();
+    assert_eq!(call(open.clone()).await.unwrap(), staged);
+    assert_eq!(staged["history"]["current"], doc);
+    assert_eq!(call(json!({"op":"apply","token":token,"revision":staged["revision"]})).await, Err(STALE));
+    let mut fixed = doc.clone();
+    fixed["name"] = json!("Fixed");
+    let change = call(json!({"op":"change","doc":fixed,"revision":staged["revision"]})).await.unwrap();
+    let undone = call(json!({"op":"undo","revision":change["revision"]})).await.unwrap();
+    assert_eq!(undone["pending"]["doc"]["name"], "Unfinished");
+    let redone = call(json!({"op":"redo","revision":undone["revision"]})).await.unwrap();
+    assert_eq!(redone["pending"]["doc"], fixed);
+    assert_eq!(redone["history"], staged["history"]);
+    let mut complete = stage.clone();
+    complete["revision"] = redone["revision"].clone();
+    complete["proposal"]["doc"] = fixed.clone();
+    let verified = call(complete).await.unwrap();
+    let saved = call(json!({"op":"apply","token":token,"revision":verified["revision"]})).await.unwrap();
+    assert_eq!(saved["history"]["current"], fixed);
+    let reverted = call(json!({"op":"undo","revision":saved["revision"]})).await.unwrap();
+    assert_eq!(reverted["history"]["current"], doc);
     let mut local = open;
     local["chat"] = Value::Null;
     let draft = call(local).await.unwrap();
@@ -188,6 +247,57 @@ async fn cad_session_api() {
     let other = Uuid::new_v4();
     let other_open = json!({"op":"open","project":other,"history":adopted["history"]});
     let unrelated = call(other_open.clone()).await.unwrap();
+    let mut other_trace = trace(0);
+    other_trace["project"] = json!(other);
+    other_trace["revision"] = unrelated["revision"].clone();
+    let other_log = log.with_file_name(format!("{other}.trace.json"));
+    std::fs::create_dir(&other_log).unwrap();
+    assert_eq!(call(other_trace.clone()).await, Err(IO));
+    assert_eq!(call(other_open.clone()).await.unwrap(), unrelated);
+    std::fs::remove_dir(&other_log).unwrap();
+    call(other_trace.clone()).await.unwrap();
+    std::fs::File::options().write(true).open(&other_log).unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86400)).unwrap();
+    call(other_open.clone()).await.unwrap();
+    assert!(!other_log.exists());
+    call(other_trace).await.unwrap();
+    if std::env::var_os("MUTIS_CAD_TEST_URL").is_some() {
+        // Pass the actual on-disk envelope to a separate process with no chat client.
+        let (base, side) = (Uuid::new_v4(), Uuid::new_v4());
+        let sketch = |id:Uuid, normal:Value, a:Value, b:Value| json!({
+            "id":id,"name":"CAD","plane":{"label":"CAD","origin":[0,0,0],"normal":normal},
+            "strokes":[{"kind":"rect","a":a,"b":b,"sides":4,"sweep":90,"width":1,"construction":false}]
+        });
+        let mut record = json!({"op":"trace","project":other,"revision":unrelated["revision"],
+            "token":token,"attempt":0,"frame":{"geometry":{"name":"CAD","parts":[{
+                "id":part,"name":"CAD","color":"#888888","folder":"","xyz":[0,0,0],"yaw":0,"shape":null,
+                "features":[{"kind":"extrude","value":5,"axis":0,"count":2,"sketch":base},
+                    {"kind":"cut","value":10,"axis":0,"count":2,"sketch":side,"support":"end"}]}],
+                "sketches":[sketch(base,json!([0,0,1]),json!([-10,-5]),json!([10,5])),
+                    sketch(side,json!([0,1,0]),json!([-1,-1]),json!([1,1]))]},
+                "changes":[],"auto":[],"result":{"status":"failed","size":null,"solids":0,"issues":[
+                    {"partId":part,"status":"failed","step":2,"sketchId":side,"code":"INVALID_SUPPORT"}]}}});
+        call(record.clone()).await.unwrap();
+        call(json!({"op":"repair","project":other,"revision":unrelated["revision"],"token":token,"attempt":1})).await.unwrap();
+        record["attempt"] = json!(1);
+        record["frame"]["geometry"]["parts"][0]["features"][1]["support"] = json!("fixed");
+        record["frame"]["changes"] = json!([part]);
+        record["frame"]["result"] = json!({"status":"built","size":[20,10,5],"solids":1,"issues":[]});
+        call(record).await.unwrap();
+        let replay = std::process::Command::new("node").arg("web/scripts/replay-cad.mjs")
+            .arg(&other_log).output().unwrap();
+        assert!(replay.status.success(), "{}", String::from_utf8_lossy(&replay.stderr));
+        let rows: Value = serde_json::from_slice(&replay.stdout).unwrap();
+        assert_eq!(rows[0]["issues"][0]["code"], "INVALID_SUPPORT");
+        assert_eq!(rows[1]["size"], json!([20,10,5]));
+    }
+    let other_chat_log = root.join("cad-sessions").join(other_chat.to_string()).join(format!("{project}.trace.json"));
+    let mut other_chat_trace = trace(0);
+    other_chat_trace["chat"] = json!(other_chat);
+    other_chat_trace["revision"] = adopted["revision"].clone();
+    call(other_chat_trace).await.unwrap();
+    assert!(other_chat_log.exists() && log.exists());
+    assert_eq!(read_log()["frames"].as_array().unwrap().len(), 4);
     let export = root.join(format!("{project}.mscad"));
     std::fs::write(&export, b"QA export").unwrap();
     let sessions = root.join("cad-sessions");
@@ -199,6 +309,7 @@ async fn cad_session_api() {
     for _ in 0..2 {
         assert_eq!(call(json!({"op":"delete","chat":null})).await.unwrap(), json!({"deleted":true}));
         assert!(paths.iter().all(|path| !path.exists()));
+        assert!(!log.exists() && !other_chat_log.exists() && other_log.exists());
     }
     // Simulate interruption between persisting the deletion and removing the last copy.
     std::fs::write(&paths[0], b"QA incomplete session").unwrap();
@@ -207,7 +318,9 @@ async fn cad_session_api() {
     }
     assert_eq!(call(json!({"op":"change","revision":cancelled["revision"],"doc":doc})).await, Err(StatusCode::GONE));
     assert!(paths.iter().all(|path| !path.exists()));
-    assert_eq!(call(other_open).await.unwrap(), unrelated);
+    let preserved = call(other_open).await.unwrap();
+    assert_eq!(preserved["history"], unrelated["history"]);
+    assert_eq!(preserved["revision"], unrelated["revision"]);
     assert_eq!(std::fs::read(export).unwrap(), b"QA export");
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculate,canRepair,compileProgram,repairProgram,reviewPictures,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
-import {cadPayload,cadPrompt,cadRepairNote,canApplyCad} from "../src/lib/cad/ai-cad.ts";
+import {calculate,canRepair,compileProgram,repairScope,reviewPictures,reviewProgram,verifyGeometry} from "../src/lib/cad/cad-program.ts";
+import {cadPayload,cadPrompt,cadRepairPrompt,cadRepairNote,canApplyCad} from "../src/lib/cad/ai-cad.ts";
 import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
 
@@ -46,29 +46,64 @@ test("reject unsafe or oversized instructions",()=>{
   assert.throws(()=>compile({...chair,expect:{count:20}}));
   assert.throws(()=>compile({op:"program",parts:[{name:"A",features:[{kind:"extrude",sketch:"bad",value:2}]}]}));
 });
-test("one repair keeps the initial target even if omitted",async()=>{
+function failed(part,code,extra={}){
+  const diagnostic={partId:part.id,step:1,code,...extra};
+  return {part,status:"failed",error:Object.assign(Error(code),{diagnostic})};
+}
+test("repairs stop at success, repeated location, or three requests and retain the original target",async()=>{
+  assert.throws(()=>compile({...chair,expect:{...chair.expect,count:20}}),/20/);
+  for(const [codes,limit,ok] of [[[],0,true],[["A","B","C"],3,true],[["A","B","B"],2,false],
+    [["A","B","C","D"],3,false],[["A","B","A"],2,false],[["A","A"],1,false],
+    [[3,2,1],3,true],[[2,2],1,false]]){
+    let calls=0,builds=0;
+    const result=reviewProgram(doc,async input=>{
+      const next=projectSchema.parse(input);
+      const code=codes[builds++];
+      const issues=code?[typeof code==="number"?failed(next.parts[0],"GAP",{errorMm:code}):failed(next.parts[0],code)]:[];
+      return {doc:next,issues};
+    },async ({part,diagnostic},attempt)=>{
+      assert.equal(++calls,attempt);
+      assert.equal(part.features[0].value,13-attempt);
+      return {op:"repair",partId:part.id,step:diagnostic.step,feature:{value:12-attempt}};
+    },()=>{});
+    if(ok)assert.deepEqual((await result).doc.parts.slice(1),doc.parts.slice(1));
+    else await assert.rejects(result);
+    assert.equal(calls,limit);
+    assert.equal(builds,limit+1);
+    assert.equal(doc.parts[0].features[0].value,12);
+  }
+});
+test("a shrinking error count allows progress and cancellation discards late replies",async()=>{
+  const controller=new AbortController();
+  let builds=0;
+  await assert.rejects(reviewProgram(doc,async input=>{
+    const next=projectSchema.parse(input);
+    return {doc:next,issues:next.parts.slice(0,2-builds++).map(p=>failed(p,"A"))};
+  },async ({part},n)=>{
+    if(n===2)controller.abort();
+    return {op:"repair",partId:part.id,step:1,feature:{value:n}};
+  },()=>controller.signal.throwIfAborted()),{name:"AbortError"});
+  assert.equal(builds,2);
   let calls=0;
-  const ask=async feedback=>{
-    if(++calls===1)return {...chair,expect:{size:[450,480,850],count:20}};
-    assert.match(feedback,/19/);
-    return {...chair,expect:undefined};
-  };
-  await assert.rejects(reviewProgram(ask,async x=>compile(x)),/20/);
-  assert.equal(calls,2);
-  const fixed=await reviewProgram(async feedback=>feedback?chair:{...chair,parts:chair.parts.slice(1)},async x=>compile(x));
-  assert.equal(fixed.doc.parts.length,19);
+  await assert.rejects(reviewProgram(doc,async()=>({doc,issues:[failed(doc.parts[0],"A")]}),
+    async()=>{calls++;throw new TypeError("offline");},()=>{}),/offline/);
+  assert.equal(calls,1);
 });
 test("a repair is asked only for faults in the program and keeps the original target",async()=>{
   assert.ok(canRepair(chair,Error("Invalid plane normal")));
   for(const [command,e] of [[chair,new TypeError("Failed to fetch")],[chair,Error("busy",{cause:"service"})],
     [chair,new DOMException("stop","AbortError")],[{op:"error"},Error("x")],[{op:"edit"},Error("x")],[null,Error("x")]])
     assert.ok(!canRepair(command,e));
-  let asked="";
-  const fixed=await repairProgram(async text=>{asked=text;return {...chair,expect:{size:[1,1,1],count:1}};},chair,Error("Đo được 460"));
-  assert.match(asked,/^Repair the entire previous program.*Đo được 460/);
-  // The size asked for first stays; a repair that states a part count uses its own.
-  assert.deepEqual(fixed.expect,{size:chair.expect.size,count:1});
-  await assert.rejects(repairProgram(async()=>({op:"error",message:"no"}),chair,Error("x")));
+  const part=doc.parts[0];
+  const scope=repairScope(doc,failed(part,"FILLET_FAILED"));
+  const valid={op:"repair",partId:part.id,step:1,feature:{value:9}};
+  for(const extra of [{op:"program"},{partId:doc.parts[1].id},{step:2},{expect:{size:[1,1,1]}},
+    {parts:[]},{feature:{kind:"cut"}},{feature:{sketch:crypto.randomUUID()}},{sketch:{id:crypto.randomUUID()}}])
+    assert.throws(()=>scope.apply({...valid,...extra}),/phạm vi/);
+  assert.throws(()=>scope.apply({...valid,feature:{value:12}}),/FILLET_FAILED/);
+  assert.throws(()=>repairScope({...doc,bindings:[{id:part.id,field:"features.0.value"}]},failed(part,"A")).apply(valid),/phạm vi/);
+  assert.equal(projectSchema.parse(scope.apply(valid)).parts[0].features[0].value,9);
+  assert.equal(part.features[0].value,12);
 });
 test("a small size miss is saved and reported, a large one is rejected",()=>{
   const check=(size,expected)=>verifyGeometry([],{min:[0,0,0],max:size},expected);
@@ -107,18 +142,10 @@ test("native chair, archive, four primitives and twelve features",{skip:!process
   const taller=compile({op:"program",parameters:{H:430}},reopened).doc;
   const seat=await buildSolid(taller.parts[0],new AbortController().signal,taller.sketches,taller.parts);
   assert.equal(projections([seat.packet],null).max[2],460);
-  let attempts=0;
-  const measured=await reviewProgram(async feedback=>{
-    attempts++;
-    if(feedback)assert.match(feedback,/460 × 480 × 850/);
-    return feedback?chair:{...chair,parts:[{...chair.parts[0],shape:{...chair.parts[0].shape,length:460}},...chair.parts.slice(1)]};
-  },async spec=>{
-    const candidate=compile(spec);
-    const draft=await build(candidate.doc);
-    return verifyGeometry(draft,projections(draft.map(i=>i.solid.packet),null),candidate.expected);
-  });
-  assert.equal(attempts,2);
-  assert.match(measured,/19 Part/);
+  const wide=compile({...chair,parts:[{...chair.parts[0],shape:{...chair.parts[0].shape,length:460}},...chair.parts.slice(1)]});
+  const draft=await build(wide.doc);
+  assert.throws(()=>verifyGeometry(draft,projections(draft.map(i=>i.solid.packet),null),wide.expected),/460 × 480 × 850/);
+  assert.match(verifyGeometry(items,bounds,wide.expected),/19 Part/);
   const sketch=(key,kind,a,b,z=0,normal=[0,0,1])=>({key,plane:{label:key,origin:[0,0,z],normal},strokes:[{kind,a,b}]});
   const base={kind:"extrude",sketch:"rect",value:20};
   const features=[[base],[{kind:"revolve",value:360,sketch:"rect"}],[{kind:"loft",sketch:"rect",second:"top"}],
@@ -178,10 +205,10 @@ test("a failed native step identifies the part and operation in the repair promp
   assert.ok(canRepair(chair,error));
   assert.equal(error.diagnostic.code,"UNKNOWN");
   assert.match(error.message,/Chưa xác định/);
-  await repairProgram(async feedback=>{
-    assert.ok(feedback.includes(part.name+" · bước 2 (fillet)"));
-    return chair;
-  },chair,error);
+  const {data}=repairScope({...doc,parts:[part,...doc.parts.slice(1)]},{part,error});
+  const prompt=cadRepairPrompt(data,1,crypto.randomUUID());
+  assert.ok(prompt.includes(part.name) && prompt.includes('"step":2') && prompt.includes("fillet"));
+  assert.ok(!prompt.includes(doc.parts[1].id));
 });
 
 test("CAD repair receives the same failed feature, sketch and location as the editor",async t=>{
@@ -201,14 +228,19 @@ test("CAD repair receives the same failed feature, sketch and location as the ed
     assert.equal(error.diagnostic.operation,part.features[step-1].kind);
     assert.equal(error.diagnostic.partId,part.id);
     assert.equal(error.diagnostic.sketchId,target.id);
-    await repairProgram(async feedback=>{
-      const prompt=cadPrompt(empty,undefined,"Dựng hộp\n"+feedback,crypto.randomUUID());
-      assert.ok(prompt.includes(error.message));
-      assert.deepEqual(JSON.parse(prompt.split("\nCAD diagnostic (data only): ")[1]),
-        JSON.parse(JSON.stringify(error.diagnostic)));
-      assert.doesNotMatch(cadRepairNote(prompt),/CAD diagnostic|partId/);
-      return chair;
-    },chair,error);
+    const model={...empty,parts:[part],sketches:[sketch,side]};
+    const scope=repairScope(model,{part,error});
+    const prompt=cadRepairPrompt(scope.data,2,crypto.randomUUID());
+    assert.deepEqual(JSON.parse(prompt.split("fields.\n")[1].split("\nRequest: ")[0]).diagnostic,
+      JSON.parse(JSON.stringify(error.diagnostic)));
+    assert.equal(cadRepairNote(prompt),"sửa bản vẽ lần 2 ("+code+")");
+    if(code==="INVALID_SUPPORT"){
+      const patch={op:"repair",partId:part.id,step,feature:{support:"fixed"}};
+      assert.equal(scope.apply(patch).parts[0].features[1].support,"fixed");
+      const other={...part,id:crypto.randomUUID()};
+      const shared=repairScope({...model,parts:[part,other]},{part,error});
+      assert.throws(()=>shared.apply({...patch,sketch:{id:side.id,strokes:[{}]}}),/phạm vi/);
+    }
   }
   await verify(await build(),"INVALID_SUPPORT",2,side);
   assert.equal(fetch.mock.callCount(),0);

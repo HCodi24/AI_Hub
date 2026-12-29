@@ -6,6 +6,11 @@
 .row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; }
 .miss { flex: none; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.partial { flex: none; max-height: 32%; overflow: auto; border-bottom: 1px solid var(--border); font-size: 13px; }
+.partial p { margin: 6px 12px; }
+.partial ul { margin: 0; padding: 0 6px 6px; list-style: none; }
+.partial li button { width: 100%; min-height: 36px; padding: 6px; border: 0; border-radius: 6px; text-align: left; overflow-wrap: anywhere; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.partial li button:hover, .partial li button[aria-pressed="true"] { background: var(--border); }
 .ai { margin: auto; width: min(100%, 560px); padding: 16px; display: grid; gap: 12px; overflow: auto; }
 .ai form { display: grid; gap: 8px; }
 .ai form input { margin-left: auto; min-width: 0; }

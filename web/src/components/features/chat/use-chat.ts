@@ -76,6 +76,7 @@ export function useChat() {
       if(last?.content.includes("CAD_") || last?.model==="MutiS CAD" || explicit){
         try{
           if(action==="confirm"){
+            if(file.review?.incomplete){notify("Hãy sửa các chi tiết lỗi và lưu bản nháp trong MSCAD.");return false;}
             const token=file.review?.token;
             if(!token || last?.role!=="assistant" || last.error ||
                !last.content.split(/\r?\n/).some(line=>line.trim()==="CAD_"+token)){
@@ -167,7 +168,7 @@ export function useChat() {
     let refreshHistory = !state.id;
     const drawRequest = () => {
       const reply = chatStoreFor(id)?.getState().messages.at(-1);
-      return !draw && !controller.signal.aborted && reply?.role === "assistant" && !reply.error ? drawBrief(reply.content) : undefined;
+      return !draw && !text.startsWith("Propose MutiS CAD commands only.") && !controller.signal.aborted && reply?.role === "assistant" && !reply.error ? drawBrief(reply.content) : undefined;
     };
     try {
       if (mutis) {
