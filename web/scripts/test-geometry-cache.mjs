@@ -1,8 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {decodeParts,GeometryCache} from "../src/lib/cad/geometry-cache.ts";
+import {decodeParts,GeometryCache,ProjectStream} from "../src/lib/cad/geometry-cache.ts";
 
 const solid=()=>({packet:new ArrayBuffer(8),step:new ArrayBuffer(8)});
+test("viewport gets the first solid immediately, can cancel and replay the same build",async()=>{
+  const source=new ProjectStream(8),job=new AbortController();
+  const first=source.batches(job.signal);
+  const pending=first.next();
+  const items=Array.from({length:8},(_,id)=>({part:{id},solid:solid()}));
+  source.append(items[0]);
+  assert.deepEqual((await pending).value,[items[0]]);
+  const wait=first.next();
+  job.abort();
+  await assert.rejects(wait,{name:"AbortError"});
+  const retry=source.batches(new AbortController().signal);
+  assert.deepEqual((await retry.next()).value,[items[0]]);
+  for(const item of items.slice(1))source.append(item);
+  source.finish();
+  assert.deepEqual((await retry.next()).value,items.slice(1));
+  assert.equal((await retry.next()).done,true);
+  const replay=source.batches(new AbortController().signal);
+  assert.deepEqual((await replay.next()).value,items);
+  assert.equal((await replay.next()).done,true);
+});
+test("a failed part does not leave the viewer waiting for the original count",async()=>{
+  const source=new ProjectStream(2);
+  source.append({part:{id:"base"},solid:solid()});
+  const stream=source.batches(new AbortController().signal);
+  assert.equal((await stream.next()).value.length,1);
+  const end=stream.next();
+  source.finish();
+  assert.equal((await end).done,true);
+});
 const model=()=>({meshes:[{positions:new Float32Array(3),faces:[]}],unit:"mm",brep:true});
 test("bounded workers, identical parts, warm reuse and one changed part",async()=>{
   const a=solid(),b=solid(),c=solid(),cache=new GeometryCache();

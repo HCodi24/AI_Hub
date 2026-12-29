@@ -5,7 +5,6 @@
 .row select { max-width: min(200px, 100%); min-height: 32px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; }
-.progress { display: grid; justify-items: center; gap: 12px; margin: auto; padding: 16px; color: var(--muted); text-align: center; }
 .workspace { position: relative; }
 .editStatus, .editPanel {
   position: absolute;
@@ -27,14 +26,9 @@
 .liveToggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--font-13); cursor: pointer; }
 .liveToggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .gallery > .liveToggle { margin-top: 8px; }
-.liveView { position: absolute; z-index: 3; inset: 0; overflow: hidden; background: var(--bg); visibility: hidden; }
-.liveView[data-ready] { visibility: visible; }
-.liveView canvas { display: block; cursor: grab; }
-.liveView canvas:active { cursor: grabbing; }
-.liveView + .editStatus { bottom: 12px; }
-.liveError { position: absolute; z-index: 3; left: 12px; top: 12px; padding: 8px; background: var(--surface); color: var(--danger); }
 .editStatus button { flex: none; white-space: nowrap; }
 .editPanel { width: 460px; max-height: calc(100% - 84px); overflow: auto; overflow-wrap: anywhere; }
+:global([data-model-mode]) .editPanel { max-width: calc(100% - var(--model-chat-width, 0px) - 36px); }
 .editPanel .row { justify-content: space-between; }
 .editPanel > p { margin: 12px; }
 .editPanel > button { margin: 0 0 8px 8px; }

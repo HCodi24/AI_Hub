@@ -520,6 +520,9 @@
 .progress {
   grid-row: 3;
   justify-self: center;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  justify-content: center;
   z-index: 1;
   display: flex;
   align-items: center;

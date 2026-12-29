@@ -159,7 +159,7 @@ export class ModelViewer {
   private edgeCursor = 0;
   private moving = false;
   private triangles = 0;
-  private readonly shared = new WeakMap<Float32Array, THREE.BufferGeometry>();
+  private shared = new WeakMap<Float32Array, THREE.BufferGeometry>();
   private keepSharp = false;
   private readonly pixelRatio = Math.min(window.devicePixelRatio, 2);
   readonly box = new THREE.Box3();
@@ -175,7 +175,7 @@ export class ModelViewer {
     const doc = this.renderer.domElement.ownerDocument;
     this.controls.addEventListener("start", () => {
       this.turn = undefined;
-      this.userMoved = true;
+      if (!this.box.isEmpty()) this.userMoved = true;
       this.moving = true;
       // Trackball records pointer deltas and applies them only on update().
       doc.addEventListener("pointermove", this.invalidate);
@@ -693,6 +693,22 @@ export class ModelViewer {
       dot.renderOrder = 1000;
       this.measureOverlay.add(dot);
     }
+  }
+
+  /** Replace geometry in the current workspace without replacing its canvas or orbit controls. */
+  resetProject() {
+    this.turn = undefined;
+    this.selectedPart = this.explodedBounds = null;
+    this.setSection(null, 0, false);
+    this.highlight([]);
+    this.setMeasureLine(null, null);
+    this.group.traverse(disposeObject);
+    this.group.clear();
+    this.shared = new WeakMap();
+    this.triangles = this.edgeCursor = 0;
+    this.meshes.length = this.objects.length = this.edges.length = 0;
+    this.box.makeEmpty();
+    this.updateShadow();
   }
 
   dispose() {

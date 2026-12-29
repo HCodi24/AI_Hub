@@ -11,7 +11,8 @@ import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, Pan
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { configApi } from "@/apis/config.api";
 import { stepCache } from "@/lib/cad/step-cache";
-import { GeometryCache, decodeParts } from "@/lib/cad/geometry-cache";
+import { GeometryCache, decodeParts, type ProjectStream } from "@/lib/cad/geometry-cache";
+import { LiveBuildToggle, useLiveBuild } from "../cad-editor/live-build";
 import { stepConcurrency } from "@/lib/cad/load-model";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
@@ -167,7 +168,8 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
   </div>;
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, actions, outline, exportBlocked }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, actions, outline, exportBlocked, previewing }: {
+  previewing?: boolean;
   exportBlocked?: boolean;
   projectName?: string;
   decoded?: GeometryCache;
@@ -176,16 +178,18 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   /** The side panel also holds these: actions on top, the outline under the part list. */
   actions?: ReactNode;
   outline?: ReactNode;
-  path: string; assembly?: boolean; hidden?: boolean; project?: import("../cad-editor/project-pane").BuiltPart[];
+  /** null while opening MSCAD, undefined for standalone model files. */
+  path: string; assembly?: boolean; hidden?: boolean; project?: ProjectStream|null;
   thumbnail?: { current: HTMLCanvasElement | null };
   sketches?: import("@/lib/cad/mscad").Sketch[];
   onSketch?: (face: NonNullable<ReturnType<ModelViewer["sketchFace"]>>) => void;
 }) {
   const workspace = useContext(ModelWorkspace);
+  const live=useLiveBuild();
   const expanded = workspace && workspace.mode !== "split";
   const screenLabel = expanded ? "Thoát toàn màn hình (Esc)" : "Toàn màn hình";
   const [groups, setGroups] = useState<StepGroup[]>([]);
-  const [treeOpen, setTreeOpen] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(()=>useAppearance.getState().treeOpen??true);
   const [exportOpen, setExportOpen] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [isolated, setIsolated] = useState<string | null>(null);
@@ -233,9 +237,20 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
 
+  useEffect(()=>()=>{
+    viewerRef.current?.dispose();
+    viewerRef.current=null;
+  },[path]);
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    if(project===null){
+      setState({status:"loading"});
+      setGroups([]);
+      setPicked([]);
+      return;
+    }
     const initialWidth = host.clientWidth;
     const controller = new AbortController();
     const { signal } = controller;
@@ -254,7 +269,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     signal.addEventListener("abort", reader.dispose, { once: true });
     signal.addEventListener("abort", release, { once: true });
 
-    setState({ status: "loading" });
+    setState({ status: "loading",done:0,total:project?.total });
     setOrientation(undefined);
     setTool(null);
     setSpread(0);
@@ -267,7 +282,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       try {
         const { ModelViewer: ViewerClass } = await import("@/lib/cad/model-viewer");
         signal.throwIfAborted();
-        localViewer = new ViewerClass(host);
+        if (project && viewerRef.current) {
+          localViewer = viewerRef.current;
+          localViewer.resetProject();
+        } else localViewer = new ViewerClass(host);
         viewerRef.current = localViewer;
         // A project is an MSCAD drawing: Z up. Model files keep the viewer's own orientation.
         if (project) localViewer.setZUp();
@@ -282,28 +300,33 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           const list: StepGroup[] = [];
           parts = 0;
           const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory;
-          const width=stepConcurrency(project.length,navigator.hardwareConcurrency||2,memory);
+          const width=stepConcurrency(project.total,navigator.hardwareConcurrency||2,memory);
           const lanes=Array.from({length:width},(_,i)=>i?new ModelReader():reader);
           const dispose=()=>lanes.slice(1).forEach(lane=>lane.dispose());
           signal.addEventListener("abort",dispose,{once:true});
           const {Color}=await import("three");
-          const stream=decodeParts(project.map(p=>p.solid),width,decoded??new GeometryCache(),(solid,i)=>{
-            const bytes=Object.assign(new Uint8Array(solid.step.slice(0)),{nativePacket:solid.packet.slice(0)});
-            return lanes[i].read(bytes,"part.step",false);
-          },signal);
-          let index=0;
+          const cache=decoded??new GeometryCache();
           try {
-          for await(const model of stream) {
-            const {part,solid}=project[index++];
-            const file = part.name + "-" + part.id.slice(0, 8) + ".step";
+            for await(const batch of project.batches(signal)){
+              const stream=decodeParts(batch.map(p=>p.solid),width,cache,(solid,i)=>{
+                const bytes=Object.assign(new Uint8Array(solid.step.slice(0)),{nativePacket:solid.packet.slice(0)});
+                return lanes[i].read(bytes,"part.step",false);
+              },signal);
+              let index=0;
+              for await(const model of stream) {
+                const {part,solid}=batch[index++];
+                const file = part.name + "-" + part.id.slice(0, 8) + ".step";
+                signal.throwIfAborted();
+                const rgb = new Color(part.color);
+                const meshes = model.meshes.map(mesh => ({ ...mesh, name: part.name, color: [rgb.r, rgb.g, rgb.b] as [number,number,number] }));
+                list.push({ file, partName: part.name, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts) });
+                parts += meshes.length;
+                await localViewer.append({ ...model, meshes }, signal, file);
+                signal.throwIfAborted();
+                setState({status:"loading",done:list.length,total:project.total});
+              }
+            }
             signal.throwIfAborted();
-            const rgb = new Color(part.color);
-            const meshes = model.meshes.map(mesh => ({ ...mesh, name: part.name, color: [rgb.r, rgb.g, rgb.b] as [number,number,number] }));
-            list.push({ file, partName: part.name, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts) });
-            parts += meshes.length;
-            await localViewer.append({ ...model, meshes }, signal, file);
-            signal.throwIfAborted();
-          }
           } finally {signal.removeEventListener("abort",dispose);dispose();}
           setGroups(list);
         } else if (assembly) {
@@ -343,10 +366,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           await localViewer.append(model, signal);
           signal.throwIfAborted();
         }
-        setTreeOpen(useAppearance.getState().treeOpen ?? (Boolean(project) || (host.clientWidth || initialWidth) >= 620));
+        setTreeOpen(project?.total===0 || (useAppearance.getState().treeOpen ?? (Boolean(project) || (host.clientWidth || initialWidth) >= 620)));
         if (sketches) localViewer.showSketches(sketches);
         localViewer.setLoading(false);
-        if (thumbnail) {
+        if (thumbnail && project && project.items.length===project.total) {
           const canvas = document.createElement("canvas");
           canvas.width = canvas.height = 256;
           localViewer.previewOrientation([1,1,1],canvas);
@@ -371,6 +394,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     })();
 
     return () => {
+      // A different stream in the same project reuses this viewer. Explicit cancel still releases it.
+      if(project)signal.removeEventListener("abort",release);
       controller.abort();
     };
   }, [path, reloadKey, assembly, project, thumbnail, sketches, decoded]);
@@ -518,7 +543,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     if (!start || start.id !== event.pointerId || start.button !== event.button || ![0, 2].includes(event.button)) return;
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 5) return;
     const viewer = viewerRef.current;
-    if (!viewer || state.status !== "ready") return;
+    if (!viewer || previewing || state.status !== "ready") return;
     const hit = viewer.pick(event.clientX, event.clientY);
     if (event.button === 2) {
       if (!hit || exploded) return;
@@ -582,7 +607,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       lines.push(`- Kích thước tổng: ≈ ${fmt(state.size[0])} × ${fmt(state.size[1])} × ${fmt(state.size[2])}${suffix} (${state.parts} chi tiết)`);
     }
     picked.forEach((face, idx) => {
-      const part=project?.[groups.findIndex(g=>g.parts.some(p=>p.index===face.mesh))]?.part;
+      const part=project?.items[groups.findIndex(g=>g.parts.some(p=>p.index===face.mesh))]?.part;
       if(part) lines.push("- Part ID: "+part.id);
       const label = t.model.faceLabel(face.brep, face.face);
       const normalText = face.normal
@@ -607,6 +632,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   };
 
   const single = picked.length === 1 ? picked[0] : null;
+  const loadingProject=project!==undefined && state.status==="loading";
+  const emptyProject=!!project && state.status==="ready" && !state.parts;
   const unitSuffix = unit ? ` ${unit}` : "";
 
   return (
@@ -614,28 +641,28 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       <div className={styles.stage} data-background={background}>
         {/* A model that fails to load must still leave a way to undo or go back. */}
         {state.status === "error" && actions && <aside className={styles.tree}>{actions}</aside>}
-        {state.status === "ready" && groups.length > 0 && (
-          <aside className={styles.tree} aria-label="Cấu trúc cụm STEP">
-            <button type="button" aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
+        {(loadingProject || (state.status === "ready" && (groups.length > 0 || actions))) && (
+          <aside className={styles.tree} aria-label={project!==undefined?"Công cụ và chi tiết MSCAD":"Cấu trúc cụm STEP"}>
+            <button type="button" disabled={loadingProject} aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               aria-label={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               onClick={() => {
                 setTreeOpen(!treeOpen);
                 useAppearance.setState({ treeOpen: !treeOpen });
               }}>
               <PanelLeft size={16} />
-              {treeOpen && <>Chi tiết · {state.parts}</>}
+              {treeOpen && (emptyProject?"Công cụ":<>Chi tiết · {state.status==="ready"?state.parts:project?.total??"…"}</>)}
               {groups.some(g => !g.parts.length) && <span className={styles.warning} title="Có file lỗi">!</span>}
             </button>
-            {treeOpen && actions}
-            <button type="button" className={styles.exportStep} disabled={exportBlocked} onClick={() => setExportOpen(true)}
+            {treeOpen && !loadingProject && actions}
+            {!emptyProject && <button type="button" className={styles.exportStep} disabled={loadingProject || exportBlocked} onClick={() => setExportOpen(true)}
               aria-label="Xuất STEP" title={exportBlocked?"Hoàn tất bản nháp trước khi xuất STEP":"Xuất STEP"}>
               <Download size={16} />
               {treeOpen && "Xuất STEP"}
-            </button>
-            {!exportBlocked && exportOpen && <StepExportDialog groups={groups} visible={visible}
+            </button>}
+            {!loadingProject && !exportBlocked && exportOpen && <StepExportDialog groups={groups} visible={visible}
               initialName={project ? projectName || "Bản vẽ" : localModelDisplayName(path)}
               close={() => setExportOpen(false)} />}
-            {treeOpen && <div className={styles.tools}>
+            {treeOpen && !loadingProject && !emptyProject && <div className={styles.tools}>
               <input type="search" value={query} onChange={e => setQuery(e.target.value)}
                 aria-label="Tìm file hoặc chi tiết" placeholder="Tìm file hoặc chi tiết…" />
               <div className={styles.actions}>
@@ -681,7 +708,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 );
               })}
             </div>
-            {treeOpen && outline}
+            {treeOpen && !loadingProject && outline}
           </aside>
         )}
         <div
@@ -690,6 +717,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           aria-label="Mô hình 3D · Space để chọn hướng nhìn"
           aria-keyshortcuts="Space"
           className={`${styles.canvasHost} ${measureMode ? styles.canvasHostMeasure : ""}`}
+          style={project && !live && state.status==="loading"?{visibility:"hidden"}:undefined}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerCancel={() => { pointerDown.current = null; }}
@@ -800,7 +828,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 type="button"
                 className={styles.chipBtn}
                 aria-pressed={measureMode}
-                disabled={exploded}
+                disabled={loadingProject || emptyProject || previewing || exploded}
                 title={t.model.measureTitle}
                 onClick={() => {
                   setMeasureMode((v) => !v);
@@ -810,12 +838,12 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 <Ruler size={13} aria-hidden="true" />
                 <span>{t.model.measure}</span>
               </button>}
-            section={state.status === "ready" && <>
-              <button type="button" className={styles.chipBtn} aria-pressed={tool === "section"}
+            section={(state.status === "ready" || loadingProject) && <>
+              <button type="button" disabled={loadingProject || emptyProject} className={styles.chipBtn} aria-pressed={tool === "section"}
                 title="Mặt cắt hiển thị" onClick={() => changeTool(tool === "section" ? null : "section")}>
                 <Scissors size={13} /> <span>Cắt</span>
               </button>
-              {state.parts > 1 && <button type="button" className={styles.chipBtn} aria-pressed={tool === "explode"}
+              {(state.status==="ready"?state.parts>1:(project?.total??0)>1) && <button type="button" disabled={loadingProject} className={styles.chipBtn} aria-pressed={tool === "explode"}
                 title="Tách cụm để xem" onClick={() => changeTool(tool === "explode" ? null : "explode")}>
                 <Layers size={13} /> <span>Tách</span>
               </button>}
@@ -863,16 +891,17 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           )}
         </div>
 
-        {state.status === "loading" && (
+        {state.status === "loading" && !previewing && (
           <div className={styles.progress}>
             <Spinner inline />
-            <span role="status">{state.total
+            <span role="status">{project===null?"Đang mở bản vẽ…":project?.total?`Đang dựng ${state.done??0}/${project.total} chi tiết…`:state.total
               ? `${state.done}/${state.total} file · ${Math.floor(100 * (state.done ?? 0) / state.total)}%${state.failed ? ` · ${state.failed} lỗi` : ""}`
               : "Đang tải…"}</span>
-            <Button size="sm" onClick={() => {
+            {project && <LiveBuildToggle/>}
+            {project!==null && <Button size="sm" onClick={() => {
               cancelRef.current?.abort();
               setState({ status: "cancelled" });
-            }}>Hủy</Button>
+            }}>Hủy</Button>}
           </div>
         )}
 
@@ -889,7 +918,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           </div>
         )}
 
-        {state.status === "ready" && (
+        {emptyProject && project?.total===0 && !sketches?.some(s=>s.strokes.length) && (
+          <div className={styles.hud}>{treeOpen?"Chọn + Sketch để vẽ hoặc + Chi tiết để tạo khối.":"Mở bảng bên trái để tạo Sketch hoặc chi tiết."}</div>
+        )}
+        {state.status === "ready" && !emptyProject && (
           <div className={styles.hud}>
             <span className={styles.dims}>
               ≈ {fmt(state.size[0])} × {fmt(state.size[1])} × {fmt(state.size[2])}{unitSuffix} · {t.model.parts(state.parts)}

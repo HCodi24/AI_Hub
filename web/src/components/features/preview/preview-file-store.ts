@@ -5,6 +5,7 @@ import type { History, Project } from "@/lib/cad/mscad";
 export type CadDraft={request:string;command:unknown;token?:string;base?:Project;restored?:CadReview;repaired?:boolean;space?:"auto"|"manual"};
 export type CadReview={token:string;request:string;doc:Project;focus:string;incomplete?:boolean;past?:Project[];future?:Project[]};
 export type PreviewFile = { path: string; name: string; assembly?: boolean; project?: History; cadDraft?:CadDraft;
+  galleryRestore?:{doc:Project;partial:boolean};
   sourcePath?: string;
   selectedId?:string; faceNote?:string; review?:CadReview; sessionRevision?:string;
   /** How far the last chat drawing is from its own size estimate, shown while that version is on screen. */
@@ -180,12 +181,17 @@ export function continueCad(id:string,base:PreviewFile,draft:CadDraft,selectedId
   previewStoreFor(id).getState().setOpen(true);
 }
 
+export function blankCadHistory({current,past,future}:History){
+  return !current.parts.length && !current.sketches?.length && !past.length && !future.length &&
+    !current.sheet && !current.bindings?.length && !Object.keys(current.parameters??{}).length;
+}
+
 // An empty tab without a draft is reopened, so the backend can restore its pending proposal.
-export function openCadFile(id:string,file:PreviewFile & {project:History}){
+export function openCadFile(id:string|null,file:PreviewFile & {project:History}){
   const store=previewStoreFor(id);
   const existing=store.getState().files.find(f=>f.path===file.path);
-  if(existing?.project && !existing.cadDraft && !existing.project.current.parts.length &&
-      !existing.project.past.length && !existing.project.future.length && !existing.project.current.sketches?.length){
+  if(existing?.project && !existing.cadDraft && !existing.review?.incomplete && !existing.galleryRestore &&
+      store.getState().editingCadPath!==file.path && blankCadHistory(existing.project)){
     store.getState().closeFile(file.path);
   }
   store.getState().openFile(file);

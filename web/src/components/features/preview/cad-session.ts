@@ -1,5 +1,5 @@
 import {historySchema,projectSchema,type Project} from "@/lib/cad/mscad";
-import {forgetCadDrawing,previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
+import {blankCadHistory,forgetCadDrawing,previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
 
 type Action =
   | {op:"compile";command:unknown;selected?:string}
@@ -63,12 +63,27 @@ export async function cadAction(id:string|null,path:string,action:Exclude<Action
   const file=current();
   if(!file?.project || (expected && expected.sessionRevision!==file.sessionRevision) ||
       (action.op!=="open" && !file.sessionRevision))throw Error("Phiên CAD chưa sẵn sàng hoặc đã đổi.");
-  const data=await request(id,file,action);
-  if(current()?.project!==file.project || current()?.sessionRevision!==file.sessionRevision)return;
+  const unchanged=()=>current()?.project===file.project && current()?.sessionRevision===file.sessionRevision;
+  let data=await request(id,file,action);
+  if(!unchanged())return;
+  // Reading the thumbnail can create an empty session. An open alone never replaces it.
+  if(action.op==="open" && file.galleryRestore && !data.pending && blankCadHistory(historySchema.parse(data.history))){
+    const {doc,partial}=file.galleryRestore;
+    const focus=doc.parts[0].id;
+    if(!data.revision)throw Error("Không xác định được phiên CAD để khôi phục.");
+    data=await request(id,{path,sessionRevision:data.revision},partial
+      ? {op:"stage",proposal:{doc,focus,incomplete:true,token:crypto.randomUUID(),request:"Khôi phục bản nháp từ thư viện"}}
+      : {op:"change",doc,selected:focus});
+    if(!unchanged())return;
+    const restored=partial?data.pending?.incomplete && data.pending.doc:data.history?.current;
+    if(!data.revision || restored?.parts?.[0]?.id!==focus)
+      throw Error("Máy chủ chưa xác nhận khôi phục bản vẽ.");
+  }
   const review:CadReview|undefined=action.op==="select"?file.review:
     data.pending?{...data.pending,doc:projectSchema.parse(data.pending.doc)}:undefined;
   const patch:Partial<PreviewFile>={sessionRevision:data.revision,selectedId:data.selected??undefined,
     faceNote:data.face??undefined,review};
+  if(action.op==="open")patch.galleryRestore=undefined;
   if(action.op!=="select" && action.op!=="stage" && action.op!=="cancel"){
     patch.project=historySchema.parse(data.history);
     patch.cadDraft=action.op==="open" ? (review?.incomplete?undefined:review

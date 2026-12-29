@@ -1,5 +1,42 @@
-import type { Solid } from "./mscad";
+import type { Part, Solid } from "./mscad";
 import type { LoadedModel } from "./load-model";
+
+// Reloading the viewport can replay the same solids without restarting the CAD build.
+export class ProjectStream {
+  readonly items:{part:Part;solid:Solid}[]=[];
+  readonly total:number;
+  private finished=false;
+  private changes=new EventTarget();
+  constructor(total:number){this.total=total;}
+  append(item:{part:Part;solid:Solid}){
+    this.items.push(item);
+    this.changes.dispatchEvent(new Event("change"));
+  }
+  finish(){
+    this.finished=true;
+    this.changes.dispatchEvent(new Event("change"));
+  }
+  async *batches(signal:AbortSignal){
+    let offset=0;
+    for(;;){
+      signal.throwIfAborted();
+      if(offset<this.items.length){
+        const batch=this.items.slice(offset);
+        offset+=batch.length;
+        yield batch;
+      }else if(this.finished)return;
+      else await new Promise<void>(resolve=>{
+        const wake=()=>{
+          this.changes.removeEventListener("change",wake);
+          signal.removeEventListener("abort",wake);
+          resolve();
+        };
+        this.changes.addEventListener("change",wake);
+        signal.addEventListener("abort",wake);
+      });
+    }
+  }
+}
 
 // Only decoded buffers are retained here. Never retain a project or a second STEP copy.
 export class GeometryCache {

@@ -9,8 +9,8 @@ import { http } from "@/lib/http";
 import { spaceMode } from "@/lib/cad/spacesift";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
-import { LiveBuildPreview, LiveBuildToggle, useLiveBuild } from "./live-build";
-import type { BuiltPart } from "./project-pane";
+import { LiveBuildToggle, useLiveBuild } from "./live-build";
+import { ProjectStream } from "@/lib/cad/geometry-cache";
 import { buildProject, projectSchema, type History, type Part, type Solid } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
@@ -31,8 +31,8 @@ function reason(e:unknown){
   return e instanceof Error?e.message:"Không dựng được bản vẽ.";
 }
 
-export function AiCadPane({path,storeId,history,selected,applied,cache,draft,waitingForEdit,compact}:{
-  compact?:boolean;
+export function AiCadPane({path,storeId,history,selected,applied,cache,draft,waitingForEdit,onPreview}:{
+  onPreview:(stream:ProjectStream|undefined)=>void;
   waitingForEdit?:boolean;
   draft?:import("../preview/preview-file-store").CadDraft;
   path:string;storeId:string|null;history:History;selected?:Part;
@@ -46,7 +46,13 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
   const [job,setJob]=useState<AbortController>();
   const [step,setStep]=useState<number|"look">();
   const live=useLiveBuild();
-  const [preview,setPreview]=useState<{pass:number;items:BuiltPart[];total:number}>();
+  const [preview,setPreview]=useState<{stream:ProjectStream;done:number}>();
+  const showing=live && job && !job.signal.aborted ? preview?.stream : undefined;
+  useEffect(()=>{
+    if(!showing)return;
+    onPreview(showing);
+    return ()=>onPreview(undefined);
+  },[showing,onPreview]);
   const [base]=useState({history,selected});
   const file=previewStoreFor(storeId).getState().files.find(f=>f.path===path);
   const source=file?.review?.doc??draft?.base??history.current;
@@ -70,7 +76,6 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     let sessionFile=file;
     let checkpoint=incoming?.restored;
     let attempts=0;
-    let pass=0;
     let traceWarning="";
     const {signal}=controller;
     setError("");setRecoverToken(undefined);setStep(undefined);setJob(controller);
@@ -147,13 +152,12 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       let previous:History["current"]|undefined;
       const {doc,items,repairs,bounds}=await reviewProgram(plan.doc,async candidate=>{
         const input=projectSchema.parse(candidate);
-        const itemsReady:BuiltPart[]=[];
-        const currentPass=++pass;
+        const stream=new ProjectStream(input.parts.length);
         const result=await buildProject(input,signal,cache.current,!incoming?.restored,item=>{
           if(!current())return;
-          itemsReady.push(item);
-          setPreview({pass:currentPass,items:itemsReady.slice(),total:input.parts.length});
-        });
+          stream.append(item);
+          setPreview({stream,done:stream.items.length});
+        }).finally(()=>stream.finish());
         check();
         const {doc,items,issues}=result;
         cache.current=result.cache;
@@ -271,30 +275,26 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
   // A chat command is on its way until it saves or fails: no form to fill in meanwhile.
   const busy=waitingForEdit || !!job || (!!draft && !error);
   const recovery=file?.review && !file.review.incomplete && file.review.token===recoverToken?file.review:undefined;
-  const showing=live && job && !job.signal.aborted && preview;
-  const small=!!compact || !!showing;
-  const progress=<div className={small?styles.editStatus:styles.progress}>
-    <Spinner inline={small} />
-    <span role="status">{waitingForEdit?"AI đang chỉnh sửa bản vẽ…":step==="look"?"AI đang xem ảnh bản vẽ…":step?"Đang tự sửa bản vẽ lần "+step+"/"+MAX_CAD_REPAIRS+"…":compact?"Đang cập nhật mô hình…":"Đang vẽ…"}
-      {showing && <small>Đã dựng {showing.items.length}/{showing.total} chi tiết</small>}
+  if(busy)return <div className={styles.editStatus}>
+    <Spinner inline />
+    <span role="status">{waitingForEdit?"AI đang chỉnh sửa bản vẽ…":step==="look"?"AI đang xem ảnh bản vẽ…":step?"Đang tự sửa bản vẽ lần "+step+"/"+MAX_CAD_REPAIRS+"…":selected?"Đang cập nhật mô hình…":"Đang vẽ…"}
+      {showing && <small>Đã dựng {preview?.done}/{showing.total} chi tiết</small>}
     </span>
     {waitingForEdit?<Button size="sm" onClick={()=>void stop()}>Dừng sửa</Button>
       :job && <Button size="sm" onClick={()=>job.abort("cancel")}>Dừng dựng</Button>}
     <LiveBuildToggle/>
   </div>;
-  if(showing)return <><LiveBuildPreview key={showing.pass} items={showing.items}/>{progress}</>;
-  if(compact && busy)return progress;
   function dismiss(){
     if(draft && file?.cadDraft===draft)updateCadFile(storeId,path,{cadDraft:undefined});
     applied();
   }
-  const notice=compact && !!draft;
-  return <section className={compact?styles.editPanel:styles.pane} aria-label="AI CAD">
+  const notice=!!draft && history.current.parts.length>0;
+  return <section className={styles.editPanel} aria-label="AI CAD">
     {!notice && <div className={styles.row}>
       <strong>AI CAD · {selected?.name??"Chi tiết mới"}</strong>
-      {compact && <Button size="sm" onClick={dismiss}>Đóng</Button>}
+      <Button size="sm" onClick={dismiss}>Đóng</Button>
     </div>}
-    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:busy?progress:!notice && <div className={styles.ai}>
+    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:!notice && <div className={styles.ai}>
       <LiveBuildToggle/>
       <label htmlFor="cad-request">Tạo mô hình hoặc chỉnh sửa dự án</label>
       <textarea id="cad-request" value={request} maxLength={2000} rows={4}

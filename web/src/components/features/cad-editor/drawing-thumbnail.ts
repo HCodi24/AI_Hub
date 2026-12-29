@@ -1,10 +1,10 @@
 import { chatApi } from "@/apis/chat.api";
-import { forgetCadDrawing } from "../preview/preview-file-store";
+import { blankCadHistory, forgetCadDrawing } from "../preview/preview-file-store";
 import { cadToken, legacyProposal, replayCad } from "@/lib/cad/ai-cad";
 import { compileProgram } from "@/lib/cad/cad-program";
 import { GeometryCache, decodeParts } from "@/lib/cad/geometry-cache";
 import { ModelReader } from "@/lib/cad/load-model";
-import { buildProject, deserialize, projectSchema, type Project, type Solid } from "@/lib/cad/mscad";
+import { buildProject, deserialize, historySchema, projectSchema, type Project, type Solid } from "@/lib/cad/mscad";
 
 /** The model of a listed drawing. An unapplied one has it in its chat session or only in the AI reply. */
 async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | undefined> {
@@ -20,9 +20,12 @@ async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | 
     forgetCadDrawing(path);
     return;
   }
-  const pending = response.ok ? (await response.json()).pending : undefined;
+  if (!response.ok) throw Error("Không đọc được phiên CAD.");
+  const {pending,history:saved} = await response.json();
   if (pending) return projectSchema.parse(pending.doc);
-  if (!chat) return;
+  const session=historySchema.parse(saved);
+  if (session.current.parts.length) return session.current;
+  if (!chat || !blankCadHistory(history) || !blankCadHistory(session)) return;
   const reply = (await chatApi.get(chat, signal)).messages.find(m => m.role === "assistant" && cadToken(m.content) === token);
   const command = reply && replayCad(reply.content)?.command;
   if (!command || typeof command !== "object" || !("op" in command)) return;
@@ -31,8 +34,7 @@ async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | 
     : legacyProposal(history.current, undefined, command).doc;
 }
 
-/** Share the same colours and native geometry between live previews and review pictures. */
-export async function appendPreview(viewer:import("@/lib/cad/model-viewer").ModelViewer, reader:ModelReader,
+async function appendPreview(viewer:import("@/lib/cad/model-viewer").ModelViewer, reader:ModelReader,
   cache:GeometryCache, parts:Project["parts"], solids:Solid[], signal:AbortSignal) {
   const { Color } = await import("three");
   let index = 0;
