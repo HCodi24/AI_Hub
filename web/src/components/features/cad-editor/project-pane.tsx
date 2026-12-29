@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
-import { Box, Folder, Plus } from "lucide-react";
+import { Box, Folder, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
+import { IconButton } from "@/components/icon-button/icon-button";
 import { notify } from "@/components/toast/toast";
 import { buildSolid, deserialize, maxFile, pack, serialize, start, unpack,
   type History, type Part, type Project, type Solid } from "@/lib/cad/mscad";
@@ -135,13 +136,13 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
             : <Box size={32} aria-hidden="true" />}
           <span>{name}{note}</span>
         </button>
-        <Button size="sm" aria-label={"Xóa " + name} onClick={() => {
+        <IconButton className={styles.deleteDrawing} aria-label={"Xóa " + name} onClick={() => {
           if (!confirm("Xóa bản vẽ " + name + " trên máy này?")) return;
           localStorage.removeItem(path);
           localStorage.removeItem(thumbKey(path));
           previewStoreFor(storeId).getState().closeFile(path);
           setItems(drafts());
-        }}>Xóa</Button>
+        }}><Trash2 size={16} /></IconButton>
       </li>; })}</ul></>}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -339,18 +340,22 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
         setSketch("");
       }}>Xóa Sketch</Button>}
   </>;
+  // With a model on screen everything sits in the view's side panel, so no row is left above the view.
+  const inPanel = doc.parts.length>0 && !drawing && !error && !(panel==="sheet" && selected);
   const common = <>
-      <Button size="sm" disabled={!history.past.length} onClick={() => update("undo")}>Hoàn tác</Button>
-      <Button size="sm" disabled={!history.future.length} onClick={() => update("redo")}>Làm lại</Button>
-      <SaveNameButton small label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || built?.doc !== doc} save={name => void download(name)}
+      <Button size="sm" title="Hoàn tác" aria-label="Hoàn tác" disabled={!history.past.length} onClick={() => update("undo")}>
+        {inPanel ? <Undo2 size={17} aria-hidden="true" /> : "Hoàn tác"}
+      </Button>
+      <Button size="sm" title="Làm lại" aria-label="Làm lại" disabled={!history.future.length} onClick={() => update("redo")}>
+        {inPanel ? <Redo2 size={17} aria-hidden="true" /> : "Làm lại"}
+      </Button>
+      <SaveNameButton small icon={inPanel && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || built?.doc !== doc} save={name => void download(name)}
         initial={doc.name === "Thiết kế mới" ? doc.parts[0]?.name ?? "" : doc.name} />
   </>;
   const assembly = !drawing && panel==="assembly" && <AssemblyTools key={(selected?.id??"")+revision} doc={doc} part={selected}
     save={(next,id)=>{update(next,id);setPanel(null);}} close={()=>setPanel(null)}/>;
-  // With a model on screen everything sits in the view's side panel, so no row is left above the view.
-  const inPanel = doc.parts.length>0 && !drawing && !error && !(panel==="sheet" && selected);
   const actions = <div className={styles.dock}>
-    <div className={styles.row}>{common}</div>
+    <div className={styles.history} role="group" aria-label="Lịch sử và lưu bản vẽ">{common}</div>
     <details open={tools} onToggle={e=>{
       const open=e.currentTarget.open;
       setTools(open);
@@ -384,7 +389,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft }: {
         "Chọn mặt phẳng và + Sketch để vẽ hoặc + Chi tiết để tạo khối."}</div> :
       built?.doc===doc && panel==="sheet" && selected ? <TechnicalSheet key={revision} doc={doc} items={built.items}
         save={sheet=>update({...doc,sheet})} close={()=>setPanel(null)}/> :
-      built?.doc === doc ? <ModelPane path={path} hidden={hidden} project={built.items} decoded={decoded} thumbnail={thumbnail}
+      built?.doc === doc ? <ModelPane path={path} hidden={hidden} project={built.items} projectName={drawingName(doc)} decoded={decoded} thumbnail={thumbnail}
         sketches={showProfiles?doc.sketches:built.visible} onSketch={addSketch} onBack={toList} actions={actions} outline={outline} /> :
       <div className={styles.empty}><Spinner />Đang dựng {doc.parts.length} chi tiết…</div>}
     {/* Under the view: nothing goes above its button row. */}

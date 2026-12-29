@@ -81,6 +81,7 @@ extern "C" bool mutis_step(const uint8_t* input, size_t len, void* context,
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepGProp.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <GProp_GProps.hxx>
@@ -90,6 +91,44 @@ extern "C" bool mutis_step(const uint8_t* input, size_t len, void* context,
 #include <sstream>
 #include <gp_Quaternion.hxx>
 #include "modeling/features.hxx"
+
+static bool meshPart(TopoDS_Shape& shape, const ImportParams& params) {
+    double radius = HUGE_VAL;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        BRepAdaptor_Surface surface(TopoDS::Face(it.Current()));
+        if (surface.GetType() == GeomAbs_Torus)
+            radius = std::min(radius, surface.Torus().MinorRadius());
+        else if (surface.GetType() == GeomAbs_Cylinder && surface.LastUParameter() - surface.FirstUParameter() < M_PI)
+            radius = std::min(radius, surface.Cylinder().Radius());
+    }
+    if (!std::isfinite(radius)) return TriangulateShape(shape, params);
+
+    // The chord tolerance must follow the fillet, even on a much larger part.
+    Bnd_Box bounds;
+    BRepBndLib::Add(shape, bounds, false);
+    if (bounds.IsVoid()) return false;
+    const auto extent = bounds.CornerMax().XYZ() - bounds.CornerMin().XYZ();
+    const double usual = params.linearDeflectionType == ImportParams::LinearDeflectionType::AbsoluteValue
+        ? params.linearDeflection : (extent.X() + extent.Y() + extent.Z()) / 3 * params.linearDeflection;
+    IMeshTools_Parameters mesh;
+    mesh.Deflection = std::max(Precision::Confusion(), std::min(usual, std::max(radius / 100, 0.005)));
+    mesh.Angle = 0.28;
+    mesh.AngleInterior = 0.45;
+    // OCCT otherwise skips its interior error check on analytic surfaces such as tori.
+    mesh.EnableControlSurfaceDeflectionAllSurfaces = true;
+    return BRepMesh_IncrementalMesh(shape, mesh).IsDone();
+}
+
+bool meshCadShape(TopoDS_Shape& shape, const ImportParams& params) {
+    // A small round on one solid must not refine every other part in the assembly.
+    if (shape.ShapeType() != TopAbs_COMPOUND || TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More())
+        return meshPart(shape, params);
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        auto solid = it.Current();
+        if (!meshPart(solid, params)) return false;
+    }
+    return true;
+}
 
 // All shapes and streams are scoped to the call. Rust copies both buffers synchronously.
 static bool makePart(const double* p,size_t count,TopoDS_Shape& shape,size_t* failed=nullptr) {
@@ -135,7 +174,7 @@ extern "C" bool mutis_primitive(const double* p, size_t count, double* metrics, 
         std::ostringstream stream;
         if (writer.Transfer(shape,STEPControl_AsIs) != IFSelect_RetDone ||
             writer.WriteStream(stream) != IFSelect_RetDone) return false;
-        if (!TriangulateShape(shape, ImportParams{})) return false;
+        if (!meshCadShape(shape, ImportParams{})) return false;
         Output out;
         out.word(1); out.text("MutiS"); out.word(1); out.text("Solid"); out.word(0);
         for (TopExp_Explorer it(shape,TopAbs_FACE); it.More(); it.Next())

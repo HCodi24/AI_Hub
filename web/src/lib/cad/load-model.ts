@@ -112,7 +112,7 @@ export class ModelReader {
     if (!model && this.disk && /\.ste?p$/i.test(path)) {
       try {
         const digest = await this.disk.key(bytes);
-        const key = digest && (native ? "native-v3:" : "wasm-v4:") + digest;
+        const key = digest && (native ? "native-v4:" : "wasm-v4:") + digest;
         if (key) {
           const geometry = await this.disk.get(key);
           if (geometry?.meshes?.length) model = { ...geometry, source: bytes as Uint8Array<ArrayBuffer> };

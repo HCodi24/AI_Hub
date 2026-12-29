@@ -162,18 +162,18 @@
 .floatingBar {
   grid-row: 1;
   z-index: 2;
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 8px;
   pointer-events: none;
 }
 
 .pillGroup {
-  max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   overflow-x: auto;
+  scrollbar-width: thin;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -185,6 +185,31 @@
   box-shadow: var(--shadow-edge);
   pointer-events: auto;
 }
+
+.pillGroup > * { flex: none; }
+.pillGroup .reloadBtn > span { display: none; }
+
+.toolSpace { display: flex; justify-content: flex-end; min-width: 0; }
+.toolMenu {
+  inset: auto;
+  margin: 0;
+  width: min(196px, calc(100vw - 8px));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-edge);
+  background: var(--surface);
+  color: var(--text);
+  pointer-events: auto;
+}
+.toolMenu:popover-open { display: grid; gap: 4px; }
+.toolMenu .chipBtn, .toolMenu .displaySelect {
+  justify-content: flex-start;
+  min-height: 36px;
+  border-radius: 8px;
+  color: var(--text);
+}
+.toolMenu .displaySelect { background: var(--bg); }
 
 .divider {
   width: 1px;
@@ -221,7 +246,7 @@
 .chipBtn:disabled { opacity: .45; cursor: not-allowed; }
 
 .viewTools {
-  flex: 1 0 100%;
+  grid-column: 1 / -1;
   box-sizing: border-box;
   min-width: 0;
   display: flex;
@@ -261,9 +286,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+@container (max-width: 1080px) {
+  .pillGroup .chipBtn { padding-inline: 6px; }
+  .pillGroup .chipBtn > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container (max-width: 760px) {
+  .pillGroup [data-collapse="views"] { display: none; }
+}
+
+@container (max-width: 620px) {
+  .pillGroup [data-collapse="compass"] { display: none; }
+}
+
+@container (max-width: 580px) {
+  .pillGroup [data-collapse="fit"] { display: none; }
+}
+
 @container (max-width: 460px) {
-  .sharpLabel { display: none; }
-  .floatingBar .chipBtn { padding-inline: 6px; gap: 3px; }
+  .viewTools .chipBtn { padding-inline: 6px; gap: 3px; }
   .inspector { flex-wrap: wrap; }
   .inspector .inspectorMeta { flex-basis: 100%; }
 }
@@ -279,7 +326,7 @@
   color: var(--text);
 }
 
-.reloadBtn {
+.pillGroup .reloadBtn {
   width: 28px;
   min-width: 28px;
   height: 28px;
@@ -291,7 +338,7 @@
   color: var(--muted);
 }
 
-.reloadBtn:hover {
+.pillGroup .reloadBtn:hover {
   background: var(--accent-soft);
   color: var(--text);
 }
@@ -318,12 +365,16 @@
 .displaySelect {
   font: inherit;
   font-size: var(--font-12);
+  font-weight: 500;
+  line-height: 1;
   height: 28px;
-  padding-inline: 6px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   color: var(--text);
   background: transparent;
+  box-shadow: none;
   cursor: pointer;
 }
 .displaySelect:hover { background: var(--accent-soft); }

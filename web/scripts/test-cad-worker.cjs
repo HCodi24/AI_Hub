@@ -14,7 +14,7 @@ function load(name) {
 
 const { ModelReader, StepReferenceError, stepConcurrency } = load("load-model");
 const { stepCache } = load("step-cache");
-const { mergeStep, verifyStep, verifyStepSources } = load("merge-step");
+const { mergeStep, stepExportName, verifyStep, verifyStepSources } = load("merge-step");
 const { partsFor, partTree, filterGroups, changeVisibility, isVisible } = load("assembly-parts");
 
 async function testFolder(input) {
@@ -149,7 +149,33 @@ global.Worker = class {
   terminate() { this.thread.terminate(); }
 };
 
+async function testProjectExport() {
+  const name = stepExportName("  Ghế tựa lượn.mscad ");
+  assert.equal(name, "Ghế tựa lượn");
+  assert.equal(stepExportName("Bàn: gỗ.STP"), "Bàn- gỗ");
+  assert.equal(stepExportName("  "), "Bản vẽ");
+  const reader = new ModelReader();
+  try {
+    const groups = [];
+    for (const [partName, file] of [["Khung", "cube-fcstd/cube.step"], ["Đệm", "rounded-cube/rounded-cube.step"]]) {
+      const source = new Uint8Array(fs.readFileSync(path.join(__dirname, "../node_modules/occt-import-js/test/testfiles", file)));
+      const model = await reader.read(source.slice(), file, "verify");
+      groups.push({ file, partName, source, meshes: model.meshes.map(m => ({ ...m, name: partName, color: [1,0,0] })) });
+    }
+    const files = groups.map(g => ({ name: g.partName, visible: [true] }));
+    const output = mergeStep(groups.map(g => g.source), { name, files });
+    const result = await reader.read(output, "assembly.step", "verify");
+    assert.deepEqual(result.roots, [name]);
+    await verifyStepSources(reader, groups, files, result.meshes, result.source);
+    await assert.rejects(verifyStepSources(reader, groups, files, result.meshes.slice(1), result.source));
+    console.log("PASS MSCAD export, Vietnamese names, original STEP verification and missing part rejection");
+  } finally {
+    reader.dispose();
+  }
+}
+
 async function run() {
+  if (process.argv[2] === "--export") return testProjectExport();
   testParts();
   const files = process.argv.slice(2);
   if (files[0] === "--large") {

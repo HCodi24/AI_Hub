@@ -98,6 +98,10 @@ async fn cad_session_api() {
     assert_eq!(edit["doc"]["parts"][0]["shape"]["height"], 12);
     assert_eq!(edit["focus"], part.to_string());
     assert_eq!(call(open.clone()).await.unwrap(), select);
+    for text in ["chỉnh sửa cụm này", "đổi màu nút lưu", "cho tôi cách khác", "hôm nay thứ mấy?"] {
+        let reply = call(json!({"op":"intent","revision":select["revision"],"text":text,"face":false})).await.unwrap();
+        assert_eq!(reply["action"], "chat", "{text}");
+    }
     assert_eq!(
         call(json!({"op":"compile","revision":staged["revision"],"command":{"op":"edit"}})).await,
         Err(STALE)
@@ -128,6 +132,26 @@ async fn cad_session_api() {
     let applied = a.or(b).unwrap();
     assert_eq!(applied["history"]["current"], doc);
     assert!(applied["pending"].is_null() && applied["face"].is_null());
+    for (text, face, expected) in [
+        ("chỉnh sửa cụm này", false, "chat"),
+        ("chỉnh sửa cụm này", true, "edit"),
+        ("ẩn nút lưu trên thanh công cụ", false, "chat"),
+        ("hôm nay là thứ mấy?", false, "chat"),
+        ("tối ưu cho tôi đi", false, "chat"),
+        ("Plate có dày quá không?", false, "context"),
+        ("bản vẽ có bao nhiêu chi tiết?", false, "context"),
+        ("Tôi đang vẽ gì?", false, "context"),
+        ("model đang vẽ trông như thế nào?", false, "context"),
+        ("Mẫu này có hình dạng thế nào?", false, "context"),
+        ("Mô hình 3D hiện tại có bao nhiêu lỗ?", false, "context"),
+        ("Bạn đang dùng model AI nào?", false, "chat"),
+        ("Mô hình AI nào đang trả lời?", false, "chat"),
+        ("tăng thêm 5mm được không?", false, "context"),
+        ("tăng thêm 5mm", false, "edit"),
+    ] {
+        let reply = call(json!({"op":"intent","revision":applied["revision"],"text":text,"face":face})).await.unwrap();
+        assert_eq!(reply["action"], expected, "{text}");
+    }
     let undo = call(json!({"op":"undo","chatUndo":true,"revision":applied["revision"]}))
         .await
         .unwrap();

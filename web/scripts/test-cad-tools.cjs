@@ -70,8 +70,50 @@ const { stepPlaneGap } = load("load-model");
 const { mergeStep, verifyStep } = load("merge-step");
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
 
+async function testEdges(occt) {
+  const view = new ModelViewer({ clientWidth: 960, clientHeight: 640, appendChild() {} });
+  view.setEdges(true);
+  const mesh = (g, faces) => ({
+    positions: g.attributes.position.array, normals: g.attributes.normal.array,
+    indices: Uint32Array.from(g.index.array), faces, name: "sample", color: null,
+  });
+  // One periodic CAD face. Its tessellation and the two parameter seams are not creases.
+  const round = new THREE.TorusGeometry(84, 2, 10, 80);
+  const ring = mesh(round, [{ first: 0, last: round.index.count / 3 - 1 }]);
+  const cube = mesh(new THREE.BoxGeometry(), Array.from({ length: 6 }, (_, i) => ({ first: i * 2, last: i * 2 + 1 })));
+  await view.append({ meshes: [ring, cube, { ...ring, faces: [] }] }, new AbortController().signal);
+  const segments = i => view.edges[i].geometry.attributes.position.count / 2;
+  assert.equal(segments(0), 0, "Smooth CAD rounds have no internal edge strokes");
+  assert.equal(segments(1), 12, "Preserve sharp edges exactly once");
+  assert.ok(segments(2) > 0, "Plain meshes still use the crease angle");
+
+  // The STEP fixture has one quarter-cylinder running along Y. Only three sharp rails remain.
+  const bytes = fs.readFileSync(path.join(__dirname, "../node_modules/occt-import-js/test/testfiles/rounded-cube/rounded-cube.step"));
+  const [fillet] = occt.ReadStepFile(bytes, null).meshes;
+  await view.append({ meshes: [{
+    positions: Float32Array.from(fillet.attributes.position.array), normals: Float32Array.from(fillet.attributes.normal.array),
+    indices: Uint32Array.from(fillet.index.array), faces: fillet.brep_faces, name: "fillet", color: null,
+  }] }, new AbortController().signal);
+  const points = view.edges[3].geometry.attributes.position;
+  let rails = 0;
+  const arcs = new Set();
+  for (let i = 0; i < points.count; i += 2) {
+    if (Math.abs(points.getY(i) - points.getY(i + 1)) > 1e-5) rails++;
+    else if (points.getX(i) >= 5 && points.getZ(i) >= 5 && points.getX(i + 1) >= 5 && points.getZ(i + 1) >= 5) {
+      arcs.add(Math.round(points.getY(i)));
+    }
+  }
+  assert.equal(rails, 3, "No lines across the fillet or along its tangencies");
+  assert.deepEqual(arcs, new Set([0, 10]), "Keep the curved rims on both ends");
+  view.dispose();
+  flush();
+  console.log("PASS CAD rounds, seams, sharp edges and plain mesh fallback");
+}
+
 async function run() {
   const occt = await require("occt-import-js")();
+  await testEdges(occt);
+  if (process.argv[2] === "--edges") return;
   const [cube, plate] = process.argv.slice(2).map(file => fs.readFileSync(file));
   function read(bytes, angularDeflection = 0.5) {
     const model = occt.ReadStepFile(bytes, { linearUnit: "millimeter", angularDeflection,

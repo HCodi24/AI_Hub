@@ -93,7 +93,7 @@ function stepIndex(text, full) {
   for (const [, key, value] of text.matchAll(pattern)) {
     const id = Number(key);
     const kind = /^\w*/.exec(value)[0].toUpperCase();
-    if (full === "styles" && !/^(PRODUCT|PRODUCT_DEFINITION.*|SHAPE_DEFINITION_REPRESENTATION|.*SHAPE_REPRESENTATION|NEXT_ASSEMBLY_USAGE_OCCURRENCE|MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|SHELL_BASED_SURFACE_MODEL|STYLED_ITEM|PRESENTATION_STYLE_.*|SURFACE_STYLE_.*|SURFACE_SIDE_STYLE|FILL_AREA_STYLE.*|COLOUR_RGB)$/.test(kind)) continue;
+    if (full === "styles" && !/^(PRODUCT|PRODUCT_DEFINITION.*|SHAPE_DEFINITION_REPRESENTATION|.*SHAPE_REPRESENTATION|NEXT_ASSEMBLY_USAGE_OCCURRENCE|MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|SHELL_BASED_SURFACE_MODEL|STYLED_ITEM|OVER_RIDING_STYLED_ITEM|PRESENTATION_STYLE_.*|SURFACE_STYLE_.*|SURFACE_SIDE_STYLE|FILL_AREA_STYLE.*|COLOUR_RGB|DRAUGHTING_PRE_DEFINED_COLOUR)$/.test(kind)) continue;
     if (!full && !/^(PRODUCT|PRODUCT_DEFINITION|PRODUCT_DEFINITION_FORMATION.*|PRODUCT_DEFINITION_SHAPE|NEXT_ASSEMBLY_USAGE_OCCURRENCE|SHAPE_DEFINITION_REPRESENTATION)$/.test(kind)) continue;
     const refs = Array.from(value.replace(stepStrings, "").matchAll(/#(\d+)/g), m => +m[1]);
     records.set(id, { value, kind, refs });
@@ -126,16 +126,24 @@ self.stepAppearance = function (text, meshes) {
   const byProduct = new Map();
   const styles = new Map(), products = new Map();
   const linear = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  const palette = new Map(Object.entries({
+    black: [0,0,0], white: [1,1,1], red: [1,0,0], green: [0,1,0], blue: [0,0,1],
+    yellow: [1,1,0], magenta: [1,0,1], cyan: [0,1,1],
+  }));
   for (const { kind, refs } of records.values()) {
-    if (kind !== "STYLED_ITEM" || refs.length < 2) continue;
-    const todo = refs.slice(0, -1), seen = new Set(), style = {};
+    // Overrides end with the styled face followed by the inherited style.
+    const target = kind === "OVER_RIDING_STYLED_ITEM" ? -2 : -1;
+    if ((kind !== "STYLED_ITEM" && target === -1) || refs.length <= -target) continue;
+    const todo = refs.slice(0, target), seen = new Set(), style = {};
     while (todo.length && seen.size < 128) {
       const id = todo.pop(), r = records.get(id);
       if (!r || seen.has(id)) continue;
       seen.add(id);
       if (r.kind === "COLOUR_RGB") {
         const rgb = r.value.replace(stepStrings, "").split(",").slice(1).map(s => Number(s.replace(")", "")));
-        if (rgb.length === 3 && rgb.every(v => v >= 0 && v <= 1)) style.color = rgb.map(linear);
+        if (rgb.length === 3 && rgb.every(v => v >= 0 && v <= 1)) style.color = rgb.map(v => Math.fround(linear(v)));
+      } else if (r.kind === "DRAUGHTING_PRE_DEFINED_COLOUR") {
+        style.color = palette.get(r.value.match(stepStrings)?.map(stepName)[0]?.toLowerCase());
       } else if (r.kind === "SURFACE_STYLE_TRANSPARENT") {
         const t = Number(r.value.slice(r.value.indexOf("(") + 1, r.value.lastIndexOf(")")));
         if (t >= 0 && t <= 1) style.opacity = 1 - t;
@@ -143,7 +151,7 @@ self.stepAppearance = function (text, meshes) {
         for (const ref of r.refs) todo.push(ref);
       }
     }
-    if (style.color || style.opacity != null) styles.set(refs.at(-1), style);
+    if (style.color || style.opacity != null) styles.set(refs.at(target), style);
   }
   for (const [product, rep] of shapes) {
     const formation = records.get(product)?.refs[0];

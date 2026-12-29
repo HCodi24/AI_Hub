@@ -4,7 +4,7 @@ import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
 import { canRepair, repairProgram, reviewPictures, reviewProgram, verifyGeometry } from "@/lib/cad/cad-program";
 import { projections } from "@/lib/cad/technical";
-import { cadPayload, cadPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, referenceImages } from "@/lib/cad/ai-cad";
+import { cadPayload, cadPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, drawingPictures } from "@/lib/cad/ai-cad";
 import { http } from "@/lib/http";
 import { spaceMode } from "@/lib/cad/spacesift";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
@@ -71,7 +71,8 @@ export function AiCadPane({path,storeId,history,selected,applied,cached,draft}:{
       if(!chatReady())throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
       setStep(shot?"look":feedback?"repair":undefined);
       // A follow-up is judged against the same pictures the drawing was asked from.
-      const attachments=[...(feedback?referenceImages(useChatStore.getState().messages):[]),...(shot?[shot]:[])];
+      const pictures=feedback?drawingPictures(useChatStore.getState().messages,previewStoreFor(storeId).getState().turns,path):[];
+      const attachments=[...pictures,...(shot?[shot]:[])];
       const token=crypto.randomUUID();
       replyToken=token;
       const prompt=cadPrompt(source,selected,request+"\n"+feedback,token);

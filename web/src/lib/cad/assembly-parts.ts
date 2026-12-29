@@ -5,7 +5,7 @@ export type Part = {
   ancestors: { id: string; name: string }[];
   color?: string;
 };
-export type StepGroup = { file: string; error?: string; source?: Uint8Array; meshes?: ModelMesh[]; parts: Part[] };
+export type StepGroup = { file: string; partName?: string; error?: string; source?: Uint8Array; meshes?: ModelMesh[]; parts: Part[] };
 
 export function partsFor(file: string, meshes: ModelMesh[], offset: number): Part[] {
   return meshes.map(({ name, occurrence, names = [], ancestors, color, faces }, i) => {

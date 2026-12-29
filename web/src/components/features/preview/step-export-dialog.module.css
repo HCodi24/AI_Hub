@@ -1,18 +1,18 @@
 .dialog[open] {
-  width: min(480px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 32px));
   display: grid;
   gap: 16px;
   font-size: 14px;
 }
 
-.fields, .fields label, .groups {
+.form, .fields, .fields label, .groups {
   display: grid;
   gap: 8px;
   min-width: 0;
 }
 
+.form { gap: 18px; }
 .fields {
-  gap: 16px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -31,13 +31,27 @@
   font: inherit;
 }
 
-.fields summary { cursor: pointer; padding-block: 6px; }
-.fields .scope select { border-radius: 12px; }
-.scope { min-width: 0; }
-.scope p { margin: 6px 0 0; line-height: 1.45; }
-.fields p, .row span { color: var(--muted); font-size: 13px; }
-.dialog [role="alert"] { color: var(--danger); }
+.filename, .destination, .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.filename {
+  padding-right: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+.filename:focus-within { border-color: var(--accent); }
+.fields .filename input { border: 0; box-shadow: none; min-height: 40px; }
+.filename > span, .fields p, .destination { color: var(--muted); font-size: 13px; }
+.destination { flex-wrap: wrap; margin-top: 4px; }
+.destination > span { flex: 1 1 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.destination button { padding-inline: 6px; color: var(--text); }
+.fields details { min-width: 0; }
+.fields summary { cursor: pointer; padding-block: 8px; font-weight: 500; }
+.fields summary:focus-visible, .row button:focus-visible, .destination button:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.fields details > label { margin-block: 6px; }
+.dialog p { margin: 0; line-height: 1.5; }
+.dialog [role="alert"] { color: var(--danger); font-size: 13px; }
 .groups { max-height: 30dvh; overflow: auto; padding: 4px; }
 .groups label { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
 .groups span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.row { justify-content: flex-end; flex-wrap: wrap; }
+.row button { padding-inline: 16px; }

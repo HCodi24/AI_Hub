@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
 import styles from "./project-pane.module.css";
 
 /** A file name is asked only when a file is written. */
-export function SaveNameButton({ label, initial, save, disabled, small }: {
-  label: string; initial: string; save: (name: string) => void; disabled?: boolean; small?: boolean;
+export function SaveNameButton({ label, initial, save, disabled, small, icon }: {
+  label: string; initial: string; save: (name: string) => void; disabled?: boolean; small?: boolean; icon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   return <>
-    <Button size={small ? "sm" : undefined} disabled={disabled} onClick={() => { setError(""); setOpen(true); }}>{label}</Button>
+    <Button size={small ? "sm" : undefined} disabled={disabled} title={icon ? label : undefined} aria-label={label}
+      onClick={() => { setError(""); setOpen(true); }}>{icon}<span>{label}</span></Button>
     {open && <Dialog title={label} close={() => setOpen(false)} iconClose>
       <form className={styles.saveName} onSubmit={event => {
         event.preventDefault();

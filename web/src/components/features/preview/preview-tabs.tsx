@@ -14,7 +14,7 @@ import { drawingName } from "./preview-file-store";
 // The app's own mark, the same file the sidebar shows.
 const appLogo = <img className={styles.tabIcon} src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />;
 
-export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onCreate, onProject }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: () => void; onCreate: () => void; onProject: () => void }) {
+export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onProject }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: () => void; onProject: () => void }) {
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
@@ -134,9 +134,6 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
         <div id={menuId} ref={menu} popover="auto" className={styles.openMenu}>
           <button type="button" onClick={() => { menu.current?.hidePopover(); onProject(); }}>
             {appLogo}MSCAD
-          </button>
-          <button type="button" onClick={() => { menu.current?.hidePopover(); onCreate(); }}>
-            <Plus size={16} />Tạo khối 3D
           </button>
           <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(); }}>
             <Box size={16} />{t.model.openModel}

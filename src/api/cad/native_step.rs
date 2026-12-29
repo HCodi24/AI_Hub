@@ -276,6 +276,100 @@ fn build(p: Vec<f64>) -> Result<Output, usize> {
 
 #[cfg(all(test, feature = "native-step"))]
 #[tokio::test]
+async fn a_thin_round_on_a_large_ring_meshes_without_folds() {
+    use std::io::{Cursor, Read};
+    // Four rings in one part, as in the reported relief: the default mesh follows the size of the whole part.
+    let rings: Vec<_> = [[0, 137], [0, -137], [137, 0], [-137, 0]].iter().flat_map(|&[x, y]| [86, 61].map(|r|
+        serde_json::json!({"kind":"circle","a":[x,y],"b":[x + r,y],"construction":false,"sides":6,"width":1,"sweep":90}))).collect();
+    let ring = serde_json::json!([
+        {"kind":"extrude","value":5,"sketch":{"plane":{"origin":[0,0,26],"normal":[0,0,1]},"strokes":rings}},
+        {"kind":"fillet","value":2,"edges":["zmax"]}
+    ]);
+    let request: Request = serde_json::from_value(serde_json::json!({ "features": ring })).unwrap();
+    let (data, step, _) = run(request.program().unwrap()).await.unwrap();
+    // Exercise the actual .mscad archive, including its embedded STEP and mesh.
+    let id = "12345678-1234-4123-8123-123456789012";
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "format": "mscad", "version": 1, "unit": "mm",
+        "history": {"current": {"parts": [{"id": id, "features": ring}]}}
+    })).unwrap();
+    let mut frames = Vec::new();
+    for frame in [manifest.as_slice(), b"", &data[..step], &data[step..]] {
+        frames.extend((frame.len() as u32).to_le_bytes());
+        frames.extend_from_slice(frame);
+    }
+    let file = mutis_cad::io::write(&frames).unwrap();
+    assert_eq!(mutis_cad::io::read(&file).unwrap(), manifest);
+    let mut archive = zip::ZipArchive::new(Cursor::new(file)).unwrap();
+    let mut source = Vec::new();
+    let mut cached = Vec::new();
+    archive.by_name(&format!("geometry/{id}.step")).unwrap().read_to_end(&mut source).unwrap();
+    archive.by_name(&format!("cache/{id}.bin")).unwrap().read_to_end(&mut cached).unwrap();
+    assert!(std::str::from_utf8(&source).unwrap().contains("TOROIDAL_SURFACE"));
+    assert_eq!(cached.as_slice(), &data[step..]);
+    let reloaded = {
+        let _permit = SLOT.acquire().await.unwrap();
+        decode(&source).expect("read exported STEP")
+    };
+    for packet in [&cached, &reloaded] {
+        tests::check_packet(packet, r#"
+            // The two 2 mm fillets run on circles of radius 61+2 and 86-2 at Z=29.
+            let error = 0, rounds = 0;
+            for (const mesh of meshes) {
+                const p = mesh.attributes.position.array, index = mesh.index.array;
+                for (const {first, last} of mesh.brep_faces) {
+                    let low = Infinity, high = -Infinity;
+                    for (let i = 3*first; i < 3*(last+1); i++) {
+                        const z = p[3*index[i]+2];
+                        low = Math.min(low,z);
+                        high = Math.max(high,z);
+                    }
+                    if (Math.abs(low-29) > 1e-4 || Math.abs(high-31) > 1e-4) continue;
+                    rounds++;
+                    for (let t = first; t <= last; t++) for (let j = 0; j < 3; j++) {
+                        const a = 3*index[3*t+j], b = 3*index[3*t+(j+1)%3];
+                        const x = (p[a]+p[b])/2, y = (p[a+1]+p[b+1])/2, z = (p[a+2]+p[b+2])/2;
+                        const r = Math.min(Math.hypot(Math.abs(x)-137,y), Math.hypot(x,Math.abs(y)-137));
+                        const distance = Math.hypot(Math.min(Math.abs(r-63),Math.abs(r-84)),z-29);
+                        error = Math.max(error, Math.abs(distance-2));
+                    }
+                }
+            }
+            console.log({rounds, maxChordErrorMm: error, bytes: data.length});
+            assert.equal(rounds,8);
+            assert.ok(error <= 0.025);
+        "#);
+    }
+    let words: Vec<u32> = data[step..].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let mut at = 0;
+    let mut word = || { at += 1; words[at - 1] as usize };
+    for _ in 0..2 {
+        word();
+        for _ in 0..word().div_ceil(4) { word(); }
+    }
+    assert_eq!(word(), 0, "solid colour");
+    let mut folded = 0;
+    while word() == 1 {
+        assert_eq!(word(), 0, "face colour");
+        let [size, normals, indices] = [word() / 4, word() / 4, word() / 4];
+        let mut floats = |n| (0..n).map(|_| f64::from(f32::from_bits(word() as u32))).collect::<Vec<_>>();
+        let (points, facing) = (floats(size), floats(normals));
+        for _ in 0..indices / 3 {
+            let corners = [word(), word(), word()];
+            let p = corners.map(|i| [0, 1, 2].map(|k| points[i * 3 + k]));
+            let [e, f] = [1, 2].map(|i| [0, 1, 2].map(|k| p[i][k] - p[0][k]));
+            let cross = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+            let mean = [0, 1, 2].map(|k| corners.iter().map(|i| facing[i * 3 + k]).sum::<f64>());
+            let length = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let cosine = (0..3).map(|k| cross[k] * mean[k]).sum::<f64>() / length(cross) / length(mean);
+            folded += usize::from(length(cross) > 1e-3 && cosine < 0.5);
+        }
+    }
+    assert_eq!(folded, 0);
+}
+
+#[cfg(all(test, feature = "native-step"))]
+#[tokio::test]
 async fn feature_geometry() {
     use serde_json::json;
     let cube = |x: f64| -> Request {
@@ -743,21 +837,27 @@ mod tests {
 
     #[cfg(feature = "native-step")]
     pub(super) fn check_cube_packet(packet: &[u8]) {
+        check_packet(packet, r#"
+            assert.equal(meshes.length, 1);
+            assert.equal(meshes[0].brep_faces.length, 6);
+            assert.equal(meshes[0].index.array.length, 36);
+            assert.ok(meshes[0].attributes.position.array.every(Number.isFinite));
+        "#);
+    }
+
+    #[cfg(feature = "native-step")]
+    pub(super) fn check_packet(packet: &[u8], checks: &str) {
         // Exercise the binary contract with the actual Preview decoder.
         use std::io::Write;
         use std::process::{Command, Stdio};
         let mut node = Command::new("node")
-            .args(["-e", r#"
+            .arg("-e").arg([r#"
                 global.self = global;
                 require('./web/public/native-step.js');
                 const data = require('node:fs').readFileSync(0);
                 const { meshes } = decodeNativeStep(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
                 const assert = require('node:assert/strict');
-                assert.equal(meshes.length, 1);
-                assert.equal(meshes[0].brep_faces.length, 6);
-                assert.equal(meshes[0].index.array.length, 36);
-                assert.ok(meshes[0].attributes.position.array.every(Number.isFinite));
-            "#])
+            "#, checks].concat())
             .stdin(Stdio::piped())
             .spawn().unwrap();
         node.stdin.take().unwrap().write_all(packet).unwrap();

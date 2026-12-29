@@ -93,6 +93,12 @@ export type AssemblyOptions = {
   files: { name: string; group?: string; visible?: boolean[] }[];
 };
 
+export function stepExportName(value: string) {
+  const title = value.trim().replace(/(?:\.(?:mscad|ste?p))+$/i, "").trim()
+    .replace(/[<>:"/\\|?*\p{Cc}]+/gu, "-").slice(0, 150).replace(/[. ]+$/, "");
+  return title || "Bản vẽ";
+}
+
 // Native and WASM OCCT can tessellate the same B-rep differently. A large
 // assembly or a busy native reader can fall back to WASM even on desktop.
 export async function verifyStepSources(reader: ModelReader, groups: StepGroup[],
@@ -112,13 +118,16 @@ async function compareSources(reader: ModelReader, groups: StepGroup[],
   const expected: ModelMesh[] = [];
   const sources: string[] = [];
   for (const [i, group] of groups.entries()) {
-    const mask = files[i].visible;
+    const mask = files[i].visible?.includes(false) ? files[i].visible : undefined;
     let meshes = group.meshes;
     if (!meshes?.length || !group.source) throw new Error("Thiếu dữ liệu " + group.file);
-    if (fixed || (meshes[0].native && !actual[0]?.native)) {
+    // MSCAD preview meshes carry display names and colours, and may combine several solids.
+    // Check the actual STEP sources with the same tolerance as the exported assembly.
+    const projectPart = group.partName !== undefined;
+    if (fixed || projectPart || (meshes[0].native && !actual[0]?.native)) {
       const original = meshes;
-      meshes = (await reader.read(group.source.slice(), group.file, fixed ? "verify" : false)).meshes;
-      if (meshes.length !== original.length || (mask?.includes(false) && meshes.some((mesh, j) =>
+      meshes = (await reader.read(group.source.slice(), group.file, fixed || projectPart ? "verify" : false)).meshes;
+      if (((!projectPart || mask) && meshes.length !== original.length) || (mask && meshes.some((mesh, j) =>
         mesh.occurrence !== original[j].occurrence || mesh.name !== original[j].name))) {
         throw new Error("Không khớp danh sách chi tiết của " + group.file);
       }

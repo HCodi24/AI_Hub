@@ -60,7 +60,7 @@ pub(crate) async fn chat_handler(
         .and_then(|preamble| latest.strip_prefix(preamble)?.strip_prefix("\n\n"))
         .unwrap_or(latest);
     let expanded_message =
-        skills::expand_message(&state, user_content, &provider_config.kind).await?;
+        skills::expand_message(&state, user_content, &provider_config.kind, &request.model).await?;
 
     let mutis_config = state.config.read().await.mutis.clone();
     let (delegate_worker, delegate_checker, checker_note) = select_delegate(

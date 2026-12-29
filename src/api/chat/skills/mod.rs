@@ -40,11 +40,13 @@ pub(super) async fn expand_message(
     state: &AppState,
     content: &str,
     provider_kind: &str,
+    model: &str,
 ) -> ApiResult<Option<String>> {
     if addons::cad::internal(content) {
         let path = state.config_path.clone();
         let prompt = content.to_owned();
-        return tokio::task::spawn_blocking(move || addons::cad::expand(&path, &prompt))
+        let limit = state.config.read().await.cad_prompt_limits.get(model).copied();
+        return tokio::task::spawn_blocking(move || addons::cad::expand(&path, &prompt, limit))
             .await
             .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không đọc được skill CAD"))?
             .map(Some)

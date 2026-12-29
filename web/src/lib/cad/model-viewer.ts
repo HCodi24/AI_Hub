@@ -9,6 +9,53 @@ export type SectionAxis = "x" | "y" | "z";
 export type ViewDirection = [number, number, number];
 export type DisplayMode = "Original" | "CAD" | "Studio";
 
+function modelEdges(mesh: ModelMesh, geometry: THREE.BufferGeometry) {
+  const { indices, faces, positions } = mesh;
+  if (!indices || !faces.length) return new THREE.EdgesGeometry(geometry, 30);
+
+  // OCCT shares indices inside a face, but duplicates vertices across faces and seams.
+  const count = positions.length / 3;
+  const boundary = new Set<number>();
+  const unmatched = new Map<string, [number, number]>();
+  const lines: number[] = [];
+  const normal = geometry.getAttribute("normal");
+  const crease = Math.cos(Math.PI / 6);
+  const dot = (a: number, b: number) => normal.getX(a) * normal.getX(b)
+    + normal.getY(a) * normal.getY(b) + normal.getZ(a) * normal.getZ(b);
+  const pointKey = (i: number) => Math.round(positions[i * 3] * 1e4) + ","
+    + Math.round(positions[i * 3 + 1] * 1e4) + "," + Math.round(positions[i * 3 + 2] * 1e4);
+  const line = (a: number, b: number) => lines.push(
+    positions[3*a], positions[3*a+1], positions[3*a+2], positions[3*b], positions[3*b+1], positions[3*b+2]);
+
+  for (const face of faces) {
+    boundary.clear();
+    for (let t = face.first; t <= face.last; t++) {
+      for (let j = 0; j < 3; j++) {
+        const a = indices[3*t+j], b = indices[3*t+(j+1)%3];
+        const key = a < b ? a * count + b : b * count + a;
+        if (!boundary.delete(key)) boundary.add(key);
+      }
+    }
+    for (const key of boundary) {
+      let a = Math.floor(key / count), b = key % count;
+      const p = pointKey(a), q = pointKey(b);
+      if (p === q) continue;
+      if (p > q) [a, b] = [b, a];
+      const id = p < q ? p + ":" + q : q + ":" + p;
+      const other = unmatched.get(id);
+      if (!other) {
+        unmatched.set(id, [a, b]);
+        continue;
+      }
+      unmatched.delete(id);
+      // Compare the surface normals at matching endpoints, not the slopes of skinny triangles.
+      if (dot(a, other[0]) <= crease || dot(b, other[1]) <= crease) line(a, b);
+    }
+  }
+  for (const [a, b] of unmatched.values()) line(a, b);
+  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
+}
+
 // Each signed axis combination defines one plane of a bevelled cube.
 function selectorFaces(rotation: THREE.Quaternion) {
   const inverse = rotation.clone().invert();
@@ -562,7 +609,7 @@ export class ModelViewer {
     const visible = this.edgesVisible && object.visible;
     let edge = this.edges[index];
     if (!edge && visible && !this.loading) {
-      edge = new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry, 30),
+      edge = new THREE.LineSegments(modelEdges(this.meshes[index], object.geometry),
         new THREE.LineBasicMaterial({ color: 0x1f2933, transparent: true, opacity: 0.55 }));
       this.edges[index] = edge;
       this.styleEdge(edge);

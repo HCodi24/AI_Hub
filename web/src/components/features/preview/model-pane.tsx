@@ -1,8 +1,8 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Compass, Fullscreen, Minimize } from "lucide-react";
+import { Compass, Fullscreen, Minimize, MoreHorizontal } from "lucide-react";
 import { ModelWorkspace } from "./model-workspace";
 import { ContextMenu } from "@/components/sidebar/context-menu";
 import { create } from "zustand";
@@ -27,7 +27,7 @@ import type { DisplayMode, ModelViewer, PickedFace, SectionAxis, ViewDirection, 
 import { previewText as t } from "@/text/preview";
 import styles from "./model-pane.module.css";
 
-const useAppearance = create<{ mode: DisplayMode; background: string }>()(
+const useAppearance = create<{ mode: DisplayMode; background: string; treeOpen?: boolean }>()(
   persist(() => ({ mode: "Original" as DisplayMode, background: "auto" }), { name: "mutis:cad-appearance" }),
 );
 
@@ -112,7 +112,63 @@ function directionName([x, y, z]: ViewDirection) {
   return [z && (z > 0 ? "Trước" : "Sau"), x && (x > 0 ? "Phải" : "Trái"), y && (y > 0 ? "Trên" : "Dưới")].filter(Boolean).join(" · ");
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, thumbnail, sketches, onSketch, decoded, onBack, actions, outline }: {
+function DisplayTools({ mode, background, detail, measure, section, reload, fullscreen }: {
+  mode: ReactNode; background: ReactNode; detail: ReactNode; measure: ReactNode;
+  section: ReactNode; reload: ReactNode; fullscreen: ReactNode;
+}) {
+  const space = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const [width, setWidth] = useState(470);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      menu.current?.hidePopover();
+      setWidth(entry.contentRect.width);
+    });
+    observer.observe(space.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  // Measure only the space left after the view controls have collapsed.
+  const compact = width < 470;
+  const hideMode = width < 350;
+  const hideDetail = width < 240;
+  const hideSection = width < 180;
+  const hideMeasure = width < 120;
+  return <div className={styles.toolSpace} ref={space}>
+    <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.measure}>
+      {!hideMode && mode}
+      {!compact && background}
+      {!hideMode && <span className={styles.divider} aria-hidden="true" />}
+      {!hideDetail && detail}
+      {!hideMeasure && measure}
+      {!hideSection && section}
+      {!hideMeasure && <span className={styles.divider} aria-hidden="true" />}
+      {compact ? <IconButton className={styles.reloadBtn} aria-label="Thêm công cụ" popoverTarget={menuId}
+        onClick={event => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (menu.current) {
+            menu.current.style.top = rect.bottom + 6 + "px";
+            menu.current.style.right = Math.max(4, Math.min(window.innerWidth - rect.right, window.innerWidth - 200)) + "px";
+            menu.current.style.maxHeight = Math.max(0, window.innerHeight - rect.bottom - 10) + "px";
+          }
+        }}><MoreHorizontal size={16} /></IconButton> : reload}
+      {fullscreen}
+    </div>
+    {compact && <div id={menuId} ref={menu} popover="auto" className={styles.toolMenu}
+      onClick={event => { if ((event.target as Element).closest("button")) menu.current?.hidePopover(); }}>
+      {hideMode && mode}
+      {background}
+      {hideDetail && detail}
+      {hideMeasure && measure}
+      {hideSection && section}
+      {reload}
+    </div>}
+  </div>;
+}
+
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, actions, outline }: {
+  projectName?: string;
   decoded?: GeometryCache;
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
   onBack?: () => void;
@@ -242,7 +298,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
             signal.throwIfAborted();
             const rgb = new Color(part.color);
             const meshes = model.meshes.map(mesh => ({ ...mesh, name: part.name, color: [rgb.r, rgb.g, rgb.b] as [number,number,number] }));
-            list.push({ file, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts) });
+            list.push({ file, partName: part.name, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts) });
             parts += meshes.length;
             await localViewer.append({ ...model, meshes }, signal, file);
             signal.throwIfAborted();
@@ -261,7 +317,6 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           }
           parts = result.count;
           setGroups(result.groups);
-          setTreeOpen((host.clientWidth || initialWidth) >= 620);
         } else {
           const bytes = isLocalModelPath(path) ? getLocalModelBytes(path) : await configApi.readModel(path, signal, true);
           signal.throwIfAborted();
@@ -281,13 +336,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           if ((parts > 1 || model.references?.length || model.meshes[0].ancestors?.length) && /\.ste?p$/i.test(path)) {
             const file = localModelDisplayName(path);
             setGroups([{ file, source: model.source, meshes: model.meshes, parts: partsFor(file, model.meshes, 0) }]);
-            setTreeOpen((host.clientWidth || initialWidth) >= 620);
           }
           unit = model.unit;
           brep = model.brep;
           await localViewer.append(model, signal);
           signal.throwIfAborted();
         }
+        setTreeOpen(useAppearance.getState().treeOpen ?? (Boolean(project) || (host.clientWidth || initialWidth) >= 620));
         if (sketches) localViewer.showSketches(sketches);
         localViewer.setLoading(false);
         if (thumbnail) {
@@ -562,7 +617,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           <aside className={styles.tree} aria-label="Cấu trúc cụm STEP">
             <button type="button" aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               aria-label={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
-              onClick={() => setTreeOpen(!treeOpen)}>
+              onClick={() => {
+                setTreeOpen(!treeOpen);
+                useAppearance.setState({ treeOpen: !treeOpen });
+              }}>
               <PanelLeft size={16} />
               {treeOpen && <>Chi tiết · {state.parts}</>}
               {groups.some(g => !g.parts.length) && <span className={styles.warning} title="Có file lỗi">!</span>}
@@ -574,7 +632,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               {treeOpen && "Xuất STEP"}
             </button>
             {exportOpen && <StepExportDialog groups={groups} visible={visible}
-              initialName={localModelDisplayName(path).replace(/\.ste?p$/i, "") || "Assembly"}
+              initialName={project ? projectName || "Bản vẽ" : localModelDisplayName(path)}
               close={() => setExportOpen(false)} />}
             {treeOpen && <div className={styles.tools}>
               <input type="search" value={query} onChange={e => setQuery(e.target.value)}
@@ -689,91 +747,93 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 {/* eslint-disable-next-line @next/next/no-img-element -- the small app mark, as in the sidebar */}
                 <img src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />
               </button>
-              <span className={styles.divider} aria-hidden="true" />
+              <span className={styles.divider} data-collapse="fit" aria-hidden="true" />
             </>}
-            <button type="button" className={styles.chipBtn} title={t.model.fit} onClick={() => setView("iso")}>
+            <button type="button" className={styles.chipBtn} data-collapse={onBack ? "fit" : undefined} title={t.model.fit} onClick={() => setView("iso")}>
               <Maximize2 size={13} aria-hidden="true" />
               <span>{t.model.fit}</span>
             </button>
-            <span className={styles.divider} aria-hidden="true" />
-            <button type="button" className={styles.chipBtn} onClick={() => setView("top")}>{t.model.top}</button>
-            <button type="button" className={styles.chipBtn} onClick={() => setView("front")}>{t.model.front}</button>
-            <button type="button" className={styles.chipBtn} onClick={() => setView("right")}>{t.model.right}</button>
-            <button type="button" className={styles.chipBtn} title="Hướng nhìn (Space)" aria-label="Hướng nhìn (Space)"
+            <span className={styles.divider} data-collapse="compass" aria-hidden="true" />
+            <button type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("top")}>{t.model.top}</button>
+            <button type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("front")}>{t.model.front}</button>
+            <button type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("right")}>{t.model.right}</button>
+            <button type="button" className={styles.chipBtn} data-collapse="compass" title="Hướng nhìn (Space)" aria-label="Hướng nhìn (Space)"
               disabled={state.status !== "ready"} onClick={openOrientation}><Compass size={15} /></button>
           </div>
 
-          <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.measure}>
-            <select className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
-              onChange={event => useAppearance.setState({ mode: event.target.value as DisplayMode })}>
-              <option>Original</option>
-              <option>CAD</option>
-              <option>Studio</option>
-            </select>
-            <select className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
-              onChange={event => useAppearance.setState({ background: event.target.value })}>
-              <option value="auto">Nền tự động</option>
-              <option value="light">Nền sáng</option>
-              <option value="dark">Nền tối</option>
-              <option value="gradient">Nền chuyển sắc</option>
-            </select>
-            <span className={styles.divider} aria-hidden="true" />
-            <button
-              type="button"
-              className={styles.chipBtn}
-              aria-pressed={edges}
-              title={t.model.edgesTitle}
-              onClick={() => setEdges((v) => !v)}
-            >
-              <Box size={13} aria-hidden="true" />
-              <span>{t.model.edges}</span>
-            </button>
-            <button type="button" className={styles.chipBtn} aria-pressed={keepSharp}
-              aria-label={t.model.keepSharpTitle} title={t.model.keepSharpTitle} onClick={toggleSharp}>
-              <ScanEye size={14} aria-hidden="true" />
-              <span className={styles.sharpLabel}>{t.model.keepSharp}</span>
-            </button>
-            <button
-              type="button"
-              className={styles.chipBtn}
-              aria-pressed={measureMode}
-              disabled={exploded}
-              title={t.model.measureTitle}
-              onClick={() => {
-                setMeasureMode((v) => !v);
-                setPicked([]);
-              }}
-            >
-              <Ruler size={13} aria-hidden="true" />
-              <span>{t.model.measure}</span>
-            </button>
-            {state.status === "ready" && <>
+          <DisplayTools
+            mode={
+              <select className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
+                onChange={event => useAppearance.setState({ mode: event.target.value as DisplayMode })}>
+                <option>Original</option>
+                <option>CAD</option>
+                <option>Studio</option>
+              </select>}
+            background={
+              <select className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
+                onChange={event => useAppearance.setState({ background: event.target.value })}>
+                <option value="auto">Nền tự động</option>
+                <option value="light">Nền sáng</option>
+                <option value="dark">Nền tối</option>
+                <option value="gradient">Nền chuyển sắc</option>
+              </select>}
+            detail={<>
+              <button
+                type="button"
+                className={styles.chipBtn}
+                aria-pressed={edges}
+                title={t.model.edgesTitle}
+                onClick={() => setEdges((v) => !v)}
+              >
+                <Box size={13} aria-hidden="true" />
+                <span>{t.model.edges}</span>
+              </button>
+              <button type="button" className={styles.chipBtn} aria-pressed={keepSharp}
+                aria-label={t.model.keepSharpTitle} title={t.model.keepSharpTitle} onClick={toggleSharp}>
+                <ScanEye size={14} aria-hidden="true" />
+                <span>{t.model.keepSharp}</span>
+              </button>
+            </>}
+            measure={
+              <button
+                type="button"
+                className={styles.chipBtn}
+                aria-pressed={measureMode}
+                disabled={exploded}
+                title={t.model.measureTitle}
+                onClick={() => {
+                  setMeasureMode((v) => !v);
+                  setPicked([]);
+                }}
+              >
+                <Ruler size={13} aria-hidden="true" />
+                <span>{t.model.measure}</span>
+              </button>}
+            section={state.status === "ready" && <>
               <button type="button" className={styles.chipBtn} aria-pressed={tool === "section"}
                 title="Mặt cắt hiển thị" onClick={() => changeTool(tool === "section" ? null : "section")}>
-                <Scissors size={13} /> Cắt
+                <Scissors size={13} /> <span>Cắt</span>
               </button>
               {state.parts > 1 && <button type="button" className={styles.chipBtn} aria-pressed={tool === "explode"}
                 title="Tách cụm để xem" onClick={() => changeTool(tool === "explode" ? null : "explode")}>
-                <Layers size={13} /> Tách
+                <Layers size={13} /> <span>Tách</span>
               </button>}
             </>}
-            <span className={styles.divider} aria-hidden="true" />
-            <IconButton
+            reload={<button
               type="button"
-              size="sm"
-              className={styles.reloadBtn}
+              className={`${styles.chipBtn} ${styles.reloadBtn}`}
               aria-label={t.model.reload}
               title={t.model.reload}
               onClick={() => setReloadKey((k) => k + 1)}
             >
-              <RotateCw size={14} />
-            </IconButton>
-            {workspace && <IconButton type="button" size="sm" className={styles.reloadBtn}
+              <RotateCw size={14} aria-hidden="true" /><span>Tải lại</span>
+            </button>}
+            fullscreen={workspace && <IconButton type="button" size="sm" className={styles.reloadBtn}
               aria-label={screenLabel} title={screenLabel}
               onClick={() => workspace.setMode(expanded ? "split" : "model")}>
               {expanded ? <Minimize size={16} /> : <Fullscreen size={16} />}
             </IconButton>}
-          </div>
+          />
           {tool && state.status === "ready" && (
             <div className={styles.viewTools} role="group" aria-label={tool === "section" ? "Mặt cắt" : "Tách cụm"}>
               {tool === "section" ? <>

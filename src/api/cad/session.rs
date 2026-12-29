@@ -105,6 +105,14 @@ pub(crate) struct Input {
     #[serde(flatten)]
     action: Action,
 }
+fn has_dimension(s: &str) -> bool {
+    s.split_whitespace().any(|word| {
+        ["mm", "cm"].iter().any(|unit| {
+            word.strip_suffix(unit).is_some_and(|n| n.parse::<f64>().is_ok())
+        })
+    })
+}
+
 fn intent(text: &str, face: bool) -> &'static str {
     let s = crate::features::addons::cad::normalize(text);
     let has = |terms: &str| {
@@ -112,9 +120,11 @@ fn intent(text: &str, face: bool) -> &'static str {
             .split('|')
             .any(|term| s.contains(&format!(" {term} ")))
     };
-    // With a drawing open the model is sent by default and the AI decides. Only name what is clearly
-    // something else: without diacritics "lỗi", "tránh" or "logo" also turn up in modelling requests.
-    if text.starts_with('/') || has("soma|solidcraft|code|website|font|css|giao dien") {
+    if text.starts_with('/') || has("soma|solidcraft|code|website|font|css|giao dien|thanh cong cu|toolbar|sidebar|menu|hop thoai|icon|frontend|backend|ma nguon|nut luu|nut xoa|nut hoan tac|nut lam lai|cum nut|ui|ux") {
+        return "chat";
+    }
+    if !face && has("model ai|mo hinh ai|mo hinh ngon ngu|ai model|language model")
+        && !has("cad|3d|ban ve|dang ve") {
         return "chat";
     }
     if text.contains('?') {
@@ -158,10 +168,36 @@ fn intent(text: &str, face: bool) -> &'static str {
     }
     if has("duc|khoan|cat|bo|vat|tang|giam|doi|sua|them|bot|xoa|xoay|di chuyen|keo dai|thu nho|phong to|lam day|lam mong|resize")
         && (face || has("mm|cm|do|lo|mat|canh|goc|mau|chieu|duong kinh|ban kinh|do day|chi tiet|thanh ly|chan ban|kich thuoc|khoi|tam nay")
-        || words.split_whitespace().any(|w|["mm","cm"].iter().any(|u|w.strip_suffix(u).is_some_and(|n| n.parse::<f64>().is_ok())))){
+        || has_dimension(words)){
         return "edit"
     }
     "context"
+}
+
+// An open tab alone is not a reference to its geometry.
+fn refers_to_drawing(text: &str, doc: &Value, pending: bool) -> bool {
+    let s = crate::features::addons::cad::normalize(text);
+    let terms = "cad|mscad|step|stp|stl|ban ve|mo hinh|3d|chi tiet|cum lap|lap rap|phac thao|kich thuoc|chieu cao|chieu dai|chieu rong|do day|duong kinh|ban kinh|the tich|khoi luong|bo tron|bo goc|bo canh|vat canh|duc lo|khoan lo|khac logo|dun|mat cat|mat nay|canh nay|khoi nay|tam nay|than ly|cai ly|xuat file|sketch|fillet|chamfer|extrude|assembly|mm|cm";
+    if pending && "de xuat|ve cho toi|no|hinh nay|nhu anh|tai sao|vi sao|sua di|chua duoc|xep gan"
+        .split('|').any(|term| s.contains(&format!(" {term} "))) {
+        return true;
+    }
+    let named = |name: &Value| {
+        name.as_str().is_some_and(|name| {
+            let key = crate::features::addons::cad::normalize(name);
+            !key.trim().is_empty() && s.contains(&format!(" {} ", key.trim()))
+        })
+    };
+    let drawing = "dang ve|dang dung hinh|vua ve|da ve gi|model nay|model hien tai|model 3d|mau nay co hinh dang|hinh dang cua mau|hinh khoi nay|what am i drawing|current drawing|3d model";
+    has_dimension(&s)
+        || drawing.split('|').any(|term| s.contains(&format!(" {term} ")))
+        || terms.split('|').any(|term| s.contains(&format!(" {term} ")))
+        || named(&doc["name"])
+        || ["parts", "sketches"].iter().any(|key| {
+            doc[*key].as_array().into_iter().flatten().any(|item| {
+                named(&item["name"]) || item["id"].as_str().is_some_and(|id| text.contains(id))
+            })
+        })
 }
 
 fn validate(doc: &Value) -> Result<()> {
@@ -340,9 +376,10 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
                 .or(session.last_request.as_ref());
             let mut action = intent(&text, face);
             if action == "context"
-                && pending.is_none()
                 && !face
-                && doc["parts"].as_array().is_none_or(Vec::is_empty)
+                && ((doc["parts"].as_array().is_none_or(Vec::is_empty)
+                    && doc["sketches"].as_array().is_none_or(Vec::is_empty))
+                    || !refers_to_drawing(&text, doc, pending.is_some()))
             {
                 action = "chat"
             }

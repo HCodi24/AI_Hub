@@ -82,6 +82,10 @@ fn selected<'a>(doc: &serde_json::Value, request: &'a str) -> Vec<&'a str> {
         .unwrap_or_default();
     let mut text = normalize(request);
     for part in parts {
+        if parts.len() > 1 && !(part["id"].is_string() && (part["id"] == doc["selected"]
+            || doc["inspect"].as_array().is_some_and(|ids| ids.contains(&part["id"])))) {
+            continue;
+        }
         if let Some(name) = part["name"].as_str() {
             text.push_str(&normalize(name))
         }
@@ -174,14 +178,15 @@ fn guidance(id: &str, md: &str, intent: &str, full: bool) -> Result<String> {
     Ok(result)
 }
 
-pub(crate) fn expand(config: &Path, content: &str) -> Result<String> {
+pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -> Result<String> {
+    let limit = model_limit.unwrap_or(48000).min(48000);
     let Some((protocol, data)) = content.split_once(PROJECT) else {
         return Ok(content.to_owned());
     };
     let Some((json, request)) = data.split_once("\nRequest: ") else {
         return Ok(content.to_owned());
     };
-    let doc: serde_json::Value = serde_json::from_str(json)?;
+    let mut doc: serde_json::Value = serde_json::from_str(json)?;
     let root = shared_skills_dir(config)?;
     let mut ids = selected(&doc, request);
     let intent = normalize(request);
@@ -204,8 +209,11 @@ pub(crate) fn expand(config: &Path, content: &str) -> Result<String> {
     if ids.iter().any(|id| specialist(id)) {
         prompt.push_str("\nIdentify missing process inputs and ask before making critical assumptions. Separate geometry proposals from recommendations. No CAM, unfolding, slicing, FEM or video processor is available in this command protocol. State the limit and next verification step. Never report these operations as executed.");
     }
+    // Keep explicit skills and user overrides intact. Drop optional built-in sections first.
+    let mut compact = prompt.clone();
     for id in ids {
         let body;
+        let mut essentials = None;
         let md = if let Some((file, dir)) = find_skill(&root, id)? {
             body = read_skill(file, dir)?.content;
             body.as_str()
@@ -214,18 +222,54 @@ pub(crate) fn expand(config: &Path, content: &str) -> Result<String> {
                 .split_whitespace()
                 .any(|word| word.strip_prefix('/') == Some(id));
             body = guidance(id, md, &intent, full)?;
+            if !full {
+                essentials = Some(guidance(id, md, "", false)?);
+            }
             body.as_str()
         } else {
             anyhow::bail!("Không tìm thấy skill {id} trong kho chung.")
         };
         ensure!(!md.trim().is_empty(), "Skill {id} trống.");
         prompt.push_str(&format!("\n[{id}]\n{}", md.trim()));
+        compact.push_str(&format!("\n[{id}]\n{}", essentials.as_deref().unwrap_or(md).trim()));
     }
+    let fits = |rules: &str| rules.encode_utf16().count() + PROJECT.len() + data.encode_utf16().count() <= limit;
+    if !fits(&prompt) {
+        prompt = compact;
+    }
+    if fits(&prompt) {
+        prompt.push_str(PROJECT);
+        prompt.push_str(data);
+        return Ok(prompt);
+    }
+    // A smaller model budget can require a second reduction after skills have been loaded.
+    // Preserve explicitly requested details and the selection, including their bindings.
+    let mut keep = doc["inspect"].as_array().cloned().unwrap_or_default();
+    if doc["selected"].is_string() {
+        keep.push(doc["selected"].clone());
+    }
+    for key in ["parts", "sketches"] {
+        if let Some(items) = doc.get_mut(key).and_then(|v| v.as_array_mut()) {
+            for item in items {
+                if item["id"].is_string() && !keep.contains(&item["id"]) {
+                    *item = serde_json::json!({"id":item["id"],"name":item["name"]});
+                }
+            }
+        }
+    }
+    if let Some(bindings) = doc.get_mut("bindings").and_then(|v| v.as_array_mut()) {
+        bindings.retain(|b| keep.contains(&b["id"]));
+    }
+    ensure!(doc.is_object(), "Dữ liệu dự án CAD không hợp lệ.");
+    doc["partial"] = true.into();
+    prompt.push_str("\nOnly IDs and names are shown for some items. Never infer missing geometry or replace unseen lists. Ask for the relevant selection if needed.");
     prompt.push_str(PROJECT);
-    prompt.push_str(data);
+    prompt.push_str(&serde_json::to_string(&doc)?);
+    prompt.push_str("\nRequest: ");
+    prompt.push_str(request);
     ensure!(
-        prompt.encode_utf16().count() <= 48000,
-        "Dữ liệu và skill CAD vượt 48.000 ký tự. Hãy rút gọn yêu cầu hoặc tách dự án."
+        prompt.encode_utf16().count() <= limit,
+        "Sau khi thu gọn, dữ liệu và hướng dẫn CAD vẫn vượt giới hạn {limit} ký tự. Hãy chọn ít chi tiết hơn hoặc bỏ bớt skill chỉ định."
     );
     Ok(prompt)
 }
@@ -259,6 +303,10 @@ mod tests {
     }
     #[test]
     fn cad_topics_and_defaults() {
+        let mut assembly = serde_json::json!({"parts":[{"id":"a","name":"Đế"},{"id":"b","name":"Vòng bi"}],"selected":"a"});
+        assert!(!selected(&assembly,"Đổi chiều cao").contains(&"cad-standard-parts"));
+        assembly["inspect"] = serde_json::json!(["b"]);
+        assert!(selected(&assembly,"Đổi chiều cao").contains(&"cad-standard-parts"));
         let doc = serde_json::json!({"parts":[]});
         let core = selected(&doc, "Tạo tấm inox 500 × 300 mm");
         assert_eq!(

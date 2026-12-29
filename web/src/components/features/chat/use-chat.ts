@@ -13,7 +13,7 @@ import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
 import { cadAction, cadIntent } from "../preview/cad-session";
-import { drawBrief, cadPrompt, drawingPictures, referenceImages, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { drawBrief, cadPrompt, cadInspection, drawingPictures, referenceImages, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { notify } from "@/components/toast/toast";
@@ -121,7 +121,7 @@ export function useChat() {
     return sendMessage(message.content, message.attachments, undefined, index);
   }
 
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: "auto"|"manual") {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: "auto"|"manual", inspect?:string[]) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -163,6 +163,7 @@ export function useChat() {
     if (isVisible()) setCompanionMode("thinking");
     const startedAt = Date.now();
     let usedTools = false;
+    let requested:string[]|undefined;
     let refreshHistory = !state.id;
     const drawRequest = () => {
       const reply = chatStoreFor(id)?.getState().messages.at(-1);
@@ -177,7 +178,8 @@ export function useChat() {
       // A picture sent before the "which tool" answer is still the reference for a new drawing.
       const reference=draw?referenceImages(current.messages.slice(0,-1)):[];
       // A change asked in words alone: an API model has not seen the drawing's picture since then. CLI sessions keep it.
-      const pictures=session && !attachments.length?drawingPictures(current.messages.slice(0,-1)):[];
+      const pictures=session && !attachments.length
+        ? drawingPictures(current.messages.slice(0,-1),previewStoreFor(id).getState().turns,session.file.path) : [];
       const earlier=source?.kind.endsWith("_cli")?[]:pictures;
       const fromPicture=attachments.some(a=>a.mime.startsWith("image/")) || reference.length>0 ||
         (pictures.length>0 && /(?:theo|so với|dựa vào|như) (?:hình|ảnh)|reference (?:image|photo)/i.test(text));
@@ -187,7 +189,7 @@ export function useChat() {
         messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
             ? {...message,attachments:message.attachments?.length?message.attachments:earlier.length?earlier:reference,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
-              earlier.length?"earlier":attachments.length>0 || reference.length>0,session?.faceNote,session?.context)} : message)
+              earlier.length?"earlier":attachments.length>0 || reference.length>0,session?.faceNote,session?.context,inspect)} : message)
       }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
         if (refreshHistory) {
@@ -213,7 +215,13 @@ export function useChat() {
       if(draft && !controller.signal.aborted && answer?.role==="assistant" && !answer.error){
         const command=session?optionalCadPayload(answer.content,draft.token):cadPayload(answer.content,draft.token);
         if(session){
-          if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc,space},session.selected?.id,session.faceNote);
+          const ids=cadInspection(command,session.doc,!!inspect);
+          if(ids){
+            const file=activeCad(id);
+            if(file?.path!==session.file.path || file.sessionRevision!==session.file.sessionRevision)
+              throw Error("Phiên CAD đã thay đổi. Vui lòng thử lại.");
+            requested=ids;
+          }else if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc,space},session.selected?.id,session.faceNote);
         }else openCadDraft(id,draft.token,{request:draw??text,command,space},draft.project);
       }
       chatStoreFor(id)?.getState().finish();
@@ -222,7 +230,7 @@ export function useChat() {
     } finally {
       controllers.delete(id);
       if (isVisible()) setCompanionMode(null);
-      if (!controller.signal.aborted && !drawRequest()) {
+      if (!controller.signal.aborted && !drawRequest() && !requested) {
         const finished = chatStoreFor(id)?.getState();
         const last = finished?.messages.at(-1);
         const hasQuestions = last?.role === "assistant" && (
@@ -248,9 +256,11 @@ export function useChat() {
     const finished = chatStoreFor(id)?.getState();
     const retryFailed = retryFrom !== undefined && finished?.messages.at(-1)?.error;
     const wanted = drawRequest();
-    const next = finished?.error || retryFailed || wanted ? undefined : finished?.dequeue();
+    const next = finished?.error || retryFailed || wanted || requested ? undefined : finished?.dequeue();
     // The same message again, now as a drawing request: the reply that only signalled it is replaced.
     if (wanted && finished) await sendMessage(text, attachments, id, finished.messages.length - 2, undefined, wanted);
+    else if (requested && session && finished && !finished.error && !controller.signal.aborted)
+      await sendMessage(text, attachments, id, finished.messages.length - 2, session, undefined, followup, requested);
     else if (next) await sendMessage(next.text, next.attachments, id);
     else {
       const error = finished?.error || finished?.messages.at(-1)?.error;

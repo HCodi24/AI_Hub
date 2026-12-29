@@ -14,9 +14,7 @@ import { useWebTestActive, useWebTestFrame } from "@/components/features/chat/we
 import { ApiError, http, parseResponse } from "@/lib/http";
 import { MODEL_FILE } from "@/lib/cad/load-model";
 import { registerLocalModel } from "@/lib/cad/local-model-cache";
-import { PrimitiveDialog } from "../cad-editor/primitive-dialog";
-import { ProjectList, ProjectPane, openProjectFile, openProject, projectsPath } from "../cad-editor/project-pane";
-import { start } from "@/lib/cad/mscad";
+import { ProjectList, ProjectPane, openProjectFile, projectsPath } from "../cad-editor/project-pane";
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
 import { isComponentPreview } from "@/lib/component-preview";
@@ -310,7 +308,6 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     if (!next) setPicking(false);
   };
   const storeId = standalone ? null : chatId;
-  const [creating, setCreating] = useState(false);
   const openModelDialog = useCallback(async () => {
     if (pickingModel) return;
     setPickingModel(true);
@@ -391,13 +388,11 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} onCreate={() => setCreating(true)} onProject={() => previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" })} />
-      {creating && <PrimitiveDialog key={storeId} close={() => setCreating(false)}
-        savePart={part => openProject(storeId, start({ name: part.name, parts: [part] }))} />}
+      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} onProject={() => previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" })} />
       <div className={styles.page} hidden={active !== null}>
-        <form data-glass="preview-chrome" className={styles.bar} data-has-tabs onSubmit={submit}>
+        <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
           <div className={styles.address}>
-            <input aria-label={t.url} value={draft} placeholder={t.placeholder} onChange={event => setDraft(event.target.value)} spellCheck={false} />
+            <input aria-label={t.url} value={draft} placeholder={t.placeholder} title={draft || t.urlExamples} onChange={event => setDraft(event.target.value)} spellCheck={false} />
             <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={16} /></IconButton>
           </div>
           <div className={styles.barControls}>

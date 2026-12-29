@@ -48,6 +48,9 @@ pub struct Config {
     /// whose last model call read this many input tokens is summarised before its next run. 0 = never.
     #[serde(default = "default_api_thread_token_budget")]
     pub api_thread_token_budget: u64,
+    /// Optional per-model limits for the expanded CAD message, in UTF-16 units.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub cad_prompt_limits: std::collections::BTreeMap<String, usize>,
     /// What each model costs, keyed by model id, for the cost line of the token popup. A model with no entry shows no cost.
     #[serde(default = "default_model_prices")]
     pub model_prices: std::collections::BTreeMap<String, ModelPrice>,

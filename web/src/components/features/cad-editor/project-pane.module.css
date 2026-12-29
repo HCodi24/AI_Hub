@@ -28,9 +28,14 @@ section.gallery { width: auto; flex: 1; min-height: 0; overflow: auto; margin: 0
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
 .top h2 { margin: 0 auto 0 0; }
 .cards { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; padding: 0; list-style: none; }
-.cards li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cards li { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .card { flex: 1; display: grid; align-content: start; justify-items: center; gap: 6px; padding: 8px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; overflow-wrap: anywhere; }
-.card:hover, .card:focus-visible { background: var(--border); }
+.cards li:hover .card, .card:focus-visible { background: var(--border); }
+.cards .deleteDrawing { position: absolute; top: 6px; right: 6px; background: var(--surface); color: var(--muted); box-shadow: none; }
+.cards .deleteDrawing:hover, .cards .deleteDrawing:focus-visible { color: var(--danger); background: var(--danger-bg); }
+@media (hover: hover) and (pointer: fine) {
+  .cards li:not(:hover):not(:focus-within) .deleteDrawing { opacity: 0; pointer-events: none; }
+}
 .card img { width: 100%; height: 110px; object-fit: contain; }
 .card > svg { width: 40px; height: 110px; color: var(--muted); }
 .drawing { display: grid; place-items: center; height: 110px; }
@@ -39,6 +44,18 @@ form.saveName label { display: grid; gap: 6px; }
 form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .dock { box-sizing: border-box; flex: none; width: min(85cqw, clamp(238px, 28cqw, 292px)); border-top: 1px solid var(--border); font-size: 13px; }
 .dock .row { border: 0; }
+.history {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: 36px 36px minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px;
+}
+.history > button { padding-inline: 0; gap: 6px; white-space: nowrap; }
+.history > button:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+@container (max-width: 205px) {
+  .history > button > span { display: none; }
+}
 .dock details { border-top: 1px solid var(--border); }
 .dock details > summary { display: list-item; padding: 8px 10px; cursor: pointer; font-weight: 600; }
 .dock details > .row { max-height: 30vh; overflow: auto; padding-top: 0; }

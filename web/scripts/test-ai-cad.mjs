@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {replayCad,legacyProposal} from "../src/lib/cad/ai-cad.ts";
+import {replayCad,legacyProposal,cadInspection} from "../src/lib/cad/ai-cad.ts";
 import {buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "../src/lib/cad/technical.ts";
 import {compileProgram} from "../src/lib/cad/cad-program.ts";
@@ -57,6 +57,45 @@ import {pathPoints,frame,instances,mirror} from "../src/lib/cad/sketch.ts";
 import {start,change,serialize,deserialize,solidRequest} from "../src/lib/cad/mscad.ts";
 
 const base=start({name:"Test",parts:[]});
+test("large CAD turns keep an index and fetch related geometry without changing the project",()=>{
+  const profile=crypto.randomUUID();
+  const parts=Array.from({length:38},(_,i)=>({
+    id:crypto.randomUUID(),name:"Hoa văn "+i,folder:"",color:"#aaaaaa",xyz:[i,0,0],yaw:0,
+    shape:{kind:"box",length:20,width:20,height:10},
+    features:Array.from({length:24},()=>({kind:"cut",value:2,count:2,axis:2,sketch:profile}))
+  }));
+  parts[1].mount={parent:parts[2].id,offset:[0,0,0],rotation:[0,0,0],kind:"plane",value:0,fixed:false};
+  const doc=projectSchema.parse({name:"Đế đá",parts,sketches:[{id:profile,name:"Rãnh",plane:{label:"XY",origin:[0,0,0],normal:[0,0,1]},strokes:[]}]});
+  const original=JSON.stringify(doc);
+  assert.ok(original.length>48000);
+  const read=ids=>{
+    const prompt=cadPrompt(doc,doc.parts[0],"Đổi màu hoa văn 1","abc",false,"STEP #4",{pending:false},ids);
+    assert.ok(prompt.length<=32000);
+    assert.equal(prompt.includes('"op":"inspect"'),!ids);
+    return JSON.parse(prompt.split("\nRequest: ")[0].split("\n").at(-1));
+  };
+  const first=read();
+  assert.deepEqual(first.parts.map(p=>p.id),parts.map(p=>p.id));
+  assert.equal(first.faceNote,"STEP #4");
+  for(const i of [0,1,2])assert.deepEqual(first.parts[i],parts[i]);
+  assert.deepEqual(first.sketches,doc.sketches);
+  assert.equal(first.parts[10].features,undefined);
+  const question=cadPrompt(doc,doc.parts[0],"Model đang vẽ trông như thế nào?","abc",false,undefined,{pending:false});
+  const snapshot=JSON.parse(question.split("\nRequest: ")[0].split("\n").at(-1));
+  assert.equal(snapshot.name,doc.name);
+  assert.equal(snapshot.parts.length,38);
+  assert.deepEqual(snapshot.parts[0],doc.parts[0]);
+  assert.deepEqual(snapshot.parts[37],{id:doc.parts[37].id,name:doc.parts[37].name});
+  const command={op:"inspect",ids:[parts[10].id]};
+  const ids=cadInspection(command,doc,false);
+  assert.deepEqual(ids,command.ids);
+  assert.deepEqual(read(ids).parts[10],parts[10]);
+  assert.throws(()=>cadInspection(command,doc,true));
+  for(const ids of [[],[crypto.randomUUID()],parts.slice(0,5).map(p=>p.id)])
+    assert.throws(()=>cadInspection({op:"inspect",ids},doc,false));
+  assert.equal(cadInspection({op:"edit"},doc,false),undefined);
+  assert.equal(JSON.stringify(doc),original);
+});
 test("a drawing prompt with a reference photo asks for its geometry",()=>{
   const prompt=cadPrompt(base.current,undefined,"vẽ cho tôi cái ly này","abc",true);
   assert.ok(prompt.startsWith("Propose MutiS CAD commands only."));
@@ -317,6 +356,40 @@ test("the reference picture goes with the follow-ups, not the app's own screensh
   const chat=[say("vẽ ghế này","image/png","application/pdf"),say("MSCAD"),{...say(review,"image/webp"),content:review}];
   assert.deepEqual(referenceImages(chat).map(a=>a.id),["vẽ ghế này0"]);
   assert.deepEqual(referenceImages([say("ảnh lỗi","image/png"),say("câu khác"),say("vẽ cái bàn")]),[]);
+});
+
+test("the active drawing and its reference stay together when switching CAD tabs",()=>{
+  const chat=crypto.randomUUID(),store=previewStoreFor(chat),messages=[],files=[];
+  for(const name of ["Đế đá V2","Ghế"]){
+    const token=crypto.randomUUID();
+    const project=start({name,parts:[{id:crypto.randomUUID(),name:"Đế "+name,folder:"",color:"#aaaaaa",
+      xyz:[0,0,0],yaw:0,shape:{kind:"box",length:500,width:500,height:name==="Ghế"?420:45}}]});
+    openCadDraft(chat,token,{request:name,command:{}},project);
+    files.push(activeCad(chat));
+    messages.push({role:"user",content:name,attachments:[{id:name,mime:"image/png"}]},
+      {role:"assistant",content:name+"\nCAD_"+token+"\n{}"});
+  }
+  for(const file of [files[1],files[0]]){
+    store.getState().setActive(file.path);
+    const doc=activeCad(chat).project.current;
+    const prompt=cadPrompt(doc,doc.parts[0],"Tôi đang vẽ gì?","abc",false,undefined,{pending:false});
+    const data=JSON.parse(prompt.split("\nRequest: ")[0].split("\n").at(-1));
+    assert.equal(data.name,file.project.current.name);
+    assert.equal(data.selected,file.project.current.parts[0].id);
+    assert.deepEqual(data.parts[0].shape,file.project.current.parts[0].shape);
+    const photos=drawingPictures(messages,store.getState().turns,file.path);
+    assert.deepEqual(photos.map(a=>a.id),[data.name]);
+  }
+  const edit=crypto.randomUUID();
+  recordCadTurn(chat,edit,{path:files[0].path});
+  messages.push({role:"user",content:"Tăng chiều cao 5 mm"},{role:"assistant",content:"CAD_"+edit+"\n{}"});
+  assert.deepEqual(drawingPictures(messages,store.getState().turns,files[0].path).map(a=>a.id),["Đế đá V2"]);
+  assert.deepEqual(referenceImages([...messages,{role:"user",content:"Vẽ mẫu mới"}]),[]);
+  store.getState().openFile({path:"other.step",name:"other.step"});
+  assert.equal(activeCad(chat),undefined);
+  store.getState().setActive(null);
+  assert.equal(activeCad(chat),undefined);
+  assert.deepEqual(drawingPictures(messages,store.getState().turns,"imported"),[]);
 });
 
 test("a change asked in words gets the picture its drawing was made from, marked as the app's",()=>{
