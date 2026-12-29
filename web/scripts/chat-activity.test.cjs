@@ -26,6 +26,7 @@ const plugIcon = icon("PlugIcon");
 const tokenIcon = icon("TokenIcon");
 
 const lucide = {
+  Box: icon("Box"),
   AlertTriangle: icon("AlertTriangle"),
   BookOpen: icon("BookOpen"),
   ChevronRight: icon("ChevronRight"),
@@ -45,7 +46,7 @@ const { providerDisplayLabel } = loadSource("lib/model-display-label.ts", {
   "./antigravity-models": { antigravityModel: model => ({ id: model }) },
 });
 
-const { ChatActivity, describeLog } = loadSource("components/features/chat/activity/chat-activity.tsx", {
+const { ChatActivity, describeLog, describeCadActivity } = loadSource("components/features/chat/activity/chat-activity.tsx", {
   "lucide-react": lucide,
   "@/components/icons/activity-icon": { ActivityIcon: activityIcon },
   "@/components/icons/command-icon": { CommandIcon: commandIcon },
@@ -58,6 +59,34 @@ const { ChatActivity, describeLog } = loadSource("components/features/chat/activ
 
 const labelHtml = label => renderToStaticMarkup(React.createElement(React.Fragment, null, label));
 const render = (logs, props = {}) => renderToStaticMarkup(React.createElement(ChatActivity, { logs, ...props }));
+
+test("MSCAD remains visible in collapsed Activity after streaming and adds one row without changing logs",()=>{
+  const logs=Object.freeze(["Token: 10","Token: 20","chat-id · active"]);
+  const turn={path:"private-drawing-path"};
+  const show=(state,building=false,deleted=false)=>render(logs,{cad:describeCadActivity(state,building,deleted),groupCommands:true});
+  assert.doesNotMatch(show(undefined),/MSCAD/);
+  for(const [state,running,label] of [
+    [turn,true,"Đang dựng mô hình"],
+    [{...turn,looked:true},true,"Đang kiểm tra bản vẽ"],
+    [turn,false,"Đã nhận lệnh vẽ"],
+    [{...turn,saved:true},false,"Đã vẽ và lưu"],
+    [{...turn,failed:true},false,"Chưa dựng được"],
+    [{...turn,failed:true,stopped:"cancel"},false,"Đã dừng"]
+  ]){
+    const html=show(state,running);
+    const summary=html.split("</summary>")[0];
+    assert.match(summary,/Activity \(3\)/);
+    assert.ok(summary.includes("<strong>MSCAD</strong> · "+label));
+    assert.equal(summary.includes("data-running"),running);
+    assert.equal(html.match(/class="activityEntry"/g).length,3);
+    assert.doesNotMatch(html,/private-drawing-path/);
+  }
+  const failed={...turn,failed:true,text:"Thiếu Sketch"};
+  assert.match(show(failed),/Thiếu Sketch/);
+  assert.doesNotMatch(show(failed,true,true),/Thiếu Sketch|data-running/);
+  assert.match(show(failed,true,true),/Đã xóa bản vẽ/);
+  assert.match(render([],{cad:describeCadActivity(undefined,true,false)}),/Activity \(1\)/);
+});
 
 test("classifies worker-prefixed read, edit and command logs with distinct icons", () => {
   const read = describeLog("Deploy (DeepSeek): Đọc src/a.rs");

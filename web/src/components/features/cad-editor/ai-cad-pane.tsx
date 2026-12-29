@@ -70,6 +70,15 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     const controller=new AbortController();
     let replyToken=incoming?.token??crypto.randomUUID();
     const store=previewStoreFor(storeId);
+    let buildMarker:{token:string}|undefined;
+    function markBuilding(){
+      if(parameters)return;
+      buildMarker={token:replyToken};
+      store.setState({cadBuild:buildMarker});
+    }
+    function clearBuilding(){
+      if(buildMarker && store.getState().cadBuild===buildMarker)store.setState({cadBuild:undefined});
+    }
     const previous=store.getState().turns[replyToken];
     const automatic=!parameters && !incoming?.restored && !incoming?.repaired && !previous?.failed &&
       !previous?.saved && !previous?.looked && previous?.repairAttempts===undefined;
@@ -129,6 +138,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     let partial: {doc:History["current"];focus:string;token:string;count:number;solids:Map<string,Solid>}|undefined;
     async function review(command:unknown,allowRepair=false){
       check();
+      markBuilding();
       const root=replyToken;
       const program=(command as {op?:unknown}|undefined)?.op==="program";
       if(allowRepair && program)recordCadTurn(storeId,root,{path,repairAttempts:0});
@@ -145,7 +155,9 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         attempts=attempt;
         recordCadTurn(storeId,root,{path,repairAttempts:attempt});
         report(reason(error)+" Đã nhờ AI sửa lần "+attempt+"/"+MAX_CAD_REPAIRS+".",true);
+        clearBuilding();
         const patch=await ask("",undefined,data);
+        markBuilding();
         recordCadTurn(storeId,replyToken,{path,repairAttempts:attempt});
         return patch;
       }
@@ -270,7 +282,11 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         }
       }
       setError(message);report(message,true);
-    }finally{unsubscribe();setJob(undefined);setPreview(undefined);}
+    }finally{
+      unsubscribe();
+      clearBuilding();
+      setJob(undefined);setPreview(undefined);
+    }
   }
   // A chat command is on its way until it saves or fails: no form to fill in meanwhile.
   const busy=waitingForEdit || !!job || (!!draft && !error);

@@ -17,7 +17,7 @@ import { AttachmentCard } from "./attachment-card";
 import { CadFaceIcon, CadFileIcon, CadMeasureIcon, parseCadSelectionLabel } from "@/components/icons/cad-file-icon";
 import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
-import { ChatActivity } from "./activity/chat-activity";
+import { ChatActivity, type CadActivity } from "./activity/chat-activity";
 import { FileChanges } from "./file_changes/file-changes";
 import { TaskBoardView } from "./task_board/task-board";
 import { splitTaskBlock } from "@/lib/task-block";
@@ -79,7 +79,7 @@ function CopyMessageButton({ text }: { text: string }) {
   </IconButton>;
 }
 
-export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, cadAction, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; cadAction?: ReactNode; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
+export const ChatMessage = memo(function ChatMessage({ message, chatId, streaming = false, latest = false, status, cadAction, cadActivity, replies, taskBoardEnabled = true, hideQuestion, onUndo, onFix, onRetry, retryDisabled }: { message: Message; chatId: string; streaming?: boolean; latest?: boolean; status?: StreamData; cadAction?: ReactNode; cadActivity?: CadActivity; replies?: ReactNode; taskBoardEnabled?: boolean; hideQuestion?: boolean; onUndo?: () => Promise<void>; onFix?: (text: string) => void; onRetry?: () => void; retryDisabled?: boolean }) {
   const user = message.role === "user";
   const folder = useChatStore((state) => state.settings.folder);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
@@ -182,7 +182,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {status?.elapsed_s !== undefined && ` · ${formatElapsed(status.elapsed_s)}`}
       {status?.idle_s !== undefined && ` · ${chatText.idle}: ${formatElapsed(status.idle_s)}`}
     </StreamStatus>}
-    {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} groupCommands />}
+    {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} cad={cadActivity} groupCommands />}
     {tokenLine && <div className={styles.tokens}>{tokenLine}</div>}
     {!streaming && <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} onUndo={message.undo ? onUndo : undefined} /></div>}
     {message.checks && <CheckBoard result={message.checks} onFix={onFix} />}

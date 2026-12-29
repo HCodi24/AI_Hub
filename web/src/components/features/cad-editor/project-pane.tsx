@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
-import { Box, Folder, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
+import { Box, Folder, Plus, Redo2, Save, Settings, Trash2, Undo2 } from "lucide-react";
+import { Dialog } from "@/components/dialog/dialog";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
@@ -55,6 +56,8 @@ function drafts() {
 // Mounted only while its tab is active, so the list is read again on every visit.
 export function ProjectList({ storeId }: { storeId: string | null }) {
   const [items,setItems] = useState(drafts);
+  const [settingsOpen,setSettingsOpen] = useState(false);
+  const [settingsError,setSettingsError] = useState(false);
   const [deleting,setDeleting] = useState<string>();
   const [error,setError] = useState("");
   // Pictures drawn here for drawings that were never opened, or whose model is not saved yet.
@@ -107,16 +110,9 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
   return <section className={styles.gallery} aria-label="MSCAD">
     <header className={styles.top}>
       <h2>MSCAD</h2>
-      <label className={styles.spaceMode}>SpaceSift
-        <select defaultValue={spaceMode()} onChange={e=>{
-          try { saveSpaceMode(e.target.value as SpaceMode); }
-          catch { e.target.value=spaceMode(); setError("Không lưu được chế độ SpaceSift."); }
-        }}>
-          <option value="auto">Tự động khi vẽ từ ảnh</option>
-          <option value="manual">Thủ công · ghi “dùng SpaceSift”</option>
-          <option value="off">Tắt</option>
-        </select>
-      </label>
+      <IconButton aria-label="Cài đặt MSCAD" aria-haspopup="dialog" onClick={()=>setSettingsOpen(true)}>
+        <Settings size={18} />
+      </IconButton>
       <div className={styles.galleryActions}>
         <Button onClick={() => picker.current?.click()}><Folder size={18} aria-hidden="true" />Mở .mscad</Button>
         <Button variant="primary" onClick={() => open(start({ name: "Thiết kế mới", parts: [] }))}>
@@ -131,7 +127,21 @@ export function ProjectList({ storeId }: { storeId: string | null }) {
         catch (e) { setError(e instanceof Error ? e.message : "Không đọc được tệp .mscad."); }
       }} />
     </header>
-    <LiveBuildToggle/>
+    {settingsOpen && <Dialog title="Cài đặt MSCAD" iconClose className={styles.settings}
+      close={()=>{setSettingsOpen(false);setSettingsError(false);}}>
+      <label className={styles.spaceMode}>SpaceSift
+        <select defaultValue={spaceMode()} onChange={e=>{
+          try { saveSpaceMode(e.target.value as SpaceMode); setSettingsError(false); }
+          catch { e.target.value=spaceMode(); setSettingsError(true); }
+        }}>
+          <option value="auto">Tự động khi vẽ từ ảnh</option>
+          <option value="manual">Thủ công · ghi “dùng SpaceSift”</option>
+          <option value="off">Tắt</option>
+        </select>
+      </label>
+      {settingsError && <p role="alert">Không lưu được chế độ SpaceSift.</p>}
+      <LiveBuildToggle/>
+    </Dialog>}
     {items.length > 0 && <><p>Bản vẽ trên máy này ({items.length})</p>
       <ul className={styles.cards}>{items.map(({path,name:saved,empty,thumb}) => {
         const result = found[path];

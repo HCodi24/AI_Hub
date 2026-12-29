@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
-import { AlertTriangle, BookOpen, ChevronRight, FileEdit, FileText, Info, ShieldCheck, ShieldX, Shrink, Wrench, type LucideProps } from "lucide-react";
+import { AlertTriangle, BookOpen, Box, ChevronRight, FileEdit, FileText, Info, ShieldCheck, ShieldX, Shrink, Wrench, type LucideProps } from "lucide-react";
+import type { CadTurn } from "../../preview/preview-file-store";
 import { ActivityIcon } from "@/components/icons/activity-icon";
 import { CommandIcon } from "@/components/icons/command-icon";
 import { PlugIcon } from "@/components/icons/plug-icon";
@@ -123,8 +124,19 @@ function ActivityEntry({ text, Icon, label, danger, command }: ActivityEntryData
   </details>;
 }
 
-/** `provider` stays accepted for compatibility; `running` shows the latest log beside the count while the reply streams; `groupCommands` folds runs of two or more command rows into one closed group. */
-export function ChatActivity({ logs, running, groupCommands = false }: { logs: string[]; provider?: string; running?: boolean; groupCommands?: boolean }) {
+export type CadActivity = { label:string; detail?:string; running?:boolean; failed?:boolean };
+
+export function describeCadActivity(turn:CadTurn|undefined, building:boolean, deleted:boolean):CadActivity|undefined {
+  if(deleted)return {label:"Đã xóa bản vẽ"};
+  if(building)return {label:turn?.looked?"Đang kiểm tra bản vẽ":"Đang dựng mô hình",running:true};
+  if(!turn)return;
+  if(turn.stopped)return {label:"Đã dừng",detail:turn.text};
+  if(turn.failed)return {label:"Chưa dựng được",detail:turn.text,failed:true};
+  if(turn.saved)return {label:"Đã vẽ và lưu",detail:turn.text};
+  return {label:turn.text?"Đã dựng mô hình":"Đã nhận lệnh vẽ",detail:turn.text};
+}
+
+export function ChatActivity({ logs, running, groupCommands = false, cad }: { logs: string[]; provider?: string; running?: boolean; groupCommands?: boolean; cad?:CadActivity }) {
   // Codex reports usage after every model call: show those lines as one entry (the last report, with the call count) that opens to all of them.
   const tokenLogs = logs.filter(text => TOKEN.test(text));
   const lastToken = logs.findLastIndex(text => TOKEN.test(text));
@@ -136,7 +148,12 @@ export function ChatActivity({ logs, running, groupCommands = false }: { logs: s
   });
   // A failed MCP start or tool call opens the list by itself so the failure is not hidden.
   const failed = logs.some(text => FAILURE.test(text));
-  const latest = running ? entries[entries.length - 1] : undefined;
+  // CAD runs after the assistant stream ends. Render one live row without changing provider logs.
+  if(cad)entries.unshift({
+    Icon:Box, label:<><strong>MSCAD</strong> · {cad.label}</>, text:cad.detail || "MSCAD · "+cad.label,
+    danger:!!cad.failed, ran:false, sourceIndex:-1,
+  });
+  const latest = cad ? entries[0] : running ? entries[entries.length - 1] : undefined;
   const skills = [...new Set(logs.flatMap(text => SKILL.exec(text)?.[1] ?? []))];
   const items: ActivityItem[] = [];
   if (groupCommands) {
@@ -156,12 +173,12 @@ export function ChatActivity({ logs, running, groupCommands = false }: { logs: s
   } else {
     for (const entry of entries) items.push({ kind: "entry", entry });
   }
-  return <details className={styles.activity} open={failed || undefined} data-running={running || undefined}>
+  return <details className={styles.activity} open={failed || undefined} data-running={running || cad?.running || undefined}>
     <summary className={styles.activitySummary}>
       <ActivityIcon size={20} aria-hidden="true" className={styles.activityLogo} />
       <span>{`${chatText.activity} (${entries.length})`}</span>
       {skills.length > 0 && <span className={styles.activityLabel}>· {chatText.usingSkill} <strong>{skills.join(", ")}</strong></span>}
-      {latest && <span className={styles.activityCurrent}>
+      {latest && <span className={styles.activityCurrent} role={cad?"status":undefined}>
         <span aria-hidden="true">·</span>
         <latest.Icon size={16} aria-hidden="true" data-danger={latest.danger} />
         <span className={styles.activityLabel}>{latest.label}</span>

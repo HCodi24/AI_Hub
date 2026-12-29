@@ -23,6 +23,17 @@ test("a reply opens the preview the first time only; after the user closes it, o
   assert.equal(view().url, "localhost:3000/b");
 });
 
+test("reopening Activity restores CAD results but never a running job",t=>{
+  const id=crypto.randomUUID(),token=crypto.randomUUID(),path=lib.cadDraftPath(id,token);
+  t.after(()=>lib.clearChatPreview(id));
+  const store=lib.previewStoreFor(id);
+  store.setState({cadBuild:{token}});
+  lib.recordCadTurn(id,token,{path,saved:true,text:"Đèn"});
+  const restored=load("preview/preview-file-store.ts",{zustand:require("zustand")}).previewStoreFor(id).getState();
+  assert.equal(restored.cadBuild,undefined);
+  assert.deepEqual(restored.turns[token],{path,saved:true,text:"Đèn"});
+});
+
 test("reopening an incomplete CAD proposal restores the draft without scheduling an AI replay", async t => {
   const session = {};
   const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad-session.ts"), "utf8");
@@ -169,6 +180,40 @@ test("gallery recovery respects revisions, drafts, newer geometry, undo and clos
     fetch.mock.restore();
     lib.previewStoreFor(null).getState().closeFile(path);
   }
+});
+
+test("MSCAD gallery keeps both preferences inside settings and restores the saved mode",t=>{
+  const hooks=paneHooks(),spacesift=require("../src/lib/cad/spacesift.ts");
+  t.after(()=>localStorage.removeItem("mscad-spacesift"));
+  const {ProjectList}=load("cad-editor/project-pane.tsx",{
+    react:hooks.react,"react/jsx-runtime":require("react/jsx-runtime"),
+    "./project-pane.module.css":{default:{}},"@/lib/cad/spacesift":spacesift,
+    "@/components/dialog/dialog":{Dialog:"dialog"},"./live-build":{LiveBuildToggle:"live-toggle"}
+  });
+  function find(type){
+    hooks.reset();
+    function visit(node){
+      if(Array.isArray(node))return node.map(visit).find(Boolean);
+      if(node?.props)return node.type===type?node:visit(node.props.children);
+    }
+    return visit(ProjectList({storeId:null}))?.props;
+  }
+  const open=()=>find("header").children.find(n=>n.props?.["aria-label"]==="Cài đặt MSCAD").props.onClick();
+  assert.equal(find("select"),undefined);
+  assert.equal(find("live-toggle"),undefined);
+  open();
+  assert.ok(find("live-toggle"));
+  assert.equal(find("select").defaultValue,"auto");
+  find("select").onChange({target:{value:"manual"}});
+  find("dialog").close();
+  assert.equal(find("dialog"),undefined);
+  open();
+  assert.equal(find("select").defaultValue,"manual");
+  t.mock.method(localStorage,"setItem",()=>{throw Error("full");});
+  const target={value:"off"};
+  find("select").onChange({target});
+  assert.equal(target.value,"manual");
+  assert.ok(find("dialog").children.some(n=>n?.props?.role==="alert"));
 });
 
 test("live build remembers the toggle",()=>{
@@ -423,6 +468,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       }
       const {op,revision}=body;
       if(op==="compile"){
+        if(!sends)assert.equal(view.getState().cadBuild?.token,token);
         if(photo && sends){
           assert.equal(revision,view.getState().files[0].sessionRevision);
           assert.equal(body.command.parts[0].id,part.id);
@@ -522,6 +568,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       hooks.states.length=0;
       renderPane();
       await hooks.states.find(value=>typeof value==="function")();
+      assert.equal(view.getState().cadBuild,undefined,scenario);
     }
     await start();
     if(photo){

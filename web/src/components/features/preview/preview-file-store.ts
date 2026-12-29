@@ -17,6 +17,8 @@ export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;loo
 
 type PreviewView = {
   turns: Record<string,CadTurn>;
+  /** Only the running job owns this marker. Never restore it from chat history. */
+  cadBuild?: {token:string};
   editingCadPath?: string;
   files: PreviewFile[];
   active: string | null;

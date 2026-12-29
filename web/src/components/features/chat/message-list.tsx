@@ -18,6 +18,7 @@ import { ChatMessage } from "./chat-message";
 import { chatStoreFor, failedTurnIndex, useChatStore } from "./chat-store";
 import { useCardStore } from "./card-store";
 import { TesterActivity } from "./activity/tester-activity";
+import { describeCadActivity } from "./activity/chat-activity";
 import { WebTestView } from "./web-test-view/web-test-view";
 import { DesktopGrantCard } from "./desktop-grant-card/desktop-grant-card";
 import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
@@ -74,7 +75,14 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     ? replayCad(raw.content) : undefined, [raw, streaming]);
   const token = useMemo(() => !streaming && raw?.role === "assistant" ? cadToken(raw.content) : undefined, [raw, streaming]);
   const turn = useStore(previewStoreFor(id), s => token ? s.turns[token] : undefined);
+  const building = useStore(previewStoreFor(id), s => !!token && s.cadBuild?.token === token);
+  const editing = useStore(previewStoreFor(id), s => streaming && !!s.editingCadPath);
   const deleted = token && cadDeleted(turn?.path ?? cadDraftPath(id, token));
+  const directCad = askedText.startsWith("Propose MutiS CAD commands only.") && askedText.includes("CAD_");
+  const followUp = directCad && cadRepairNote(askedText);
+  const cadActivity = drawing || editing || (streaming && directCad)
+    ? {label:followUp ? "Đang "+followUp : editing ? "Đang chuẩn bị chỉnh sửa" : "Đang chuẩn bị bản vẽ",running:true}
+    : describeCadActivity(turn,building,!!deleted) ?? (cad ? {label:"Đã nhận lệnh vẽ"} : undefined);
   function reopenCad() {
     if (!token) return;
     const own = cadDraftPath(id, token);
@@ -111,8 +119,9 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
     {repairing && <Spinner />}MutiS {repairing ? "đang" : "đã"} tự nhờ AI {repairNote}
   </p>;
   return message ? <ChatMessage onUndo={idle ? undo : undefined} onFix={idle ? text => void send(text) : undefined} message={message} chatId={id} streaming={streaming} latest={latest} status={status} taskBoardEnabled={taskBoardEnabled}
+    cadActivity={cadActivity}
     cadAction={deleted ? <p className={styles.cadBuilt}>Bản vẽ đã bị xóa.</p>
-      : drawing ? <p role="status" className={styles.cadRepair}><Spinner />Đang chuẩn bị mô hình 3D…</p>
+      : drawing ? <p role="status" className={styles.cadRepair}><Spinner />Đang chuẩn bị mô hình 3D với MSCAD…</p>
       : retryDrawing >= 0 ? <div>
         {!message.error && <p role="alert" className={styles.cadFailed}>Yêu cầu chưa được chuyển sang MSCAD.</p>}
         <Button size="sm" disabled={cardRunning} onClick={() => retryTurn(id, retryDrawing)}>Thử dựng lại</Button>
