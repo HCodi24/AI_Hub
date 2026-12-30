@@ -1,4 +1,17 @@
 target/
+# Local SpaceSift evidence and regenerated previews at the repository root
+/.spacesift-evidence/
+/bc-*.png
+/bc-*.json
+/ss-mask-*.png
+/ss-origin-*.png
+/ss-preview-*.png
+/ss-views.png
+/ss-occlusion.json
+/spacesift-b-*.png
+/spacesift-b-*.json
+/spacesift-preview.html
+/spacesift-worker-benchmark.json
 /.sdk/
 target*/
 *.log

@@ -3,9 +3,8 @@ import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
 import { cadTraceFrame, canRepair, reviewPictures, reviewProgram, measureGeometry, formatMeasurement, type RepairData } from "@/lib/cad/cad-program";
-import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, drawingPictures } from "@/lib/cad/ai-cad";
+import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { http } from "@/lib/http";
-import { spaceMode } from "@/lib/cad/spacesift";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
 import { LiveBuildToggle, useLiveBuild } from "./live-build";
@@ -13,7 +12,7 @@ import { ProjectStream } from "@/lib/cad/geometry-cache";
 import { buildProject, projectSchema, type History, type Part, type Solid } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
-import { cadAction, compileCad, coordinateCad, saveCadTrace } from "../preview/cad-session";
+import { cadAction, compileCad, coordinateCad, saveCadTrace, type OutlineRepair } from "../preview/cad-session";
 import { previewStoreFor, recordCadTurn, updateCadFile } from "../preview/preview-file-store";
 import styles from "./project-pane.module.css";
 
@@ -113,17 +112,15 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       return storeId!==null && chat.id===storeId && !chat.streaming;
     }
     // With a picture of the build attached the reply may have no command: the drawing is fine as it is.
-    async function ask(feedback:string,shot?:ChatAttachmentInput,repair?:RepairData){
+    async function ask(feedback:string,shot?:ChatAttachmentInput,repair?:RepairData|OutlineRepair){
       check();
       if(!chatReady())throw Error("Mở chat của dự án và đợi lượt hiện tại kết thúc.");
-      // A follow-up is judged against the same pictures the drawing was asked from.
-      const pictures=feedback?drawingPictures(useChatStore.getState().messages,previewStoreFor(storeId).getState().turns,path):[];
-      const attachments=[...pictures,...(shot?[shot]:[])];
+      const attachments=shot?[shot]:[];
       const token=crypto.randomUUID();
       replyToken=token;
-      const prompt=repair?cadRepairPrompt(repair,attempts,token):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
-      const mode=spaceMode();
-      const space=mode==="off" || (mode==="manual" && incoming?.space!=="manual")?undefined:incoming?.space;
+      const prompt=repair && "feedback" in repair
+        ? "Propose MutiS CAD commands only. No tools or file edits. Output CAD_"+token+" on its own line then one JSON object without fences.\n"+repair.feedback+"\nRequest: Repair CAD step "+attempts+" (OUTLINE)"
+        :repair?cadRepairPrompt(repair,attempts,token):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
       function cancelRequest(){
         const chat=useChatStore.getState();
         // Chat stop also clears queued messages. Switching tabs only discards the late answer.
@@ -131,7 +128,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       }
       signal.addEventListener("abort",cancelRequest,{once:true});
       try{
-        if(!(await send(prompt,true,attachments,space))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
+        if(!(await send(prompt,true,attachments,path))) throw Error("Không gửi được yêu cầu. Kiểm tra mô hình AI.");
       }finally{signal.removeEventListener("abort",cancelRequest);}
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
@@ -146,11 +143,14 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       const root=replyToken;
       const program=(command as {op?:unknown}|undefined)?.op==="program";
       if(allowRepair && program)recordCadTurn(storeId,root,{path,repairAttempts:0});
-      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,expectedPart:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,sessionFile,command,selected?.id);
+      const plan=incoming?.restored?{doc:incoming.restored.doc,part:{id:incoming.restored.focus},expected:undefined,expectedPart:undefined,summary:"Bản chờ trước đó"}:await compileCad(storeId,sessionFile,command,selected?.id,root,
+        allowRepair && program ? (issue,error)=>repair(issue,error,1) : undefined);
       // A photo correction cannot silently discard or replace the original measurement target.
       if(plan.expected && (!checkpoint || !target))target={size:plan.expected,part:plan.expectedPart};
       const expected=target?.size,expectedPart=target?.part;
-      async function repair(data:RepairData,attempt:number,error:Error & {fixedCut?:boolean},failures:number){
+      async function repair(data:RepairData|OutlineRepair,error:Error & {fixedCut?:boolean},failures:number){
+        check();
+        const attempt=attempts+1;
         if(!canRepair(command,error) || !chatReady())throw error;
         let decision;
         try{
@@ -195,7 +195,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
             setPreview({stream,done:stream.items.length});
             nextProgress=now+16;
           }
-        }).finally(()=>stream.finish());
+        },undefined,incoming?.restored?"check":"align").finally(()=>stream.finish());
         check();
         const {doc,items,issues}=result;
         cache.current=result.cache;
@@ -224,7 +224,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         }
         if(measurementError)throw measurementError;
         return {...result,measured};
-      },allowRepair && program?repair:undefined,check);
+      },allowRepair && program?(data,_attempt,error,failures)=>repair(data,error,failures):undefined,check);
       partial=undefined;
       return {doc,items,program,focus:plan.part.id,summary:[plan.summary,measured,...repairs].join(" · ")};
     }
@@ -241,19 +241,25 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       check();
     }
     // Retain the last successful build and its reply token if a correction fails.
-    async function look(built:Awaited<ReturnType<typeof review>>){
+    async function look(built:Awaited<ReturnType<typeof review>>,key:string){
       const drawn=replyToken;
+      const previousTarget=target;
       try{
         const data=await reviewShot(built.doc,built.items.map(x=>x.solid),signal);
         const upload=await http.request("/attachments",{method:"POST",body:JSON.stringify({chat_id:storeId,data}),signal});
         const {id,mime}=z.object({id:z.string(),mime:z.string()}).parse(await upload.json());
         const command=await ask(cadReviewFeedback(built.summary),{id,mime,name:"ban-ve.webp"});
-        if(command)return await review(command);
+        if(command){
+          const correction=await review(command);
+          await stage(correction,key);
+          return correction;
+        }
       }catch(e){
         if(signal.aborted || !current())throw e;
         partial=undefined;
         if(replyToken!==drawn)report("Giữ bản dựng gần nhất, chưa dùng được bản sửa sau khi xem ảnh: "+reason(e),true);
       }
+      target=previousTarget;
       replyToken=drawn;
     }
     try{
@@ -279,9 +285,8 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
           const progress="AI đang xem ảnh bản vẽ "+decision.attempt+"/"+decision.limit+"…";
           setStep(progress);
           markBuilding(key,progress);
-          const correction=await look(built);
+          const correction=await look(built,key);
           setStep(undefined);
-          if(correction)await stage(correction,key);
           return correction;
         });
         check();

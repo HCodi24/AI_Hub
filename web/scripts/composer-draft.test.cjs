@@ -251,7 +251,7 @@ test("retries only the latest failed turn in the same chat with its original att
     "../preview/preview-file-store": preview, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {cancelActiveCard:()=>false},
     "../preview/cad-session": { cadIntent: async (_id,_file,text) => ({
       action:text.includes("bản vẽ mới")?"new":text.endsWith("?")?"context":text.includes("phần tròn")?"edit":"chat",context:{pending:false}
-    }) }, "@/lib/cad/spacesift": { spaceRequest: noop },
+    }) }, "@/lib/cad/spacesift": { spaceMode: () => "off" },
     "@/lib/cad/mscad": { start: current => ({ current, past: [], future: [] }) },
     "@/lib/cad/ai-cad": aiCad, "@/lib/preview-selection": {splitPreviewSelectionText:text=>({text,selections:[]})}, "@/components/toast/toast": {},
     "./card-store": { useCardStore: { getState: () => ({ running: null }) } },

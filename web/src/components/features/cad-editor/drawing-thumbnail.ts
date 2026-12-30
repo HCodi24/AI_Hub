@@ -1,7 +1,6 @@
 import { chatApi } from "@/apis/chat.api";
 import { blankCadHistory, forgetCadDrawing } from "../preview/preview-file-store";
-import { cadToken, legacyProposal, replayCad } from "@/lib/cad/ai-cad";
-import { compileProgram } from "@/lib/cad/cad-program";
+import { cadToken, replayCad } from "@/lib/cad/ai-cad";
 import { GeometryCache, decodeParts } from "@/lib/cad/geometry-cache";
 import { ModelReader } from "@/lib/cad/load-model";
 import { buildProject, deserialize, historySchema, projectSchema, type Project, type Solid } from "@/lib/cad/mscad";
@@ -21,7 +20,7 @@ async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | 
     return;
   }
   if (!response.ok) throw Error("Không đọc được phiên CAD.");
-  const {pending,history:saved} = await response.json();
+  const {pending,history:saved,revision} = await response.json();
   if (pending) return projectSchema.parse(pending.doc);
   const session=historySchema.parse(saved);
   if (session.current.parts.length) return session.current;
@@ -29,9 +28,14 @@ async function drawingDoc(path: string, signal: AbortSignal): Promise<Project | 
   const reply = (await chatApi.get(chat, signal)).messages.find(m => m.role === "assistant" && cadToken(m.content) === token);
   const command = reply && replayCad(reply.content)?.command;
   if (!command || typeof command !== "object" || !("op" in command)) return;
-  return command.op === "program"
-    ? compileProgram(history.current, command, data => projectSchema.parse(data)).doc
-    : legacyProposal(history.current, undefined, command).doc;
+  const compiled=await fetch("/api/cad/session",{
+    method:"POST",headers:{"Content-Type":"application/json"},signal,
+    body:JSON.stringify({chat,project,revision,op:"compile",command}),
+  });
+  if(!compiled.ok)throw Error("Không thể khôi phục lệnh CAD.");
+  const result=await compiled.json();
+  if(result.error)throw Error(result.error);
+  return projectSchema.parse(result.doc);
 }
 
 async function appendPreview(viewer:import("@/lib/cad/model-viewer").ModelViewer, reader:ModelReader,

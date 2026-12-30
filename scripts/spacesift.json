@@ -1,6 +1,6 @@
 {
   "version": "0.2.0",
-  "exe": "2ae79f875d71775a92b251b691f866a8023bb979d3d4d1317dfbfcab4b4df033",
+  "exe": "1c0240cce62b834329769bffe0942c63a15dee82a7b79e8649c7a18d745acdfb",
   "dll": "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
   "model": "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d",
   "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_quantized.onnx"

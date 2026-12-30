@@ -75,6 +75,7 @@ mod tests {
         use axum::{extract::DefaultBodyLimit, routing::post, Router};
         let app = Router::new()
             .route("/api/cad/sketch/solve",post(super::super::solve_sketch))
+            .route("/api/cad/assembly",post(super::super::project_build::inspect))
             .route("/api/cad/collisions",post(super::super::project_build::collisions))
             .route("/api/cad/drawing",post(super::super::drawing::draw))
             .route("/api/cad/drawing/pdf",post(super::super::drawing::pdf))

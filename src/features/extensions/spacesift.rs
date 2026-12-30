@@ -61,10 +61,10 @@ fn receipt(dir: &Path) -> Result<Pins> {
 }
 pub fn card(path: &Path, s: Option<&McpServerConfig>) -> Result<Card> {
     let Slots { active, next } = slots(path, s)?;
-    let version = active
+    let installed = active
         .as_deref()
-        .and_then(|d| receipt(d).ok())
-        .map(|p| p.version);
+        .and_then(|d| receipt(d).ok());
+    let version = installed.as_ref().map(|p| p.version.clone());
     let mut actions = vec![];
     let mut add = |id, label, msg: &str| {
         actions.push(ActionView {
@@ -83,7 +83,7 @@ pub fn card(path: &Path, s: Option<&McpServerConfig>) -> Result<Card> {
             add("start", "Bật", "Bật SpaceSift trong MSCAD")
         }
         if active.is_some() {
-            if available && version.as_ref() != Some(&pins().version) {
+            if available && installed.as_ref() != Some(&pins()) {
                 update_version = Some(pins().version);
                 add("upgrade", "Cập nhật", "Cài gói đi kèm và giữ bản hiện tại")
             }

@@ -32,7 +32,7 @@ impl Provider for OpenAiCompatibleProvider {
             bail!("URL cơ sở chưa được cấu hình cho nhà cung cấp này");
         }
         let mut source_messages = request.messages.clone();
-        if super::api_images_with_limit(&mut source_messages) {
+        if super::api_images_with_limit(&mut source_messages)? {
             emit_text(
                 &events,
                 "log",
@@ -98,6 +98,7 @@ impl Provider for OpenAiCompatibleProvider {
             if !blind
                 && matches!(status.as_u16(), 400 | 415 | 422)
                 && images_rejected(&source_messages, &response_body)
+                && !super::images::cad_images(&source_messages)
                 && body["messages"].as_array_mut().is_some_and(|messages| strip_images(messages))
             {
                 blind = true;

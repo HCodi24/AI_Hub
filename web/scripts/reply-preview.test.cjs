@@ -133,6 +133,30 @@ test("clicking an unsaved gallery card restores the pictured model even with an 
   assert.deepEqual(calls,["open","change","open","change"]);
 });
 
+test("outline repair recompiles the original command with its original token and stops on refusal",async t=>{
+  const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":{projectSchema:{parse:v=>v}}});
+  const id=crypto.randomUUID(),token=crypto.randomUUID(),file={path:lib.cadDraftPath(id,token),sessionRevision:crypto.randomUUID()};
+  const command={op:"program"},patch={op:"outlineRepair",feature:5,stroke:1};
+  const calls=[];
+  t.mock.method(global,"fetch",async(_,init)=>{
+    const body=JSON.parse(init.body);
+    calls.push(body);
+    assert.equal(body.token,token);
+    assert.deepEqual(body.command,command);
+    return Response.json(body.outlinePatches ? {doc:{name:"fixed"},focus:token,changed:1}
+      : {error:"wrong edge",outlineRepair:{feedback:"check YZ",diagnostic:{code:"OUTLINE_1_0"}}});
+  });
+  const result=await session.compileCad(id,file,command,undefined,token,async issue=>{
+    assert.equal(issue.feedback,"check YZ");
+    return patch;
+  });
+  assert.equal(result.doc.name,"fixed");
+  assert.deepEqual(calls[1].outlinePatches,[patch]);
+  await assert.rejects(session.compileCad(id,file,command,undefined,token,async()=>{throw Error("unchanged")}),/unchanged/);
+  await assert.rejects(session.compileCad(id,file,command,undefined,token),/wrong edge/);
+  assert.equal(calls.length,4);
+});
+
 test("gallery recovery respects revisions, drafts, newer geometry, undo and closed tabs",async t=>{
   const cad=require("../src/lib/cad/mscad.ts");
   const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});

@@ -6,7 +6,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) fn api_images_with_limit(messages: &mut [ChatMessage]) -> bool {
+pub(super) fn cad_images(messages: &[ChatMessage]) -> bool {
+    message_with_new_images(messages).is_some_and(|m| {
+        // Provider rules and memory may precede the CAD protocol.
+        m.content.lines().any(crate::features::addons::cad::internal)
+    })
+}
+
+pub(crate) fn api_images_with_limit(messages: &mut [ChatMessage]) -> Result<bool> {
+    let protected = cad_images(messages);
     let mut total = messages
         .iter()
         .flat_map(|m| &m.attachments)
@@ -15,7 +23,8 @@ pub(crate) fn api_images_with_limit(messages: &mut [ChatMessage]) -> bool {
         .map(|m| m.len().div_ceil(3).saturating_mul(4))
         .sum::<u64>();
     let mut dropped = false;
-    for message in messages.iter_mut().filter(|m| m.role == "user") {
+    let removable = messages.len() - usize::from(protected);
+    for message in messages[..removable].iter_mut().filter(|m| m.role == "user") {
         if total < 15 * 1024 * 1024 {
             break;
         }
@@ -32,7 +41,9 @@ pub(crate) fn api_images_with_limit(messages: &mut [ChatMessage]) -> bool {
             dropped = true;
         }
     }
-    dropped
+    anyhow::ensure!(!protected || total < 15 * 1024 * 1024,
+        "Bộ ảnh CAD đạt giới hạn 15 MiB sau mã hóa. Hãy giảm dung lượng ảnh để gửi đủ các góc nhìn.");
+    Ok(dropped)
 }
 
 pub(crate) fn image_block(attachment: &crate::chat::ChatAttachment) -> Result<Value> {

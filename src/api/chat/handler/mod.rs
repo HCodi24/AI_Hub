@@ -35,6 +35,7 @@ pub(crate) async fn chat_handler(
     State(state): State<AppState>,
     Json(mut request): Json<ChatRequest>,
 ) -> ApiResult<Response> {
+    let submitted = request.messages.last().map_or(0, |m| m.attachments.len());
     let Resolved {
         mutis_level,
         existing,
@@ -59,6 +60,7 @@ pub(crate) async fn chat_handler(
         .as_deref()
         .and_then(|preamble| latest.strip_prefix(preamble)?.strip_prefix("\n\n"))
         .unwrap_or(latest);
+    let cad_turn = crate::features::addons::cad::internal(latest);
     let expanded_message =
         skills::expand_message(&state, user_content, &provider_config.kind, &request.model).await?;
 
@@ -90,6 +92,11 @@ pub(crate) async fn chat_handler(
         &checker_note,
     )
     .await?;
+    // A review may contain five originals plus one render. Only the submitted
+    // files belong in history, which has a five-file limit per turn.
+    let latest_message = request.messages.last_mut().expect("validated user message");
+    let restored = latest_message.attachments.len().saturating_sub(submitted);
+    let references: Vec<_> = latest_message.attachments.drain(..restored).collect();
     let (record, cancel, request_id) = save_and_register(
         &state,
         &request,
@@ -155,13 +162,35 @@ pub(crate) async fn chat_handler(
         write_scope: Vec::new(),
         checker_session_id: record.checker_session_id.clone(),
     };
+    // Old screenshots and photos of other tabs must not compete with the active drawing.
+    if cad_turn {
+        if let Some((_, history)) = provider_request.messages.split_last_mut() {
+            for message in history {
+                message.attachments.retain(|f| !f.is_image());
+            }
+        }
+    }
     if let Some(content) = expanded_message {
         if let Some(message) = provider_request.messages.last_mut() {
             message.content = content;
         }
     }
     if let Some(message) = provider_request.messages.last_mut() {
+        message.attachments.splice(..0, references);
+        if let Some((token, count, review)) = spacesift::photo_turn(message) {
+            let save = || -> anyhow::Result<()> {
+                let chat = uuid::Uuid::parse_str(&request.chat_id)?;
+                let dir = crate::core::paths::data_dir(&state.config_path)?
+                    .join("cad-sessions").join(chat.to_string());
+                std::fs::create_dir_all(&dir)?;
+                let suffix = if review { "review" } else { "photos" };
+                crate::core::fs::write_atomic(&dir.join(format!("{token}.{suffix}")), &[u8::try_from(count)?], true)?;
+                Ok(())
+            };
+            save().map_err(|_| crate::api::ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Không lưu được số ảnh gốc CAD"))?;
+        }
         spacesift::inject(&mut message.content, &space_prompt, &provider_request.mcp);
+        spacesift::guide_photos(message);
     }
     let docs_enabled = provider_request.mcp.iter().any(|server| server.name == crate::config::DOCS_SERVER);
     for message in &mut provider_request.messages {

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToolsFor } from "@/lib/agent-source";
-import { spaceRequest } from "@/lib/cad/spacesift";
+import { spaceMode } from "@/lib/cad/spacesift";
 import { parseChatQuestions } from "@/lib/chat-questions";
 import { parseDesktopGrant } from "./desktop-grant-card/parse-desktop-grant";
 import { playChatSound } from "@/lib/chat-sound";
@@ -13,7 +13,7 @@ import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
 import { cadAction, cadIntent } from "../preview/cad-session";
-import { drawBrief, cadPrompt, cadInspection, drawingPictures, referenceImages, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { drawBrief, cadPrompt, cadInspection, drawingTurns, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { notify } from "@/components/toast/toast";
@@ -48,7 +48,7 @@ export function useChat() {
   const loadRequest = useRef(0);
   const config = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => configApi.get(signal) });
   const chats = useQuery({ queryKey: ["chats"], queryFn: ({ signal }) => chatApi.list(signal) });
-  async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = [], followup?: "auto"|"manual") {
+  async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = [], followup?: string) {
     const state = useChatStore.getState();
     if (deleting.current || useCardStore.getState().running) return false;
     if(text.includes("Preview selection ") && !text.startsWith("Propose MutiS CAD commands only.")){
@@ -122,7 +122,7 @@ export function useChat() {
     return sendMessage(message.content, message.attachments, undefined, index, undefined, state.drawingBrief);
   }
 
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: "auto"|"manual", inspect?:string[]) {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: string, inspect?:string[]) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -182,21 +182,14 @@ export function useChat() {
         const leadSource = config.data?.providers.find(item => item.id === lead.provider_id);
         chatStoreFor(id)?.getState().event("status", { provider_kind: leadSource?.kind, model: (lead.model || leadSource?.models[0] || "").trim() });
       }
-      // A picture sent before the "which tool" answer is still the reference for a new drawing.
-      const reference=draw?referenceImages(current.messages.slice(0,-1)):[];
-      // A change asked in words alone: an API model has not seen the drawing's picture since then. CLI sessions keep it.
-      const pictures=session && !attachments.length
-        ? drawingPictures(current.messages.slice(0,-1),previewStoreFor(id).getState().turns,session.file.path) : [];
-      const earlier=source?.kind.endsWith("_cli")?[]:pictures;
-      const fromPicture=attachments.some(a=>a.mime.startsWith("image/")) || reference.length>0 ||
-        (pictures.length>0 && /(?:theo|so với|dựa vào|như) (?:hình|ảnh)|reference (?:image|photo)/i.test(text));
-      const space=followup??(draft?spaceRequest(text,fromPicture):undefined);
+      const path=followup??session?.file.path;
+      const turns=path?drawingTurns(previewStoreFor(id).getState().turns,path):undefined;
       await chatApi.send({ ...settings, effort: mutis ? "default" : settings.effort, file_tools: mutis || !settings.folder.trim() ? "none" : fileToolsFor(source, settings.permission), folder: settings.folder.trim(), model: settings.model.trim(),
-        chat_id: id, cad_space: space, earlier_image_ids: pictures.length && !earlier.length ? pictures.map(p=>p.id) : undefined,
+        chat_id: id, cad_mode: draft || followup ? spaceMode() : undefined, cad_turns: turns,
         messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
-            ? {...message,attachments:message.attachments?.length?message.attachments:earlier.length?earlier:reference,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
-              earlier.length?"earlier":attachments.length>0 || reference.length>0,session?.faceNote,session?.context,inspect)} : message)
+            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
+              attachments.some(a=>a.mime.startsWith("image/")),session?.faceNote,session?.context,inspect)} : message)
       }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
         if (refreshHistory) {
@@ -229,11 +222,11 @@ export function useChat() {
             if(file?.path!==session.file.path || file.sessionRevision!==session.file.sessionRevision)
               throw Error("Phiên CAD đã thay đổi. Vui lòng thử lại.");
             requested=ids;
-          }else if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc,space},session.selected?.id,session.faceNote);
+          }else if(command)continueCad(id,session.file,{request:text,command,token:draft.token,base:session.doc},session.selected?.id,session.faceNote);
         }else {
           if(!command || typeof command!=="object" || !("op" in command))throw Error("Lệnh CAD không hợp lệ.");
           if(command.op==="error")throw Error("message" in command && typeof command.message==="string" ? command.message : "AI chưa tạo được lệnh CAD.");
-          openCadDraft(id,draft.token,{request:draw??text,command,space},draft.project);
+          openCadDraft(id,draft.token,{request:draw??text,command},draft.project);
         }
       }
       chatStoreFor(id)?.getState().finish();

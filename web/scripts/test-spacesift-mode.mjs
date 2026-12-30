@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { spaceRequest } from "../src/lib/cad/spacesift.ts";
-
-for (const [text, image, mode, expected] of [
-  ["vẽ", true, "auto", "auto"],
-  ["sửa 900 mm", false, "auto", undefined],
-  ["vẽ", true, "manual", undefined],
-  ["dùng SpaceSift", true, "manual", "manual"],
-  ["sử dụng SpaceSift", true, "manual", "manual"],
-  ["dùng SpaceSift", true, "off", undefined],
-  ["không dùng SpaceSift", true, "auto", undefined],
-  ["không sử dụng SpaceSift", true, "auto", undefined],
-  ["SpaceSift là gì", true, "manual", undefined],
-]) assert.equal(spaceRequest(text, image, mode), expected, text);
-console.log("9 SpaceSift routing checks passed");
+import { spaceMode, saveSpaceMode } from "../src/lib/cad/spacesift.ts";
+const prefs = new Map();
+globalThis.localStorage = {getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)};
+assert.equal(spaceMode(),"auto");
+for(const mode of ["manual","off","auto"]){
+  saveSpaceMode(mode);
+  assert.equal(spaceMode(),mode);
+}

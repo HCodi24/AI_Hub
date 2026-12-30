@@ -78,6 +78,38 @@ async fn cad_session_api() {
     let empty = json!({"name":"QA","parts":[]});
     let open = json!({"op":"open","history":{"current":empty,"past":[],"future":[]}});
     let initial = call(open.clone()).await.unwrap();
+    {
+        let turn = Uuid::new_v4();
+        let path = root.join("cad-sessions").join(chat.to_string()).join(format!("{turn}.photos"));
+        std::fs::write(path, [2u8]).unwrap();
+        let view = json!({"outline":"side","hidden":[],"edges":[]});
+        let mut cmd = json!({"op":"program","parts":[{"name":"Box","shape":{"kind":"box","length":10,"width":10,"height":10}}]});
+        let compile = |command: Value, token: Uuid| call(json!({"op":"compile","revision":initial["revision"],"command":command,"token":token}));
+        assert!(compile(cmd.clone(), project).await.unwrap()["doc"].is_object());
+        assert!(compile(cmd.clone(), turn).await.unwrap()["error"].as_str().is_some_and(|e|e.contains("construction.views")));
+        cmd["construction"] = json!({"body":"Box","integral":[],"separate":[],"uncertain":[],"sequence":["Build"]});
+        for n in [0, 1, 3, 2] {
+            cmd["construction"]["views"] = json!(vec![view.clone(); n]);
+            let result = compile(cmd.clone(), turn).await.unwrap();
+            assert_eq!(result["doc"].is_object(), n == 2, "{result}");
+        }
+    }
+    #[cfg(feature = "native-step")]
+    {
+        let qa = Uuid::new_v4();
+        let mut start = open.clone();
+        start["project"] = json!(qa);
+        let rev = call(start.clone()).await.unwrap()["revision"].clone();
+        let cube = |id: Uuid, x: i32| json!({"id":id,"name":"Cube","folder":"","color":"#123456",
+            "shape":{"kind":"box","length":10,"width":10,"height":10},"xyz":[x,0,0],"yaw":0});
+        let doc = json!({"name":"QA","parts":[cube(part,0),cube(Uuid::new_v4(),30)]});
+        let draft = call(json!({"op":"stage","project":qa,"revision":rev,"proposal":{
+            "doc":doc,"token":token,"focus":part,"request":"test"}})).await.unwrap();
+        // An untrusted caller can omit 'incomplete'. Apply must still reject the loose solid.
+        assert_eq!(call(json!({"op":"apply","project":qa,"revision":draft["revision"],"token":token})).await,
+            Err(StatusCode::UNPROCESSABLE_ENTITY));
+        assert_eq!(call(start).await.unwrap(),draft);
+    }
     // Independent project: reservations persist without editing the drawing revision.
     {
         let qa = Uuid::new_v4();
@@ -98,6 +130,12 @@ async fn cad_session_api() {
         let repeated = Uuid::new_v4();
         call(event(repeated,repair(1,1,2.))).await.unwrap();
         assert_eq!(call(event(repeated,repair(2,1,2.))).await.unwrap()["reason"],"unchanged");
+        let cut_token = Uuid::new_v4();
+        for n in 1..=3 {
+            let mut cut = repair(n,1,0.16);
+            cut["diagnostic"]["code"] = json!("CUT_NO_EFFECT");
+            assert_eq!(call(event(cut_token,cut)).await.unwrap()["action"],if n==3 {"stop"}else{"repair"});
+        }
         let stopped = Uuid::new_v4();
         call(event(stopped,json!({"kind":"stop"}))).await.unwrap();
         assert_eq!(call(event(stopped,repair(1,1,1.))).await.unwrap()["reason"],"cancelled");
@@ -109,15 +147,24 @@ async fn cad_session_api() {
         let picture=|n| event(photo,json!({"kind":"picture","attempt":n}));
         assert_eq!(call(picture(1)).await,Err(STALE));
         let staged=call(json!({"op":"stage","project":qa,"revision":rev,"proposal":{
-            "token":photo,"focus":part,"request":"QA","doc":{"name":"QA","parts":[{
+            "token":photo,"focus":part,"request":"QA","expected":[10,10,5],"doc":{"name":"QA","parts":[{
             "id":part,"name":"Plate","xyz":[0,0,0],"folder":"","color":"#123456","yaw":0,
             "shape":{"kind":"box","length":10,"width":10,"height":5}}]}}})).await.unwrap();
-        for n in 1..=3 {
+        for n in 1..=4 {
             let mut e=picture(n);
             e["revision"]=staged["revision"].clone();
             let decision=call(e).await.unwrap();
-            assert_eq!(decision["action"],if n==3 {"stop"}else{"picture"});
-            assert_eq!(decision["limit"],2);
+            assert_eq!(decision["action"],if n==4 {"stop"}else{"picture"});
+            assert_eq!(decision["limit"],3);
+            if n == 1 && cfg!(feature="native-step") {
+                let mut worse = staged["pending"].clone();
+                // Still within 1% tolerance, but worse than the staged plate.
+                worse["doc"]["parts"][0]["shape"]["length"] = json!(10.08);
+                worse["expected"] = json!([10.08,10,5]);
+                assert_eq!(call(json!({"op":"stage","project":qa,"revision":staged["revision"],
+                    "run":photo,"proposal":worse})).await, Err(BAD));
+                assert_eq!(call(start.clone()).await.unwrap()["pending"],staged["pending"]);
+            }
         }
         let mut cancel=event(photo,json!({"kind":"stop"}));
         cancel["revision"]=staged["revision"].clone();
@@ -187,6 +234,23 @@ async fn cad_session_api() {
     let edit=call(json!({"op":"compile","revision":select["revision"],"command":{"op":"edit","dimensions":{"height":12}}})).await.unwrap();
     assert_eq!(edit["doc"]["parts"][0]["shape"]["height"], 12);
     assert_eq!(edit["focus"], part.to_string());
+    {
+        let turn = Uuid::new_v4();
+        let file = root.join("cad-sessions").join(chat.to_string()).join(format!("{turn}.review"));
+        std::fs::write(file, [2u8]).unwrap();
+        let review = |evidence: Value| call(json!({"op":"compile","revision":select["revision"],"token":turn,
+            "command":{"op":"edit","dimensions":{"height":12},"photoReview":evidence}}));
+        assert!(review(Value::Null).await.unwrap()["error"].is_string());
+        assert_eq!(review(json!("detail")).await.unwrap(), edit);
+        #[cfg(feature="native-step")]
+        {
+            // Changing only the height of a box cannot fix its normalized front slope.
+            let flat = review(json!({"photo":1,"part":part,"plane":"YZ","side":"min",
+                "samples":[[0.1,0.02],[0.5,0.1],[0.9,0.18]]})).await.unwrap();
+            assert!(flat["error"].as_str().is_some_and(|s|s.contains("Sai lệch trung bình")), "{flat}");
+            assert!(flat.get("doc").is_none());
+        }
+    }
     assert_eq!(call(open.clone()).await.unwrap(), select);
     for text in ["chỉnh sửa cụm này", "đổi màu nút lưu", "cho tôi cách khác", "hôm nay thứ mấy?"] {
         let reply = call(json!({"op":"intent","revision":select["revision"],"text":text,"face":false})).await.unwrap();
@@ -506,6 +570,32 @@ fn rounded_plane_normals_become_unit_vectors() {
     for normal in [json!([0, 0, 0]), json!([1, 0]), json!(["x", 0, 1]), Value::Null] {
         assert!(compiler::compile(&empty, &cut(normal), None).is_err());
     }
+}
+
+#[tokio::test]
+async fn ai_display_names_preserve_sketch_links() {
+    let empty = json!({"name":"QA","parts":[]});
+    let mut sketches: Vec<_> = (0..9).map(|i|json!({"key":format!("s{i}"),
+        "strokes":[{"kind":"rect","a":[0,0],"b":[10,20]}]})).collect();
+    sketches[0]["name"]=json!("Đáy hộp");
+    sketches[1]["name"]=json!("   ");
+    sketches[2]["name"]=json!(123);
+    sketches[3]["name"]=json!("📐".repeat(42));
+    sketches[8]["name"]=json!("Khe: trái/phải");
+    let plan=compiler::compile(&empty,&json!({"op":"program","sketches":sketches,
+        "parts":[{"name":"Hộp: xanh","features":[{"kind":"extrude","value":5,"sketch":"s8"}]}]}),None).unwrap();
+    let doc=&plan["doc"];
+    let s=&doc["sketches"];
+    assert_eq!(s[8]["name"],"Khe- trái-phải");
+    assert_eq!(s[0]["name"],"Đáy hộp");
+    assert_eq!(s[1]["name"],"Sketch 2");
+    assert_eq!(s[2]["name"],"Sketch 3");
+    assert_eq!(s[3]["name"].as_str().unwrap().encode_utf16().count(),80);
+    assert_eq!(doc["parts"][0]["name"],"Hộp- xanh");
+    assert_eq!(doc["parts"][0]["features"][0]["sketch"],s[8]["id"]);
+    assert_eq!(s[8]["strokes"][0]["b"],json!([10,20]));
+    #[cfg(feature="native-step")]
+    super::super::project_build::verify(&json!({"doc":doc,"expected":[10,20,5]})).await.unwrap();
 }
 
 #[test]

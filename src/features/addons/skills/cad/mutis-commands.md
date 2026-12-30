@@ -1,6 +1,6 @@
 ---
 id: mutis-commands
-version: 3
+version: 5
 when: always
 ---
 
@@ -15,6 +15,10 @@ Create a solid or modify a feature chain.
 ## Design rules
 
 - Use plate for simple XY plates, edit for the selected part and program for multiple parts, sketches or dependencies.
+- Use name on parts and sketches. An optional top-level program name titles a new project only. Omit name in construction, views, edges, expect and rod. Describe each view in outline and use part names in construction.body and separate.
+- Before a new assembly list construction.fits for every separate part. Create each receiving cut on its host before placing the insert. Reuse centre and radius parameters. Never substitute surface contact for a bore or window. A door needs its access opening and any separate hinge bores, a pin or screw needs a matching bore, a latch needs a slot.
+- Automatic verification currently covers one circle or rectangle per XY cut on an unmounted, unrotated host. For through cuts start the host with extrude and use support "through". Use a plain vertical cylinder for a pin and positive clearance for a hinge. For opening, depth is the required host thickness and the cover must span the rectangular cut. UNVERIFIED_FIT means manual verification is needed. Preserve the intended orientation and fit type even when verification is unavailable.
+- Example fits entry {"part":"Pin","host":"Body","kind":"hinge","feature":3,"depth":5,"clearance":0.2,"angle":90}. Use part names before repeat. feature is the one-based final host cut, including generated features. depth is minimum engagement in mm. clearance is minimum radial gap for round fits or minimum separation for slots. Use through for a through pin, clearance for a recessed round insert, hinge with signed travel in degrees, slot for a tab, opening for a cover over a cut. For a plain seat only use {"part":"Foot","host":"Body","kind":"contact"}. State assumed tolerances.
 - Shapes: box, cylinder, cone, sphere.
 - Start custom solids with a closed sketch for extrude or revolve, two profiles for loft, or profile and path for sweep.
 - Then cut, fuse, common, shell, fillet, chamfer, mirror or pattern.

@@ -9,6 +9,11 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+mod assembly;
+pub(super) mod silhouette;
+#[cfg(all(test,feature="native-step"))]
+mod replay;
+pub(crate) use assembly::inspect;
 
 #[derive(Deserialize)]
 pub(crate) struct Input {
@@ -146,7 +151,7 @@ pub(crate) async fn collisions(Json(input):Json<Input>)->Result<Json<Value>,Stat
     Ok(Json(Value::Array(hits)))
 }
 
-pub(super) async fn verify(proposal: &Value) -> Result<(),StatusCode> {
+pub(super) async fn verify(proposal: &Value) -> Result<f64,StatusCode> {
     let bad = StatusCode::UNPROCESSABLE_ENTITY;
     let doc = &proposal["doc"];
     let parts = doc["parts"].as_array().ok_or(bad)?;
@@ -155,6 +160,9 @@ pub(super) async fn verify(proposal: &Value) -> Result<(),StatusCode> {
         bindings: list(&doc["bindings"]).to_vec(),
         cached: vec![], repair: false, only: None,
     };
+    if parts.len()>1 && !assembly::check(&input,false).await?["issues"].as_array().ok_or(bad)?.is_empty(){
+        return Err(bad)
+    }
     let mut measured = Vec::new();
     for (i,p) in parts.iter().enumerate() {
         let request = serde_json::from_value(input.request(i).map_err(|_|bad)?).map_err(|_|bad)?;
@@ -164,7 +172,7 @@ pub(super) async fn verify(proposal: &Value) -> Result<(),StatusCode> {
     let data = json!({"parts":measured,"expected":proposal["expected"],"expectedPart":proposal["expectedPart"]});
     let result = super::dimensions::check(Json(serde_json::from_value(data).map_err(|_|bad)?)).await?;
     if result.0["status"] != "built" { return Err(bad); }
-    Ok(())
+    result.0["deviation"].as_f64().ok_or(bad)
 }
 async fn run(request: Value) -> Result<Solid, Value> {
     let req = serde_json::from_value(request).map_err(|_| json!({"code":"INVALID_REQUEST"}))?;
@@ -185,6 +193,24 @@ async fn run(request: Value) -> Result<Solid, Value> {
     })
 }
 
+// With a missing body, separation can be intentional. Only report proven
+// intersections between the remaining parts, never move them during diagnosis.
+async fn partial_positions(input: &Input, failed: usize) -> Option<Value> {
+    let indices: Vec<_> = (0..input.parts.len()).filter(|&j| j != failed).collect();
+    if indices.len() < 2 { return None; }
+    let programs = indices.iter().map(|&j| {
+        serde_json::from_value(input.request(j).ok()?).ok()
+    }).collect::<Option<Vec<_>>>()?;
+    let (bounds, links, ..) = native_step::contacts(programs,vec![]).await.ok()?;
+    let positions: Vec<_> = indices.iter().enumerate().map(|(k,&j)| {
+        let overlaps: Vec<_> = indices.iter().enumerate()
+            .filter(|(l,_)| links[k*indices.len()+l] == 2)
+            .map(|(_, &l)| &input.parts[l]["id"]).collect();
+        json!({"id":input.parts[j]["id"],"bounds":bounds[k],"overlaps":overlaps})
+    }).collect();
+    Some(json!(positions))
+}
+
 async fn build_part(input: &Input, i: usize) -> Result<Solid, Value> {
     let mut request = input.request(i)?;
     let mut error = match run(request.clone()).await {
@@ -193,6 +219,11 @@ async fn build_part(input: &Input, i: usize) -> Result<Solid, Value> {
     };
     let p = &input.parts[i];
     let step = error["step"].as_u64().unwrap_or_default() as usize;
+    if input.repair && input.only.is_none() && error["code"] == "CUT_NO_EFFECT" {
+        if let Some(positions) = partial_positions(input,i).await {
+            error["partialPositions"] = positions;
+        }
+    }
     if error["code"] == "INVALID_SUPPORT" && input.side_cut(p, step) == Some(true) {
         error["fixedCut"] = json!(true);
     }

@@ -185,7 +185,8 @@ impl Provider for DeepSeekAgentProvider {
                 Ok(Reply::Done(value)) => value,
                 Ok(Reply::Refused(status, text)) => {
                     // A model without vision rejects the whole request: go on without the pictures instead of failing the task.
-                    if !blind && matches!(status.as_u16(), 400 | 415 | 422) && vision::strip_images(&mut messages) {
+                    if !blind && matches!(status.as_u16(), 400 | 415 | 422)
+                        && !super::images::cad_images(&request.messages) && vision::strip_images(&mut messages) {
                         blind = true;
                         emit_text(&events, "log", format!("API từ chối yêu cầu có ảnh (HTTP {status}): gửi lại không kèm ảnh")).await?;
                         continue;

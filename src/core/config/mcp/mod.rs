@@ -27,7 +27,7 @@ pub const MAX_MCP_SERVERS: usize = 20;
 /// The document reader every role gets: it only reads, so it is safe for a checker or a read-only source.
 pub const DOCS_SERVER: &str = "docsift";
 pub const SPACE_SERVER: &str = "spacesift";
-pub const SPACE_TOOLS: [&str; 3] = ["analyze_image", "inspect_region", "compare_regions"];
+pub const SPACE_TOOLS: [&str; 4] = ["analyze_image", "inspect_region", "compare_regions", "reconstruct_views"];
 
 /// Opt-in local Rust checkout. Never replace a saved command or a disabled entry.
 pub(crate) fn register_spacesift(servers: &mut Vec<McpServerConfig>, root: &std::path::Path) {

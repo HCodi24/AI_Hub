@@ -9,6 +9,9 @@ use std::{fs, path::PathBuf};
 use uuid::Uuid;
 
 mod local;
+mod originals;
+#[cfg(feature = "native-step")]
+mod benchmark;
 
 #[test]
 fn spacesift_cad_instructions_only_change_the_granted_protocol() {
@@ -28,10 +31,13 @@ fn spacesift_cad_instructions_only_change_the_granted_protocol() {
         assert!(!text.lines().next().unwrap().contains("not run tools"));
         assert!(text.contains("not edit files") && text.contains("CAD_abc"));
         assert!(text.contains("Study the original first") && text.contains("curves"));
+        assert!(text.contains("SpaceSift is optional") && !text.contains("call reconstruct_views once"));
         for name in crate::config::SPACE_TOOLS {
             assert!(text.contains(name));
         }
         assert!(text.contains("four-view render") && text.contains("image_id=abc"));
+        assert!(text.contains("Missing points do not prove a hole"));
+        assert!(text.contains("10x10") && text.contains("original RGB"));
         assert!(text.ends_with(&format!("{data}{REVIEW}")));
     }
 }
@@ -71,6 +77,34 @@ fn request(chat: &str, messages: Vec<Value>) -> ChatRequest {
         "permission":"read","messages":messages,"cad_space":"manual"
     }))
     .unwrap()
+}
+
+#[test]
+fn photo_outline_guidance_only_for_originals() {
+    let mut msg: ChatMessage = serde_json::from_value(message(&["a","b"])).unwrap();
+    guide_photos(&mut msg);
+    assert!(msg.content.contains("construction.views"));
+    for suffix in [REVIEW, "\nRequest: Repair CAD step 2"] {
+        msg.content = format!("Propose MutiS CAD commands only. Draw{suffix}");
+        guide_photos(&mut msg);
+        assert!(!msg.content.contains("construction.views"));
+    }
+}
+
+#[test]
+fn five_distinct_grants_survive_review_and_resume() {
+    let mut msg = message(&["a","a","b","c","d","e","extra","render"]);
+    msg["content"] = json!(format!("Propose MutiS CAD commands only. Draw{REVIEW}"));
+    let mut req = request(&id(), vec![msg]);
+    for kind in ["anthropic","codex_cli"] {
+        let mut servers=vec![server()];
+        assert!(scope(&mut servers,&req,kind).contains("a, b, c, d, e"));
+        assert_eq!(servers[0].args.iter().filter(|s|*s=="--image").count(),5);
+        assert!(servers[0].args.ends_with(&["--review".into(),"forged.jpg".into()]));
+    }
+    req.messages.push(serde_json::from_value(message(&[])).unwrap());
+    req.earlier_image_ids=["missing","render","e","e","d","c","b","a"].map(String::from).to_vec();
+    assert!(scope(&mut vec![server()],&req,"codex_cli").contains("e, d, c, b, a"));
 }
 
 #[test]

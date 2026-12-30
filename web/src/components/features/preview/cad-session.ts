@@ -2,7 +2,7 @@ import {historySchema,projectSchema,type Project} from "@/lib/cad/mscad";
 import {blankCadHistory,forgetCadDrawing,previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
 
 type Action =
-  | {op:"compile";command:unknown;selected?:string}
+  | {op:"compile";command:unknown;outlinePatches?:unknown[];token?:string;selected?:string}
   | {op:"open"}
   | {op:"select";selected?:string;face?:string}
   | {op:"stage";proposal:CadReview;run?:string}
@@ -56,9 +56,16 @@ export async function cadIntent(id:string,file:PreviewFile,text:string,face:bool
   return request(id,file,{op:"intent",text,face});
 }
 
-export async function compileCad(id:string|null,file:PreviewFile|undefined,command:unknown,selected?:string){
+export type OutlineRepair={feedback:string;diagnostic:unknown};
+export async function compileCad(id:string|null,file:PreviewFile|undefined,command:unknown,selected?:string,token?:string,
+  repair?:(issue:OutlineRepair,error:Error)=>Promise<unknown>){
   if(!file?.sessionRevision)throw Error("Phiên CAD chưa sẵn sàng.",{cause:"service"});
-  const data=await request(id,file,{op:"compile",command,selected});
+  const outlinePatches:unknown[]=[];
+  let data=await request(id,file,{op:"compile",command,selected,token});
+  while(data.error && data.outlineRepair && repair){
+    outlinePatches.push(await repair(data.outlineRepair,Error(data.error)));
+    data=await request(id,file,{op:"compile",command,selected,token,outlinePatches});
+  }
   if(data.error)throw Error(data.error);
   return {doc:projectSchema.parse(data.doc),part:{id:String(data.focus)},expected:data.expected??undefined,expectedPart:data.expectedPart??undefined,
     summary:data.changed+" chi tiết thay đổi"};

@@ -287,10 +287,10 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     async function build() {
       thumbnail.current = null;
       setError("");
-      const result=await buildProject(doc,job.signal,cache.current,false,item=>stream.append(item));
+      const result=await buildProject(doc,job.signal,cache.current,false,item=>stream.append(item),undefined,pending?"check":undefined);
       job.signal.throwIfAborted();
       const failure=result.issues.find(i=>i.status==="failed" && i.error.diagnostic?.step)??result.issues.find(i=>i.status==="failed");
-      if(failure){
+      if(failure && !failure.assembly){
         stream.fallback=await previewBeforeFailure(doc,failure,job.signal,cache.current);
         job.signal.throwIfAborted();
         if(!stream.fallback && pending && lastGood.current?.doc===savedDoc){
@@ -548,6 +548,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       <div className={styles.row}>
         <strong role="status">Bản nháp · {built?.doc===doc?`Đã dựng ${built.items.length}/${doc.parts.length} chi tiết`:"Đang dựng…"}
           {mismatch && " · Chưa đạt kích thước"}
+          {issues.some(i=>i.assembly) && " · Chưa đạt lắp ráp"}
         </strong>
         {issues.length>0 && <Button size="sm" onClick={()=>rebuild(n=>n+1)}>Thử lại</Button>}
         {fixedCut && <Button size="sm" title="Giữ nguyên Sketch và chiều sâu, bỏ liên kết mặt cuối trong bản nháp"

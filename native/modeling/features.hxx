@@ -41,6 +41,7 @@ namespace {
 // Mirrors Rust's FailureLocation. One-based indices, zero means unknown.
 struct FailureLocation {
     size_t step=0, sketch=0, stroke=0, contour=0, other=0;
+    double gap=0;
 };
 struct BuildFailure : FailureLocation {
     const char* code="UNKNOWN";
@@ -53,6 +54,7 @@ struct Profile {
     gp_Ax2 axes;
     TopoDS_Wire wire; // The first contour: the whole of a path or a loft section.
     std::vector<TopoDS_Wire> loops;
+    std::vector<size_t> starts;
     Profile(const double*& p,const double* end,BuildFailure& failure) {
         if (end-p<7) throw std::invalid_argument("plane");
         gp_Dir n(p[3],p[4],p[5]);
@@ -92,6 +94,7 @@ struct Profile {
             add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(a,m,b).Value()).Edge());
         };
         for(int k=0;k<count;k++,p+=8) {
+            if(!w) starts.push_back(k+1);
             failure.stroke=k+1;
             failure.contour=loops.size()+1;
             const auto a=pt(p[1],p[2]), b=pt(p[3],p[4]);
@@ -141,7 +144,7 @@ struct Profile {
         failure.contour=0;
     }
     // A contour inside another is a hole in it; contours apart from each other are separate faces.
-    TopoDS_Shape face(BuildFailure& failure) const {
+    TopoDS_Shape face(BuildFailure& failure, std::vector<size_t>* regions=nullptr) const {
         const size_t n=loops.size();
         std::vector<Bnd_Box> boxes(n);
         std::vector<TopoDS_Face> disks(n);
@@ -156,7 +159,10 @@ struct Profile {
                     throw ProfileError{"SELF_INTERSECTION"};
                 throw ProfileError{"INVALID_FACE"};
             }
-            if(n==1) return disks[i];
+            if(n==1) {
+                if(regions) regions->push_back(i);
+                return disks[i];
+            }
             BRepBndLib::Add(loops[i],boxes[i]);
             for(size_t j=0;j<i;j++)
                 if(!boxes[i].IsOut(boxes[j]) && BRepExtrema_DistShapeShape(loops[i],loops[j]).Value()<1e-6) {
@@ -183,6 +189,7 @@ struct Profile {
         BRep_Builder builder;
         builder.MakeCompound(all);
         for(const auto& o:outlines) {
+            if(regions) regions->push_back(o.first);
             failure.contour=o.first+1;
             TopoDS_Face f=disks[o.first];
             if(!o.second.empty()) {
@@ -209,27 +216,40 @@ double volume(const TopoDS_Shape& s) {
 
 // A cut may use several regions. Check each against the actual bodies so a
 // successful cut cannot mask another one in the gap between two solids.
-static bool reachesMaterial(const TopoDS_Shape& shape,const TopoDS_Shape& tool) {
+static bool reachesMaterial(const TopoDS_Shape& shape,const TopoDS_Shape& tool,
+                            const Profile& profile,const std::vector<size_t>& regions,BuildFailure& failure) {
     std::vector<std::pair<TopoDS_Shape,Bnd_Box>> bodies;
     for(TopExp_Explorer it(shape,TopAbs_SOLID);it.More();it.Next()) {
         Bnd_Box bounds;
         BRepBndLib::Add(it.Current(),bounds);
         bodies.emplace_back(it.Current(),bounds);
     }
-    for(TopExp_Explorer it(tool,TopAbs_SOLID);it.More();it.Next()) {
+    size_t index=0;
+    for(TopExp_Explorer it(tool,TopAbs_SOLID);it.More();it.Next(),++index) {
         Bnd_Box region;
         BRepBndLib::Add(it.Current(),region);
         bool possible=false;
+        double gap=Precision::Infinite();
         for(const auto& [body,bounds]:bodies) {
-            if(bounds.IsOut(region)) continue;
+            if(bounds.Distance(region)>=gap) continue;
             BRepExtrema_DistShapeShape distance(body,it.Current());
             // Leave ambiguous contacts to the boolean operation and volume check.
             if(!distance.IsDone() || distance.InnerSolution() || distance.Value()<=Precision::Confusion()) {
                 possible=true;
                 break;
             }
+            gap=std::min(gap,distance.Value());
         }
-        if(!possible) return false;
+        if(!possible) {
+            if(index<regions.size()) {
+                // The prism traverses faces in descending area, not sketch order.
+                const auto loop=regions[index];
+                failure.contour=loop+1;
+                failure.stroke=profile.starts.at(loop);
+            }
+            if(gap<Precision::Infinite()) failure.gap=gap;
+            return false;
+        }
     }
     return true;
 }
@@ -248,7 +268,8 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
         if(op<=7) {
             failure.sketch=1;
             Profile a(p,end,failure);
-            auto face=a.face(failure);
+            std::vector<size_t> regions;
+            auto face=a.face(failure,op==2 ? &regions : nullptr);
             failure.contour=0;
             if(op<=4) {
                 failure.code="EXTRUDE_FAILED";
@@ -259,7 +280,7 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 failure.code="UNKNOWN";
                 if(op==1) shape=tool;
                 if(op==2) {
-                    if(!reachesMaterial(shape,tool)) return failure.fail("CUT_NO_EFFECT");
+                    if(!reachesMaterial(shape,tool,a,regions,failure)) return failure.fail("CUT_NO_EFFECT");
                     const double before=volume(shape);
                     shape=BRepAlgoAPI_Cut(shape,tool).Shape();
                     if(shape.IsNull()) return failure.fail("INVALID_SOLID");

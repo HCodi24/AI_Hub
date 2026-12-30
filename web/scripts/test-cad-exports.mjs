@@ -1,9 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {prepareStep} from "../src/lib/cad/merge-step.ts";
-import {buildSolid,previewBeforeFailure} from "../src/lib/cad/mscad.ts";
+import {buildSolid,previewBeforeFailure,buildProject} from "../src/lib/cad/mscad.ts";
+import {repairScope,reviewProgram} from "../src/lib/cad/cad-program.ts";
 import {projections,pageFor,dxf} from "./drawing-reference.ts";
 const base=process.env.MUTIS_CAD_TEST_URL;
+test("OCCT checks the assembly after automatic and scoped AI mounts",{skip:!base},async t=>{
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));
+  const make=(name,x,z,shape={kind:"cylinder",radius:5,height:10})=>({
+    id:crypto.randomUUID(),name,xyz:[x,20,z],shape,yaw:0,folder:"",color:"#112233"
+  });
+  const body={...make("Base",0,0,{kind:"box",length:100,width:50,height:5}),xyz:[0,0,0]};
+  const a=make("Ống thoát",20,5),b=make("Ống tràn",70,5),grid=make("Lưới lọc",0,15);
+  const build=doc=>buildProject(doc,AbortSignal.timeout(20000),new Map(),false,undefined,undefined,"align");
+  const single=await build({name:"Box",parts:[body,a,grid]});
+  assert.deepEqual(single.issues,[]);
+  assert.equal(single.doc.parts[2].mount.parent,a.id);
+  assert.equal(grid.mount,undefined);
+  const doc={name:"Box",parts:[body,a,b,grid]};
+  const draft=await build(doc);
+  assert.equal(draft.items.length,4);
+  assert.equal(draft.issues[0].assembly.code,"UNSEATED_FILTER");
+  const scope=repairScope(draft.doc,draft.issues[0]);
+  const patch={op:"repair",partId:grid.id,step:1,mount:single.doc.parts[2].mount};
+  assert.throws(()=>scope.apply({...patch,feature:{value:3}}));
+  assert.throws(()=>scope.apply({...patch,mount:{...patch.mount,parent:body.id}}));
+  const wrong=await build(scope.apply({...patch,mount:{...patch.mount,offset:[0,0,20]}}));
+  assert.equal(wrong.issues.length,1);
+  let calls=0;
+  const result=await reviewProgram(doc,build,async data=>{
+    assert.equal(++calls,1);
+    assert.equal(data.assembly.targets.length,2);
+    return patch;
+  },()=>{});
+  assert.equal(calls,1);
+  assert.deepEqual(result.issues,[]);
+});
 async function post(path,data,status=200){
   const binary=data instanceof Blob;
   const r=await fetch(new URL("/api/"+path,base),{method:"POST",headers:{"Content-Type":binary?"application/octet-stream":"application/json"},

@@ -72,6 +72,7 @@ test("MSCAD remains visible in collapsed Activity after streaming and adds one r
     [{...turn,saved:true},false,"Đã vẽ và lưu"],
     [{...turn,failed:true},false,"Chưa dựng được"],
     [{...turn,failed:true,text:"Bản nháp · Đã dựng 30/30 chi tiết. Toàn cụm · Đo được 334 × 414 × 170 mm, cần 320 × 400 × 170 mm."},false,"Đã dựng 30/30 · Sai kích thước"],
+    [{...turn,failed:true,text:"Bản nháp · Đã dựng 12/12 chi tiết. Chưa đạt lắp ráp · Lưới lọc"},false,"Đã dựng 12/12 · Chưa đạt lắp ráp"],
     [{...turn,failed:true,text:"Bản nháp · Đã dựng 29/30 chi tiết. INVALID_SUPPORT"},false,"Chưa dựng được"],
     [{...turn,failed:true,stopped:"cancel"},false,"Đã dừng"]
   ]){

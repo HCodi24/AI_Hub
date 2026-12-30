@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) const MAX_REPAIRS: u8 = 3;
-const MAX_PICTURES: u8 = 2;
+const MAX_PICTURES: u8 = 3;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -38,12 +38,14 @@ struct Best {
     location: Diagnostic,
     failures: u8,
     distance: Option<f64>,
+    #[serde(default)]
+    retried_cut: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Review {
     seen: Vec<Best>,
-    pictures: u8,
+    pub(super) pictures: u8,
     stopped: Option<String>,
 }
 
@@ -52,18 +54,25 @@ impl Review {
         let distance = location.error_mm.take();
         if let Some(best) = self.seen.iter_mut().find(|b| b.location == location) {
             let closer = matches!((distance, best.distance), (Some(a), Some(b)) if a < b);
-            if failures >= best.failures && !closer {
+            if failures > best.failures {
                 return false;
             }
-            best.failures = best.failures.min(failures);
-            if closer || best.distance.is_none() {
-                best.distance = distance;
+            if failures == best.failures && !closer {
+                // A depth-only edit cannot fix a lateral miss. Allow one change of strategy.
+                if location.code != "CUT_NO_EFFECT" || best.retried_cut || distance != best.distance {
+                    return false;
+                }
+                best.retried_cut = true;
+                return true;
             }
+            best.failures = failures;
+            best.distance = distance;
         } else {
             self.seen.push(Best {
                 location,
                 failures,
                 distance,
+                retried_cut: false,
             });
         }
         true

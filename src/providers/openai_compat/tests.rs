@@ -90,6 +90,15 @@ fn images_rejected_checks_attachments_and_keywords() {
 /// The API refuses the picture once; the question still gets its answer.
 #[tokio::test]
 async fn a_model_without_vision_answers_without_the_picture() {
+    check_image_rejection(false).await;
+}
+
+#[tokio::test]
+async fn cad_images_rejected_without_text_only_retry() {
+    check_image_rejection(true).await;
+}
+
+async fn check_image_rejection(cad: bool) {
     use crate::providers::{Provider, ProviderRequest};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -97,6 +106,7 @@ async fn a_model_without_vision_answers_without_the_picture() {
     std::fs::write(&picture, b"PNG").unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let (seen_tx, mut seen_rx) = tokio::sync::mpsc::unbounded_channel();
     let server = tokio::spawn(async move {
         let mut bodies = Vec::new();
         for (status, kind, body) in [
@@ -115,12 +125,13 @@ async fn a_model_without_vision_answers_without_the_picture() {
                 if sent.len() >= expected || n == 0 { break; }
             }
             bodies.push(String::from_utf8_lossy(&request).into_owned());
+            seen_tx.send(bodies.last().unwrap().matches("data:image/png;base64,").count()).unwrap();
             let reply = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             socket.write_all(reply.as_bytes()).await.unwrap();
         }
         bodies
     });
-    let request = ProviderRequest {
+    let mut request = ProviderRequest {
         provider: serde_json::from_value(serde_json::json!({"id":"t","name":"t","kind":"openai_compat","base_url":base,"api_key":"k"})).unwrap(),
         model: "m".into(),
         folder: String::new(),
@@ -134,6 +145,22 @@ async fn a_model_without_vision_answers_without_the_picture() {
         checker_session_id: None,
     };
     let (sender, mut receiver) = tokio::sync::mpsc::channel(64);
+    if cad {
+        let msg = &mut request.messages[0];
+        msg.content = "MutiS CAD conversation. Draw from photos".into();
+        let photo = msg.attachments[0].clone();
+        for i in 1..5 {
+            let mut next = photo.clone();
+            next.id = i.to_string();
+            msg.attachments.push(next);
+        }
+        assert!(super::OpenAiCompatibleProvider.run(request, sender, Default::default()).await.is_err());
+        assert_eq!(seen_rx.try_recv().unwrap(), 5);
+        assert!(seen_rx.try_recv().is_err());
+        server.abort();
+        std::fs::remove_file(picture).unwrap();
+        return;
+    }
     super::OpenAiCompatibleProvider.run(request, sender, Default::default()).await.expect("answered without the picture");
     let mut seen = String::new();
     while let Some(event) = receiver.recv().await {

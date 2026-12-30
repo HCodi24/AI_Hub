@@ -86,11 +86,42 @@ extern "C" bool mutis_step(const uint8_t* input, size_t len, void* context,
 #include <BRepCheck_Analyzer.hxx>
 #include <GProp_GProps.hxx>
 #include <STEPControl_Writer.hxx>
+#include <STEPControl_Reader.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <sstream>
 #include <gp_Quaternion.hxx>
 #include "modeling/features.hxx"
+
+// Offline evaluation only. Both STEP files must already share a datum.
+extern "C" bool mutis_step_delta(const char* a, size_t na, const char* b, size_t nb, double* out) noexcept {
+    try {
+        auto read = [](const char* data, size_t size) {
+            std::istringstream input(std::string(data, size));
+            STEPControl_Reader reader;
+            if (reader.ReadStream("evaluation.step", input) != IFSelect_RetDone ||
+                reader.TransferRoots() == 0) return TopoDS_Shape();
+            return reader.OneShape();
+        };
+        auto reference = read(a, na), candidate = read(b, nb);
+        auto volume = [](const TopoDS_Shape& s) {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(s,props,true);
+            return std::abs(props.Mass());
+        };
+        if (reference.IsNull() || candidate.IsNull() ||
+            !BRepCheck_Analyzer(reference).IsValid() || !BRepCheck_Analyzer(candidate).IsValid()) return false;
+        BRepAlgoAPI_Common common(reference,candidate);
+        if (!common.IsDone()) return false;
+        double shared=volume(common.Shape());
+        out[0]=volume(reference);
+        out[1]=volume(candidate);
+        if (!(out[0]>0 && out[1]>0 && shared<=std::min(out[0],out[1])+1e-5)) return false;
+        out[2]=std::max(0.,out[0]-shared);
+        out[3]=std::max(0.,out[1]-shared);
+        return true;
+    } catch (...) { return false; }
+}
 
 static bool meshPart(TopoDS_Shape& shape, const ImportParams& params) {
     double radius = HUGE_VAL;
@@ -147,16 +178,93 @@ static bool makePart(const double* p,size_t count,TopoDS_Shape& shape,BuildFailu
         if (p+8==p+count && !BRepCheck_Analyzer(shape).IsValid()) return failure.fail("INVALID_SOLID");
         return true;
 }
+#include <BRepExtrema_DistShapeShape.hxx>
+static double commonVolume(const TopoDS_Shape& left, const TopoDS_Shape& right) {
+    BRepAlgoAPI_Common common(left,right);
+    if(!common.IsDone()) return -1;
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(common.Shape(),props);
+    return std::abs(props.Mass());
+}
+// Candidate seats for panels that tilt around X. Use trimmed planar faces,
+// not the triangulation (a cylinder can also have long flat triangles).
+extern "C" size_t mutis_panel_planes(const double* program, size_t size,
+                                     double* out, size_t capacity) noexcept {
+    try {
+        TopoDS_Shape shape;
+        BuildFailure failure;
+        if (!makePart(program,size,shape,failure)) return 0;
+        size_t count=0;
+        for (TopExp_Explorer it(shape,TopAbs_FACE);it.More();it.Next()) {
+            const auto& face=TopoDS::Face(it.Current());
+            BRepAdaptor_Surface surface(face);
+            if (surface.GetType()!=GeomAbs_Plane) continue;
+            auto normal=surface.Plane().Axis().Direction();
+            if (face.Orientation()==TopAbs_REVERSED) normal.Reverse();
+            if (std::abs(normal.X())>1e-7 || std::abs(normal.Y())<0.5) continue;
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(face,props);
+            if (props.Mass()<1e-6) continue;
+            if (count==capacity) return 0;
+            auto p=out+9*count++;
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(face,box,false,false);
+            box.Get(p[0],p[1],p[2],p[3],p[4],p[5]);
+            p[6]=normal.Y(); p[7]=normal.Z(); p[8]=props.Mass();
+        }
+        return count;
+    } catch (...) {return 0;}
+}
+
+// One build per component. Bounding boxes only rule out contact; they never prove it.
+extern "C" bool mutis_contacts(const double* const* programs,const size_t* sizes,size_t n,
+                               double* bounds,uint8_t* contacts,double* gaps,double* bores,
+                               size_t capacity,size_t* count) noexcept {
+    try {
+        std::vector<TopoDS_Shape> shapes(n);
+        std::vector<Bnd_Box> boxes(n);
+        for(size_t i=0;i<n;++i){
+            BuildFailure failure;
+            if(!makePart(programs[i],sizes[i],shapes[i],failure)) return false;
+            BRepBndLib::AddOptimal(shapes[i],boxes[i],false,false);
+            auto b=bounds+6*i;
+            boxes[i].Get(b[0],b[1],b[2],b[3],b[4],b[5]);
+            for(size_t j=0;j<i;++j){
+                if(boxes[i].Distance(boxes[j])>0.05 && gaps[i*n+j]<0) continue;
+                BRepExtrema_DistShapeShape dist(shapes[i],shapes[j]);
+                if(!dist.IsDone()) return false;
+                gaps[i*n+j]=gaps[j*n+i]=dist.Value();
+                if(dist.Value()>0.05 && !dist.InnerSolution()) continue;
+                auto a=bounds+6*j;
+                bool possible=true;
+                for(int k=0;k<3;++k)
+                    if(std::min(a[k+3],b[k+3])-std::max(a[k],b[k])<=1e-6) possible=false;
+                const double volume=possible ? commonVolume(shapes[i],shapes[j]) : 0;
+                if(!std::isfinite(volume) || volume<0) return false;
+                contacts[i*n+j]=contacts[j*n+i]=volume>1e-6 ? 2 : 1;
+            }
+            if(capacity) for(TopExp_Explorer it(shapes[i],TopAbs_FACE);it.More() && *count<capacity;it.Next()){
+                const auto& face=TopoDS::Face(it.Current());
+                BRepAdaptor_Surface s(face);
+                if(s.GetType()!=GeomAbs_Cylinder || face.Orientation()!=TopAbs_REVERSED) continue;
+                auto c=s.Cylinder();
+                if(std::abs(c.Axis().Direction().Z())<0.99999999 ||
+                   s.LastUParameter()-s.FirstUParameter()<6.28318) continue;
+                auto p=bores+6*(*count)++;
+                p[0]=double(i); p[1]=c.Location().X(); p[2]=c.Location().Y(); p[3]=c.Radius();
+                auto z1=s.Value(0,s.FirstVParameter()).Z(), z2=s.Value(0,s.LastVParameter()).Z();
+                p[4]=std::min(z1,z2); p[5]=std::max(z1,z2);
+            }
+        }
+        return true;
+    } catch (...) {return false;}
+}
 extern "C" double mutis_overlap(const double* a,size_t na,const double* b,size_t nb) noexcept {
     try {
         TopoDS_Shape left,right;
         BuildFailure failure;
         if(!makePart(a,na,left,failure) || !makePart(b,nb,right,failure)) return -1;
-        BRepAlgoAPI_Common common(left,right);
-        if(!common.IsDone()) return -1;
-        GProp_GProps props;
-        BRepGProp::VolumeProperties(common.Shape(),props);
-        return std::abs(props.Mass());
+        return commonVolume(left,right);
     } catch (...) {return -1;}
 }
 // Null on success. Only static diagnostic codes cross the ABI, never exception text.

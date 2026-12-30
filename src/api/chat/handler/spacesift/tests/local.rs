@@ -17,7 +17,7 @@ async fn check_tools(server: &McpServerConfig, folder: &str, photo: &str) {
     let args = json!({"image_id":photo});
     let analyze = "mcp__spacesift__analyze_image";
     let mut tools = start().await;
-    assert_eq!(tools.tools.len(), 3);
+    assert_eq!(tools.tools.len(), crate::config::SPACE_TOOLS.len());
     let result = tools.call(analyze, args.clone()).await.unwrap();
     let initial: Value = serde_json::from_str(&result).unwrap();
     let analysis = initial["analysis_id"].as_str().unwrap();
@@ -76,7 +76,7 @@ async fn check_tools(server: &McpServerConfig, folder: &str, photo: &str) {
         .unwrap_err();
     assert!(err.to_string().contains("chạy quá"));
     eprintln!(
-        "MCP read-only tools=3 cached=true crop=1 closer=b stale_id=rejected cancel=ok timeout=ok"
+        "MCP read-only tools={} cached=true crop=1 closer=b stale_id=rejected cancel=ok timeout=ok", crate::config::SPACE_TOOLS.len()
     );
 }
 

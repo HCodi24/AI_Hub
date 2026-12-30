@@ -43,7 +43,7 @@ impl Provider for AnthropicProvider {
             bail!("API key chưa được cấu hình cho nhà cung cấp này");
         }
         let mut source_messages = request.messages.clone();
-        if super::api_images_with_limit(&mut source_messages) {
+        if super::api_images_with_limit(&mut source_messages)? {
             emit_text(
                 &events,
                 "log",

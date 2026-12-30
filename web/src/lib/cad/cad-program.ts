@@ -286,6 +286,25 @@ const location=z.object({
 /** Only the failed operation and its private, unconstrained sketch can be patched. */
 export function repairScope(doc:Project,issue:PartIssue){
   const {error,part}=issue;
+  if(issue.assembly){
+    const assembly=issue.assembly;
+    if(assembly.locked || !assembly.targets.length || part.id!==assembly.partId || !doc.parts.includes(part))throw error;
+    const diagnostic={partId:part.id,code:assembly.code,step:1};
+    const data={diagnostic,part,assembly};
+    function apply(input:unknown){
+      const mm=z.number().min(-1e7).max(1e7),vector=z.tuple([mm,mm,mm]);
+      const patch=z.object({op:z.literal("repair"),partId:z.literal(part.id),step:z.literal(1),
+        mount:z.object({parent:z.string().uuid(),kind:z.enum(["concentric","distance","plane"]),
+          offset:vector,rotation:vector,value:mm,fixed:z.literal(false)}).strict()}).strict().safeParse(input);
+      if(!patch.success)throw error;
+      const {mount}=patch.data;
+      if(!assembly.targets.some(t=>t.id===mount.parent) ||
+        (assembly.code==="UNSEATED_FILTER" && mount.kind!=="concentric") ||
+        JSON.stringify(part.mount)===JSON.stringify(mount))throw error;
+      return {...doc,parts:doc.parts.map(p=>p===part?{...p,mount}:p)};
+    }
+    return {data,apply};
+  }
   const parsed=location.safeParse("diagnostic" in error?error.diagnostic:null);
   if(!parsed.success || parsed.data.partId!==part.id || !doc.parts.includes(part))throw error;
   const diagnostic=parsed.data;
@@ -293,6 +312,11 @@ export function repairScope(doc:Project,issue:PartIssue){
   const feature=part.features?.[step-1];
   if(!feature || (sketchId && sketchId!==feature.sketch && sketchId!==feature.second))throw error;
   const refs=[feature.sketch,feature.second,part.features?.[0].sketch];
+  if(diagnostic.code==="CUT_NO_EFFECT") {
+    for(const prior of part.features?.slice(0,step-1)??[]){
+      if(prior.kind==="cut" || prior.kind==="fuse")refs.push(prior.sketch);
+    }
+  }
   const sketches=doc.sketches?.filter(s=>refs.includes(s.id));
   const sketch=sketches?.find(s=>s.id===sketchId);
   const editable=sketch && !sketch.constraints?.length && !sketch.outline?.length &&
@@ -350,9 +374,9 @@ export function cadTraceFrame(built:Built & {items:{part:Part}[];corrections:Ske
   const auto=built.corrections.map(({before,failure})=>({id:before.id,strokes:before.strokes,...failure}));
   const size=bounds?.max.map((v,i)=>+(v-bounds.min[i]).toFixed(5))??null;
   const result={solids:items.length,size,status:issues.length?"failed":verdict??"built",
-    issues:issues.map(({part,status,error})=>{
+    issues:issues.map(({part,status,error,assembly})=>{
       const d=("diagnostic" in error?error.diagnostic:null) as Partial<z.infer<typeof location>>|null;
-      return {partId:part.id,status,code:d?.code??"UNKNOWN",step:d?.step,sketchId:d?.sketchId,
+      return {partId:part.id,status,code:assembly?.code??d?.code??"UNKNOWN",step:d?.step,sketchId:d?.sketchId,
         stroke:d?.stroke,instance:d?.instance,contours:d?.contours,errorMm:d?.errorMm};
     })};
   return {geometry,expected,expectedPart,changes,auto,result};

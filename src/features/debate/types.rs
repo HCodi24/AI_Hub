@@ -166,6 +166,8 @@ impl Debate {
                 effort: None,
                 messages: Vec::new(),
                 earlier_image_ids: Vec::new(),
+                cad_turns: Vec::new(),
+                cad_mode: None,
                 cad_space: None,
                 plan_id: None,
                 task_id: None,

@@ -39,6 +39,37 @@ fn frame(p: &Value, sketches: &[Value]) -> Option<Frame> {
     };
     Some((origin, rot(2, 0.)))
 }
+// A mounted offset is relative to the parent frame, not the world origin.
+pub(super) fn panel_offset(
+    parts: &[Value],
+    sketches: &[Value],
+    parent: usize,
+    child: usize,
+    pivot: V,
+    normal: V,
+    gap: f64,
+    angle: f64,
+) -> Option<V> {
+    let (base, q) = world(parts, sketches, parent, 0)?;
+    if q[..3].iter().any(|v| v.abs() > 1e-8) {
+        return None;
+    }
+    let part = &parts[child];
+    if part["yaw"].as_f64()? != 0. {
+        return None;
+    }
+    let (mut anchor, _) = frame(part, sketches)?;
+    if part["shape"].is_null() {
+        let xyz = vector(&part["xyz"])?;
+        for k in 0..3 {
+            anchor[k] += xyz[k];
+        }
+    }
+    let relative = std::array::from_fn(|k| anchor[k] - pivot[k]);
+    let (pos, _) = compose((pivot, rot(0, angle)), (relative, rot(2, 0.)));
+    Some(std::array::from_fn(|k| pos[k] - gap * normal[k] - base[k]))
+}
+
 fn world(parts: &[Value], sketches: &[Value], i: usize, depth: usize) -> Option<Frame> {
     if depth >= parts.len() {
         return None;
@@ -46,7 +77,12 @@ fn world(parts: &[Value], sketches: &[Value], i: usize, depth: usize) -> Option<
     let p = &parts[i];
     let m = &p["mount"];
     if m.is_null() {
-        return frame(p, sketches);
+        let local = frame(p, sketches)?;
+        if p["shape"].is_null() {
+            let placement = (vector(&p["xyz"])?, rot(2, p["yaw"].as_f64()?));
+            return Some(compose(placement, local));
+        }
+        return Some(local);
     }
     let mut t = vector(&m["offset"])?;
     let mut r = vector(&m["rotation"])?;

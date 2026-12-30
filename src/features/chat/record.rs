@@ -69,6 +69,10 @@ pub struct ChatRequest {
     #[serde(default)]
     pub earlier_image_ids: Vec<String>,
     #[serde(default)]
+    pub cad_turns: Vec<String>,
+    #[serde(default)]
+    pub cad_mode: Option<String>,
+    #[serde(default)]
     pub cad_space: Option<String>,
     #[serde(default)]
     pub plan_id: Option<String>,

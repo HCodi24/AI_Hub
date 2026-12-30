@@ -107,6 +107,15 @@ pub(super) fn find_in_directories(
         for directory in &directories {
             let candidate = directory.join(name);
             if candidate.is_file() && safe_cli_executable(&candidate) {
+                // The npm wrapper needs Node to resolve every ancestor of AppData.
+                // Prefer its own native binary for automatic discovery only.
+                #[cfg(all(windows, target_arch = "x86_64"))]
+                if name.eq_ignore_ascii_case("codex.cmd") {
+                    let native = directory.join("node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe");
+                    if native.is_file() && safe_cli_executable(&native) {
+                        return Some(native);
+                    }
+                }
                 return Some(candidate);
             }
         }

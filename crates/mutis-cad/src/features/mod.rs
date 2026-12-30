@@ -20,6 +20,18 @@ enum Op {
     Pattern,
     Mirror,
 }
+impl Op {
+    fn uses_profile(self) -> bool {
+        matches!(self, Self::Extrude | Self::Cut | Self::Fuse | Self::Common
+            | Self::Revolve | Self::Loft | Self::Sweep)
+    }
+}
+
+/// The primary sketch is a profile. A sweep's second sketch is only its path.
+pub fn uses_profile(kind: &serde_json::Value) -> bool {
+    Op::deserialize(kind).is_ok_and(Op::uses_profile)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Feature {
@@ -212,7 +224,7 @@ pub fn checked_program(
                 }
             })
         };
-        if code <= 7. {
+        if f.kind.uses_profile() {
             append(&f.sketch, 1)?;
         }
         if matches!(f.kind, Loft | Sweep) {

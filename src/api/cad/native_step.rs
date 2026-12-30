@@ -154,10 +154,71 @@ impl Request {
 
     fn checked_program(&self) -> Result<Vec<f64>, mutis_cad::features::ProgramError> {
         let mut p = mutis_cad::features::checked_program(self.shape, self.placement, &self.features)?;
-        mutis_cad::assembly::append_transform(&mut p, self.transform)
+        let mut transform = self.transform;
+        if self.shape.is_none() && transform.is_none() {
+            let [x,y,z] = self.placement.xyz;
+            let yaw = self.placement.yaw;
+            if [x,y,z] != [0.;3] || yaw != 0. {
+                let (s,c) = (yaw/2.).sin_cos();
+                transform = Some([x,y,z,0.,0.,s,c]);
+            }
+        }
+        mutis_cad::assembly::append_transform(&mut p, transform)
             .ok_or_else(mutis_cad::features::ProgramError::default)?;
         Ok(p)
     }
+}
+
+#[cfg(feature="native-step")]
+pub(super) async fn panel_planes(request:Request)->Option<Vec<[f64;9]>> {
+    let program=request.program().ok()?;
+    let ticket=solid_cache::ADMISSION.try_acquire().ok()?;
+    let permit=SLOT.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_panel_planes(p:*const f64,n:usize,out:*mut f64,capacity:usize)->usize;
+        }
+        let mut planes=vec![[0.0_f64;9];128];
+        // Native writes nine doubles per face, bounded by the supplied capacity.
+        let n=unsafe {mutis_panel_planes(program.as_ptr(),program.len(),planes.as_mut_ptr().cast(),planes.len())};
+        if n==0 || n>planes.len() {return None}
+        planes.truncate(n);
+        Some(planes)
+    }).await.ok()?
+}
+
+pub(super) type Contacts = (Vec<[f64;6]>,Vec<u8>,Vec<f64>,Vec<[f64;6]>);
+#[cfg(not(feature="native-step"))]
+pub(super) async fn contacts(_:Vec<Request>,_:Vec<(usize,usize)>)->Result<Contacts,StatusCode>{
+    Err(StatusCode::NOT_IMPLEMENTED)
+}
+#[cfg(feature="native-step")]
+pub(super) async fn contacts(requests:Vec<Request>,pairs:Vec<(usize,usize)>)->Result<Contacts,StatusCode>{
+    let ticket=solid_cache::ADMISSION.try_acquire().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    let programs=requests.into_iter().map(Request::program).collect::<Result<Vec<_>,_>>()?;
+    let permit=SLOT.acquire().await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move||{
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_contacts(p:*const *const f64,sizes:*const usize,n:usize,b:*mut f64,c:*mut u8,gaps:*mut f64,bores:*mut f64,capacity:usize,count:*mut usize)->bool;
+        }
+        let n=programs.len();
+        let ptrs:Vec<_>=programs.iter().map(|p|p.as_ptr()).collect();
+        let sizes:Vec<_>=programs.iter().map(Vec::len).collect();
+        let mut bounds=vec![[0.;6];n];
+        let mut links=vec![0;n*n];
+        let mut gaps=vec![-1.;n*n];
+        let mut bores=vec![[0.;6];if pairs.is_empty(){0}else{4096}];
+        let mut count=0;
+        for (i,j) in pairs {gaps[i*n+j]=0.;gaps[j*n+i]=0.;}
+        // All input slices and output buffers remain live for the synchronous call.
+        if !unsafe {mutis_contacts(ptrs.as_ptr(),sizes.as_ptr(),n,bounds.as_mut_ptr().cast(),links.as_mut_ptr(),gaps.as_mut_ptr(),bores.as_mut_ptr().cast(),bores.len(),&mut count)}{
+            return Err(StatusCode::UNPROCESSABLE_ENTITY)
+        }
+        bores.truncate(count);
+        Ok((bounds,links,gaps,bores))
+    }).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
 #[cfg(not(feature = "native-step"))]
@@ -203,6 +264,8 @@ struct FailureLocation {
     stroke: usize,
     contour: usize,
     other: usize,
+    #[serde(skip)]
+    gap: f64,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -279,6 +342,9 @@ pub(super) async fn generate(req: Request) -> Result<Output, (StatusCode, serde_
             }
             let step = failure.location.step;
             let mut detail = serde_json::json!(failure);
+            if failure.location.gap > 0. {
+                detail["errorMm"] = serde_json::json!(failure.location.gap);
+            }
             // A candidate is applied only after checking project references and rebuilding.
             if failure.location.sketch == 1
                 && matches!(failure.code, "OPEN_PROFILE" | "DISCONNECTED_STROKE" | "DUPLICATE_EDGE")
@@ -620,6 +686,10 @@ async fn preflight_checks_contours_and_edge_targets() {
     let cut = |x| json!({"kind":"cut","value":5,"support":"fixed",
         "sketch":sketch(json!([circle,stroke("circle",[x,5],[x+2,5])]))});
     let edge = json!({"kind":"fillet","value":1,"edges":["xmin","ymin"]});
+    let placed:Request=serde_json::from_value(json!({"features":[plate],
+        "placement":{"xyz":[160,342,5],"yaw":0}})).unwrap();
+    let (_,_,bounds)=run(placed.program().unwrap()).await.unwrap();
+    assert_eq!(&bounds[..3], &[160.,342.,5.]);
     async fn check(features: Value) -> Result<(), &'static str> {
         let req: Request = serde_json::from_value(json!({"features":features})).unwrap();
         run(req.program().unwrap()).await.map(|_| ()).map_err(|(_,e)|e.code)
@@ -708,8 +778,8 @@ async fn primitive_reports_native_diagnostics() {
             "CUT_NO_EFFECT",
             2,
             1,
-            0,
-            0,
+            1,
+            1,
             0,
         ),
     ] {
@@ -722,8 +792,13 @@ async fn primitive_reports_native_diagnostics() {
         let body = axum::body::to_bytes(response.into_body(), 1024)
             .await
             .unwrap();
+        let mut diagnostic = serde_json::from_slice::<Value>(&body).unwrap();
+        if code == "CUT_NO_EFFECT" {
+            let gap = diagnostic.as_object_mut().unwrap().remove("errorMm").unwrap();
+            assert!((gap.as_f64().unwrap()-10.).abs()<1e-6);
+        }
         assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap(),
+            diagnostic,
             json!({
                 "code":code, "step":step, "sketch":sketch, "stroke":stroke, "contour":contour, "other":other
             })
@@ -735,6 +810,37 @@ async fn primitive_reports_native_diagnostics() {
     let (status, failure) = run(p).await.unwrap_err();
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(failure.code, "EXTRUDE_FAILED");
+}
+
+#[cfg(all(test, feature = "native-step"))]
+#[tokio::test]
+async fn step_reference_delta() {
+    fn compare(a:&[u8], b:&[u8]) -> [f64;4] {
+        unsafe extern "C" {
+            fn mutis_step_delta(a:*const u8,na:usize,b:*const u8,nb:usize,out:*mut f64)->bool;
+        }
+        let mut out=[0.;4];
+        // Synchronous OCCT read. Neither input is stored or sent to the AI.
+        assert!(unsafe {mutis_step_delta(a.as_ptr(),a.len(),b.as_ptr(),b.len(),out.as_mut_ptr())});
+        out
+    }
+    async fn block(x:f64,width:f64)->Vec<u8>{
+        let req=serde_json::from_value(serde_json::json!({"shape":{"kind":"box","length":width,"width":10,"height":10},"transform":[x,0,0,0,0,0,1]})).unwrap();
+        let (mut data,n,_)=generate(req).await.unwrap();
+        data.truncate(n);
+        data
+    }
+    let reference=block(0.,10.).await;
+    for (x,w,missing,extra) in [(0.,10.,0.,0.),(5.,10.,500.,500.),(0.,10.5,0.,50.)] {
+        let delta=compare(&reference,&block(x,w).await);
+        assert!((delta[2]-missing).abs()<1e-5 && (delta[3]-extra).abs()<1e-5,"{delta:?}");
+    }
+    if let Some(path)=std::env::var_os("MSCAD_REFERENCE_STEP") {
+        let a=std::fs::read(path).unwrap();
+        let b=std::fs::read(std::env::var_os("MSCAD_CANDIDATE_STEP").unwrap()).unwrap();
+        let [reference,candidate,missing,extra]=compare(&a,&b);
+        println!("STEP mm3 reference={reference} candidate={candidate} missing={missing} extra={extra}");
+    }
 }
 
 #[cfg(all(test, feature = "native-step"))]

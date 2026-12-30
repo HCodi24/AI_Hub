@@ -2,6 +2,39 @@ use super::{anthropic_content, auth_headers};
 use crate::chat::{ChatAttachment, ChatMessage};
 use std::fs;
 use uuid::Uuid;
+
+#[test]
+fn cad_images_keep_five_originals_in_order_and_render_last() {
+    use crate::providers::{api_images_with_limit, latest_image_paths, openai_compat::openai_message};
+    use serde_json::json;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::create_dir(&root).unwrap();
+    let files: Vec<_> = (0..6).map(|i| {
+        let path = root.join(format!("{i}.png"));
+        fs::write(&path, [i as u8; 8]).unwrap();
+        json!({"id":i.to_string(),"path":path,"mime":"image/png"})
+    }).collect();
+    let mut messages: Vec<ChatMessage> = serde_json::from_value(json!([
+        {"role":"user","content":"rules\nMutiS CAD conversation. Review","attachments":files}
+    ])).unwrap();
+    assert!(!api_images_with_limit(&mut messages).unwrap());
+    let msg = &messages[0];
+    let api = openai_message(msg).unwrap();
+    let claude = anthropic_content(msg).unwrap();
+    let paths = latest_image_paths(&messages, &root).unwrap();
+    assert_eq!(paths.len(), 6);
+    for (i,path) in paths.iter().enumerate() {
+        let bytes = [i as u8; 8];
+        assert_eq!(fs::read(path).unwrap(),bytes);
+        let encoded = crate::api::attachments::encode_base64(&bytes);
+        assert_eq!(claude[i]["source"]["data"],encoded);
+        assert_eq!(api["content"][i+1]["image_url"]["url"],format!("data:image/png;base64,{encoded}"));
+    }
+    fs::File::create(&paths[0]).unwrap().set_len(12*1024*1024).unwrap();
+    assert!(api_images_with_limit(&mut messages).is_err());
+    assert_eq!(messages[0].attachments.len(),6);
+    fs::remove_dir_all(root).unwrap();
+}
 #[test]
 fn anthropic_builder_places_image_before_text() {
     let path = std::env::temp_dir().join(format!("{}.png", Uuid::new_v4()));

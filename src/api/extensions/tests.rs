@@ -43,8 +43,23 @@ async fn spacesift_package_api() {
     success(action("stop").await);
     assert!(!state.config.read().await.mcp_servers[0].enabled);
     success(action("start").await);
+    {
+        let mut server = state.config.read().await.mcp_servers[0].clone();
+        for (i, name) in ["11794","13367","14297","14842","14919"].iter().enumerate() {
+            let file = source.join(format!("eval/images/{name}.jpg"));
+            assert!(file.is_file());
+            server.args.extend(["--image".into(),i.to_string(),file.to_string_lossy().into_owned()]);
+        }
+        let mut client = crate::providers::mcp::McpClient::start(&server,dir.to_str().unwrap()).await.unwrap();
+        let tools = client.list_tools().await.unwrap();
+        assert!(tools.iter().any(|t| t.name=="reconstruct_views" && t.read_only));
+        let raw = client.call("analyze_image",serde_json::json!({"image_id":"4"})).await.unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&raw).unwrap()["image_id"],"4");
+    }
     let spec = fs::read_to_string(a.join("spacesift.json")).unwrap();
-    fs::write(a.join("spacesift.json"), spec.replace("0.2.0", "0.1.0")).unwrap();
+    let mut previous: serde_json::Value = serde_json::from_str(&spec).unwrap();
+    previous["exe"] = serde_json::json!("2ae79f875d71775a92b251b691f866a8023bb979d3d4d1317dfbfcab4b4df033");
+    fs::write(a.join("spacesift.json"), previous.to_string()).unwrap();
     success(action("upgrade").await);
     let saved = fs::read(&state.config_path).unwrap();
     assert!(action("rollback").await.contains(r#""ok":false"#));

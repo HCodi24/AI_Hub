@@ -92,6 +92,9 @@ pub(crate) enum Action {
         attempt: u8,
     },
     Compile {
+        #[serde(default, rename="outlinePatches")]
+        outline_patches: Vec<Value>,
+        token: Option<Uuid>,
         command: Value,
         selected: Option<Uuid>,
     },
@@ -119,6 +122,8 @@ pub(crate) enum Action {
     },
     #[serde(skip)]
     Inspect { token: Uuid, run: Option<Uuid>, finish: bool },
+    #[serde(skip)]
+    PictureBase { run: Uuid },
     Cancel,
     Change {
         doc: Value,
@@ -438,7 +443,7 @@ fn visit_sessions(sessions: &std::path::Path, mut visit: impl FnMut(&std::path::
 fn delete_project(sessions: &std::path::Path, project: Uuid) -> Result<()> {
     use std::io::ErrorKind;
     visit_sessions(sessions, |dir| {
-        for file in [dir.join(format!("{project}.json")), dir.join(format!("{project}.trace.json"))] {
+        for file in [dir.join(format!("{project}.json")), dir.join(format!("{project}.trace.json")), dir.join(format!("{project}.photos"))] {
             match std::fs::remove_file(file) {
                 Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -502,6 +507,14 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
     trace::expire(&trace_path);
     let mut progress = None;
     let session = match input.action {
+        Action::PictureBase { run } => {
+            let session = existing.ok_or(StatusCode::NOT_FOUND)?;
+            if input.revision != Some(session.revision) { return Err(STALE); }
+            session.check_run(Some(run))?;
+            if session.reviews[&run].pictures == 0 { return Ok(Value::Null); }
+            let old = session.pending.filter(|p| p.token == run && !p.incomplete).ok_or(STALE)?;
+            return serde_json::to_value(old).map_err(|_| IO);
+        }
         Action::Inspect { token, run, finish } => {
             let session = existing.ok_or(StatusCode::NOT_FOUND)?;
             if input.revision != Some(session.revision) { return Err(STALE); }
@@ -523,7 +536,7 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
             }
             return trace::save(&trace_path, input.chat, input.project, session.revision, token, attempt, frame);
         }
-        Action::Compile { command, selected } => {
+        Action::Compile { mut command, selected, token, outline_patches } => {
             let session = existing.ok_or(StatusCode::NOT_FOUND)?;
             if input.revision != Some(session.revision) {
                 return Err(STALE);
@@ -532,10 +545,48 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
                 .pending
                 .as_ref()
                 .map_or(&session.history.current, |p| &p.doc);
-            return Ok(
-                compiler::compile(doc, &command, selected.or(session.selected))
-                    .unwrap_or_else(|e| json!({"error":e.to_string()})),
-            );
+            if doc["parts"].as_array().is_some_and(Vec::is_empty) {
+                // New tabs use the initial reply UUID as project ID. An already open
+                // blank tab instead gets a new reply UUID for its first drawing.
+                for id in [token.filter(|t| *t != input.project), Some(input.project)].into_iter().flatten() {
+                    match std::fs::read(dir.join(format!("{id}.photos"))) {
+                        Ok(bytes) => {
+                            let [count @ 1..=5] = bytes.as_slice() else { return Err(IO) };
+                            let got = command["construction"]["views"].as_array().map_or(0, Vec::len);
+                            if got != usize::from(*count) {
+                                return Ok(json!({"error":format!("Cần đúng {count} mục construction.views theo thứ tự ảnh gốc, đã nhận {got}.")}));
+                            }
+                            break;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => return Err(IO),
+                    }
+                }
+            }
+            let mut check = None;
+            if let Some(turn) = token {
+                match std::fs::read(dir.join(format!("{turn}.review"))) {
+                    Ok(bytes) => {
+                        let [count @ 1..=5] = bytes.as_slice() else { return Err(IO) };
+                        let evidence = command.as_object_mut().and_then(|o| o.remove("photoReview")).unwrap_or_default();
+                        if evidence != "detail" {
+                            if evidence.is_null() {
+                                return Ok(json!({"error":"Thiếu mốc ảnh gốc để kiểm tra bản sửa."}));
+                            }
+                            check = Some((evidence,*count));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(IO),
+                }
+            }
+            let mut result = compiler::compile_with_repairs(doc, command, selected.or(session.selected), &outline_patches)
+                .unwrap_or_else(|e| json!({"error":e.to_string()}));
+            // Release the session lock before generating both native meshes.
+            if let Some((target,count)) = check.filter(|_| result.get("doc").is_some()) {
+                result["_outline"] = json!([doc,target,count]);
+            }
+            return Ok(result);
         }
         Action::Intent { text, face } => {
             let session = existing.ok_or(StatusCode::NOT_FOUND)?;
@@ -618,6 +669,28 @@ pub(crate) async fn handle(
         }
     }
     let root = crate::core::paths::data_dir(&state.config_path).map_err(|_| IO)?;
+    // A visual correction must earn the checkpoint before replacing it.
+    if let Action::Stage { proposal, run: Some(run) } = &input.action {
+        let read = Input { project: input.project, chat: input.chat, revision: input.revision,
+            action: Action::PictureBase { run: *run } };
+        let dir = root.clone();
+        let old = tokio::task::spawn_blocking(move || transact(&dir, read)).await.map_err(|_| IO)??;
+        if !old.is_null() {
+            if proposal.token != *run || proposal.incomplete || proposal.doc == old["doc"] {
+                return Err(BAD);
+            }
+            validate(&proposal.doc)?;
+            let mut next = serde_json::to_value(proposal).map_err(|_| IO)?;
+            if !old["expected"].is_null() {
+                next["expected"] = old["expected"].clone();
+                next["expectedPart"] = old["expectedPart"].clone();
+            }
+            let error = super::project_build::verify(&next).await?;
+            if error > 0. && !old["expected"].is_null() && error > super::project_build::verify(&old).await? {
+                return Err(BAD);
+            }
+        }
+    }
     // Read the persisted proposal, release the file lock for OCCT, then compare
     // the revision and cancellation state again in the committing transaction.
     if let Action::Apply { token, run, finish } = &input.action {
@@ -629,8 +702,14 @@ pub(crate) async fn handle(
             super::project_build::verify(&proposal).await?;
         }
     }
-    tokio::task::spawn_blocking(move || transact(&root, input))
-        .await
-        .map_err(|_| IO)?
-        .map(Json)
+    let mut result = tokio::task::spawn_blocking(move || transact(&root, input))
+        .await.map_err(|_| IO)??;
+    if let Some(check) = result.as_object_mut().and_then(|o| o.remove("_outline")) {
+        let (old,target,count): (Value,Value,u8) = serde_json::from_value(check).map_err(|_| IO)?;
+        match super::project_build::silhouette::compare(&old,&result["doc"],target,count).await {
+            Ok(score) => result["outlineScore"] = score,
+            Err(e) => return Ok(Json(json!({"error":format!("Giữ bản cũ vì chưa xác nhận được đường bao tốt hơn. {e}")}))),
+        }
+    }
+    Ok(Json(result))
 }

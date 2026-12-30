@@ -29,6 +29,14 @@ fn finds_npm_shim_in_windows_package_cache() {
     fs::write(&shim, "").unwrap();
 
     let found = find_in_directories(&["codex.cmd".into()], package_npm_directories(&local));
+    #[cfg(target_arch = "x86_64")]
+    {
+        let exe = npm.join("node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, "").unwrap();
+        assert_eq!(find_in_directories(&["codex.cmd".into()], [npm]), Some(exe));
+        assert_eq!(super::resolve_executable("codex", shim.to_str()), Some(shim.clone()));
+    }
     fs::remove_dir_all(local).unwrap();
     assert_eq!(found, Some(shim));
 }

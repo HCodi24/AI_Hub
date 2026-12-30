@@ -22,6 +22,11 @@ const featureSchema = z.object({
   !i || Math.hypot(x-p[i-1][0],y-p[i-1][1],z-p[i-1][2])>=0.001)));
 export type Feature = z.infer<typeof featureSchema>;
 export const partSchema = z.object({
+  fits:z.array(z.object({
+    host:z.string().uuid(),kind:z.enum(["contact","opening","through","clearance","slot","hinge"]),
+    feature:z.number().int().min(1).max(32).optional(),sketch:z.string().uuid().optional(),
+    depth:mm.optional(),clearance:z.number().min(0).max(1e6).optional(),angle:axis.optional()
+  }).strict()).max(16).optional(),
   mount:z.object({
     parent:z.string().uuid().optional(),kind:z.enum(["free","concentric","plane","distance","angle"]),
     offset:z.tuple([axis,axis,axis]), rotation:z.tuple([axis,axis,axis]), value:axis, fixed:z.boolean()
@@ -142,6 +147,7 @@ const failureReasons = {
 };
 const locationIndex=z.number().int().min(0).max(1000).default(0);
 const nativeFailure=z.object({
+  partialPositions:z.array(z.object({id:z.string(),bounds:z.array(z.number()).length(6),overlaps:z.array(z.string())})).optional(),
   source:z.enum(["validation","native"]).default("native"),
   code:z.string(), step:locationIndex, sketch:z.number().int().min(0).max(2).default(0),
   stroke:locationIndex, contour:locationIndex, other:locationIndex, errorMm:z.number().nonnegative().optional(),
@@ -170,13 +176,15 @@ function geometryError(part:Part, sketches:Sketch[], step:number, code:keyof typ
   }
   const contours=location?.contour?[location.contour,...(location.other?[location.other]:[])]:undefined;
   const diagnostic={code,source,partId:part.id,part:part.name,step:step||undefined,
+    ...(location?.partialPositions?{partialPositions:location.partialPositions}:{}),
     operation:feature?.kind,sketchId,sketch:sketch?.name,stroke,instance,contours,
     ...(location?.errorMm===undefined?{}:{errorMm:location.errorMm})};
   const where=[part.name,step && "bước "+step+(feature?" ("+feature.kind+")":""),
     sketch?.name,stroke && "nét "+stroke,instance && "bản sao "+instance,
     contours && "biên "+contours.join(" và ")].filter(Boolean).join(" · ");
   const service=code==="STEP_EXPORT_FAILED" || code==="MESH_FAILED";
-  return Object.assign(Error("Không dựng được "+where+". "+detail+" ["+code+"]",
+  const gap=code==="CUT_NO_EFFECT" && location?.errorMm ? " Cách vật liệu "+location.errorMm.toFixed(3)+" mm." : "";
+  return Object.assign(Error("Không dựng được "+where+". "+detail+gap+" ["+code+"]",
     service?{cause:"service"}:undefined),{diagnostic,repair:location?.repair});
 }
 
@@ -240,7 +248,37 @@ export async function buildWithRepair(part:Part,signal:AbortSignal,doc:Project){
   return {solid:result.items[0].solid,repair:result.corrections[0]};
 }
 
-export type PartIssue = {part:Part; status:"failed"|"waiting"; error:Error & {diagnostic?:ReturnType<typeof geometryError>["diagnostic"];fixedCut?:boolean}};
+const assemblyIssue=z.object({
+  partId:z.string().uuid(),code:z.enum(["INVALID_FIT","UNVERIFIED_FIT","SOLID_OVERLAP","OFF_AXIS","UNSEATED_FILTER","INVALID_ATTACHMENT","DETACHED_PART","OUTSIDE_ASSEMBLY"]),
+  bounds:z.array(z.number()).length(6),outside:z.boolean(),locked:z.boolean(),
+  targets:z.array(z.object({id:z.string().uuid()}).passthrough())
+});
+export type PartIssue = {part:Part; status:"failed"|"waiting"; assembly?:z.infer<typeof assemblyIssue>; error:Error & {diagnostic?:ReturnType<typeof geometryError>["diagnostic"];fixedCut?:boolean}};
+
+export async function inspectAssembly({parts,sketches,bindings}:Project,signal:AbortSignal){
+  const response=await fetch("/api/cad/assembly",{method:"POST",signal,headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({parts,sketches,bindings})});
+  if(!response.ok)throw Error("Chưa kiểm tra được lắp ráp ("+response.status+"). Kiểm tra backend MutiS.",{cause:"service"});
+  const report=z.object({issues:z.array(assemblyIssue),corrections:z.array(z.object({
+    partId:z.string().uuid(),mount:z.object({parent:z.string().uuid(),kind:z.enum(["concentric","angle"])}).passthrough()
+  }))}).parse(await response.json());
+  const messages={
+    INVALID_FIT:"Kiểm tra lại bước khoét, tâm, độ sâu và khe hở của mối lắp.",
+    UNVERIFIED_FIT:"Chưa đo được mối lắp này. Backend hỗ trợ chốt trụ theo Z và khe chữ nhật trên XY.",
+    SOLID_OVERLAP:"Hai chi tiết chiếm cùng một phần thể tích.",
+    OFF_AXIS:"Tâm trụ thoát lệch so với lỗ xuyên gần nhất.",
+    UNSEATED_FILTER:"Lưới lọc chưa lắp đồng tâm đúng vị trí trên ống.",
+    INVALID_ATTACHMENT:"Chi tiết không tiếp xúc với chi tiết được liên kết.",
+    OUTSIDE_ASSEMBLY:"Chi tiết rời nằm ngoài cụm.",
+    DETACHED_PART:"Chi tiết lơ lửng trong cụm."
+  };
+  const issues=report.issues.map((assembly):PartIssue=>{
+    const part=parts.find(p=>p.id===assembly.partId);
+    if(!part)throw Error("Kết quả lắp ráp không khớp bản vẽ.");
+    return {part,status:"failed",assembly,error:Error("Chưa đạt lắp ráp · "+part.name+" · "+messages[assembly.code])};
+  });
+  return {issues,corrections:report.corrections};
+}
 
 export function sideCutCandidate(doc:Project,{part,error}:PartIssue):Project|undefined{
   const step=error.diagnostic?.step;
@@ -315,8 +353,9 @@ async function* frames(stream:ReadableStream<Uint8Array>,signal:AbortSignal){
   }finally{await reader.cancel().catch(()=>{});}
 }
 
+type ProjectBuild={doc:Project;items:{part:Part;solid:Solid}[];issues:PartIssue[];cache:Map<string,Solid>;repairs:string[];corrections:SketchRepair[]};
 export async function buildProject(project:Project,signal:AbortSignal,previous:Map<string,Solid>,repair=false,
-  onReady?:(item:{part:Part;solid:Solid})=>void,only?:number){
+  onReady?:(item:{part:Part;solid:Solid})=>void,only?:number,assembly?:"check"|"align"):Promise<ProjectBuild>{
   signal.throwIfAborted();
   const doc={...project},parts=doc.parts;
   const cache=new Map<string,Solid>(),corrections:SketchRepair[]=[];
@@ -370,6 +409,20 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
   }
   signal.throwIfAborted();
   if(seen.size!==(only===undefined?parts.length:1))throw Error("Thiếu kết quả dựng MSCAD.",{cause:"service"});
+  if(assembly && only===undefined && !issues.length && parts.length>1){
+    const report=await inspectAssembly(doc,signal);
+    if(assembly==="align" && report.corrections.length){
+      const fixed=projectSchema.parse({...doc,parts:parts.map(p=>{
+        const fix=report.corrections.find(c=>c.partId===p.id);
+        return fix?{...p,mount:fix.mount}:p;
+      })});
+      const rebuilt:ProjectBuild=await buildProject(fixed,signal,cache,false,undefined,undefined,"check");
+      rebuilt.corrections=corrections;
+      rebuilt.repairs=[...corrections.map(c=>c.summary),"Đã căn chỉnh "+report.corrections.length+" chi tiết lắp ghép"];
+      return rebuilt;
+    }
+    issues.push(...report.issues);
+  }
   const order=(a:{part:Part},b:{part:Part})=>parts.indexOf(a.part)-parts.indexOf(b.part);
   return {doc,items:items.sort(order),issues:issues.sort(order),cache,repairs:corrections.map(c=>c.summary),corrections};
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import test from "node:test";
-import {cadPayload, cadPrompt, cadReviewFeedback, referenceImages} from "../src/lib/cad/ai-cad.ts";
+import {cadPayload, cadPrompt, cadReviewFeedback} from "../src/lib/cad/ai-cad.ts";
 import {compileProgram} from "../src/lib/cad/cad-program.ts";
 import {verifyGeometry} from "./mesh-reference.mjs";
 import {buildSolid, change, pack, projectSchema, unpack} from "../src/lib/cad/mscad.ts";
@@ -17,7 +17,7 @@ test("SpaceSift chair review keeps the original reference when editing",()=>{
     {role:"user",content:cadPrompt(doc,undefined,"Draw\n"+cadReviewFeedback("18 parts"),"review"),attachments:[ref,shot]},
   ];
   assert.match(messages[1].content,/\nReview the built drawing: the last attached picture/);
-  assert.deepEqual(referenceImages(messages),[ref]);
+  assert.equal(messages[1].attachments.at(-1),shot);
 });
 
 const {MUTIS_CAD_TEST_URL,SPACESIFT_HOME}=process.env;

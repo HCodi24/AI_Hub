@@ -105,6 +105,7 @@ pub(super) async fn resolve_request(
             state, &request.chat_id, &message.attachments,
         )?;
     }
+    super::spacesift::prepare_cad_images(request);
     let mut space_prompt = super::spacesift::scope(&mut mcp, request, &provider_config.kind);
     if request.cad_space.as_deref() == Some("auto") {
         if let Some(index) = mcp.iter().position(|s| s.name == crate::config::SPACE_SERVER) {

@@ -307,6 +307,13 @@ test("CAD repair receives the same failed feature, sketch and location as the ed
   }
   await verify(await build(),"INVALID_SUPPORT",2,side);
   assert.equal(fetch.mock.callCount(),1);
+  body={code:"CUT_NO_EFFECT",step:2,stroke:3,sketch:1,contour:3,errorMm:0.156683,
+    partialPositions:[{id:"peer",bounds:[1,2,3,4,5,6],overlaps:[]}]};
+  const miss=await build();
+  assert.equal(miss.diagnostic.stroke,2);
+  assert.equal(miss.diagnostic.instance,3);
+  assert.match(miss.message,/0\.157 mm/);
+  assert.deepEqual(miss.diagnostic.partialPositions,body.partialPositions);
   part.features.pop();
   for(const code of ["OPEN_PROFILE","CONTOURS_TOUCH","EXTRUDE_FAILED","INVALID_SOLID"]){
     body={code,step:1,sketch:1,stroke:0,contour:0,other:0};
@@ -347,17 +354,17 @@ test("edge planes select a rim or intersection, never silently widen selection",
   assert.throws(()=>make(["xmin"],"fillet",true));
 });
 
-test("picture review checks revisions twice at most and retains the latest good build",async()=>{
+test("picture review follows the backend budget and retains the latest good build",async()=>{
   const initial={program:true,n:0};
-  for(const stop of [0,1,2,3]){
+  for(const stop of [0,1,2,3,4]){
     const seen=[];
     const result=await reviewPictures(initial,async (built,attempt)=>{
-      if(attempt>2)return;
+      if(attempt>3)return;
       seen.push(built.n);
       if(built.n<stop)return {...built,n:built.n+1};
     });
-    assert.deepEqual(seen,stop?[0,1]:[0]);
-    assert.equal(result.n,Math.min(stop,2));
+    assert.deepEqual(seen,[0,1,2].slice(0,stop+1));
+    assert.equal(result.n,Math.min(stop,3));
   }
   await assert.rejects(reviewPictures(initial,async()=>{throw new DOMException("cancel","AbortError")}),{name:"AbortError"});
   const prompt=cadPrompt(empty,undefined,"chair","123");
