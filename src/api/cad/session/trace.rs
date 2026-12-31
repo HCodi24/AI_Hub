@@ -14,7 +14,7 @@ pub(super) fn sweep(sessions: &Path) {
         return;
     }
     *last = Some(Instant::now());
-    let _ = super::visit_sessions(sessions, |dir| {
+    let _ = super::storage::visit_sessions(sessions, |dir| {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name();

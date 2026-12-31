@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {start,change,serialize,deserialize} from "../src/lib/cad/mscad.ts";
+import {start,change,serialize,deserialize} from "../src/lib/cad/mscad/index.ts";
 import {assemblyTransform} from "./mate-reference.ts";
 import {projections,pageFor,dxf,pdfFromJpeg} from "./drawing-reference.ts";
 

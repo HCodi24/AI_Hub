@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {prepareStep} from "../src/lib/cad/merge-step.ts";
-import {buildSolid,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize} from "../src/lib/cad/mscad.ts";
-import {betterDraft,repairProgress,repairScope,reviewProgram} from "../src/lib/cad/cad-program.ts";
+import {buildSolid,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize} from "../src/lib/cad/mscad/index.ts";
+import {betterDraft,repairProgress,repairScope,reviewProgram} from "../src/lib/cad/cad-program/index.ts";
 import {cadRepairPrompt} from "../src/lib/cad/ai-cad.ts";
 import {projections,pageFor,dxf} from "./drawing-reference.ts";
 const base=process.env.MUTIS_CAD_TEST_URL;
@@ -80,7 +80,7 @@ test("sliding latch keeps signed stroke and reports linear collisions in millime
   const detail={index:0,reason:"SLIDE",travelMm:-3.5,obstacle:host.id,volumeMm3:0.1};
   t.mock.method(globalThis,"fetch",async()=>Response.json({corrections:[],issues:[{
     partId:part.id,code:"INVALID_FIT",bounds:[0,0,0,40,40,10],outside:false,locked:false,targets:[],fit:detail,fitErrors:[detail]}]}));
-  const {inspectAssembly}=await import("../src/lib/cad/mscad.ts");
+  const {inspectAssembly}=await import("../src/lib/cad/mscad/index.ts");
   const report=await inspectAssembly(doc,AbortSignal.timeout(3000));
   assert.match(report.issues[0].error.message,/Base.*-3.500 mm.*Y/);
   assert.throws(()=>repairScope(doc,report.issues[0]),/trượt/);
@@ -116,7 +116,7 @@ test("coverage keeps separate edge and interior outlines for the viewer",async t
   const fit={index:0,reason:"COVERAGE",coverage:0.9622,missingAreaMm2:991.449,missingRegions,missingRegionCount:2};
   t.mock.method(globalThis,"fetch",async()=>Response.json({corrections:[],issues:[{
     partId:panel.id,code:"INVALID_FIT",bounds:[0,0,0,200,200,5],outside:false,locked:false,targets:[],fit,fitErrors:[fit]}]}));
-  const {inspectAssembly}=await import("../src/lib/cad/mscad.ts");
+  const {inspectAssembly}=await import("../src/lib/cad/mscad/index.ts");
   const {issues}=await inspectAssembly({name:"Door",parts:[body,panel]},AbortSignal.timeout(3000));
   assert.deepEqual(issues[0].assembly.fitErrors[0].missingRegions,missingRegions);
   assert.match(issues[0].error.message,/96\.22%.*991\.449.*đỏ: hở mép.*cam: vùng hở bên trong/);

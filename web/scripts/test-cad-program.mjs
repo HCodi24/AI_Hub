@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculate,canRepair,compileProgram,repairScope,reviewPictures,reviewProgram,measureGeometry,formatMeasurement,DimensionMismatch} from "../src/lib/cad/cad-program.ts";
+import {calculate,canRepair,compileProgram,repairScope,reviewPictures,reviewProgram,measureGeometry,formatMeasurement,DimensionMismatch} from "../src/lib/cad/cad-program/index.ts";
 import {verifyGeometry} from "./mesh-reference.mjs";
 import {cadPayload,cadPrompt,cadRepairPrompt,cadRepairNote,canApplyCad} from "../src/lib/cad/ai-cad.ts";
-import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {start,change,projectSchema,serialize,deserialize,buildSolid,solidRequest,pack,unpack} from "../src/lib/cad/mscad/index.ts";
 import {projections} from "./drawing-reference.ts";
 
 const empty={name:"Ghế",parts:[]};

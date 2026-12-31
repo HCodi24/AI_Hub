@@ -1,5 +1,5 @@
 // Offline comparison for archived mesh fixtures and legacy OCCT test servers only.
-import {formatMeasurement} from "../src/lib/cad/cad-program.ts";
+import {formatMeasurement} from "../src/lib/cad/cad-program/index.ts";
 function outsideTolerance(size,expected){
   return expected?.some((n,i)=>Math.abs(n-size[i])>Math.max(.05,Math.min(2,n*.01)))??false;
 }

@@ -1,9 +1,9 @@
 import test from "node:test";
-import { solidRequest } from "../src/lib/cad/mscad.ts";
+import { solidRequest } from "../src/lib/cad/mscad/index.ts";
 import { options, remap, solve } from "../src/lib/cad/constraints.ts";
 import assert from "node:assert/strict";
 import { anchors, distance, frame, mirror, offset, pathPoints, planes, trim } from "../src/lib/cad/sketch.ts";
-import { start, change, serialize, deserialize } from "../src/lib/cad/mscad.ts";
+import { start, change, serialize, deserialize } from "../src/lib/cad/mscad/index.ts";
 
 const line={kind:"line",a:[0,0],b:[100,0],width:10,sides:6,sweep:90,construction:false};
 const rect={...line,kind:"rect",b:[100,50]};

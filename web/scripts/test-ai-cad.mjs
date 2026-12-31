@@ -11,10 +11,10 @@ test("a declined repair is distinct from malformed CAD and a stale token",()=>{
   assert.throws(()=>repairPayload("CAD_"+token+"\n{bad",token));
 });
 import {replayCad,legacyProposal,cadInspection} from "../src/lib/cad/ai-cad.ts";
-import {buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {buildSolid,pack,unpack} from "../src/lib/cad/mscad/index.ts";
 import {projections} from "./drawing-reference.ts";
-import {compileProgram} from "../src/lib/cad/cad-program.ts";
-import {projectSchema} from "../src/lib/cad/mscad.ts";
+import {compileProgram} from "../src/lib/cad/cad-program/index.ts";
+import {projectSchema} from "../src/lib/cad/mscad/index.ts";
 import {activeCad,continueCad,drawingName,takeTab,openCadDraft,openCadFile,previewStoreFor,recordCadTurn,updateCadFile} from "../src/components/features/preview/preview-file-store.ts";
 import {optionalCadPayload,cadProposal,cadPrompt,canApplyCad,cadPayload,cadChatText,drawBrief,cadRepairNote,cadReviewFeedback,drawingTurns,hasEarlierPicture} from "../src/lib/cad/ai-cad.ts";
 
@@ -64,7 +64,7 @@ test("CAD chat hides the wire format while keeping the preview command intact",(
 });
 
 import {pathPoints,frame,instances,mirror} from "../src/lib/cad/sketch.ts";
-import {start,change,serialize,deserialize,solidRequest} from "../src/lib/cad/mscad.ts";
+import {start,change,serialize,deserialize,solidRequest} from "../src/lib/cad/mscad/index.ts";
 
 const base=start({name:"Test",parts:[]});
 test("large CAD turns keep an index and fetch related geometry without changing the project",()=>{

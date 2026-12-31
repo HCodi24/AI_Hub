@@ -1,5 +1,5 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
-import type {Part,Sketch} from "../src/lib/cad/mscad.ts";
+import type {Part,Sketch} from "../src/lib/cad/mscad/index.ts";
 export function assemblyTransform(part:Part,parts:Part[],sketches:Sketch[]=[]){
   const seen=new Set<string>();
   function frame(p:Part){

@@ -1,8 +1,8 @@
 // node web/scripts/replay-cad.mjs <project.trace.json>  (local geometry service only)
 import assert from "node:assert/strict";
 import {readFile,stat} from "node:fs/promises";
-import {buildProject,projectSchema} from "../src/lib/cad/mscad.ts";
-import {cadTraceFrame,measureGeometry} from "../src/lib/cad/cad-program.ts";
+import {buildProject,projectSchema} from "../src/lib/cad/mscad/index.ts";
+import {cadTraceFrame,measureGeometry} from "../src/lib/cad/cad-program/index.ts";
 import {meshVerdict} from "./mesh-reference.mjs";
 import {projections} from "./drawing-reference.ts";
 

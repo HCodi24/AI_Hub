@@ -1,7 +1,7 @@
 // Creates one isolated local QA session only when explicitly enabled.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {start,buildProject,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {start,buildProject,pack,unpack} from "../src/lib/cad/mscad/index.ts";
 
 test("desktop: cancel, reject late writes, restore, validate, export, undo and redo",
   {skip:process.env.MSCAD_DESKTOP_QA!=="1"},async t=>{

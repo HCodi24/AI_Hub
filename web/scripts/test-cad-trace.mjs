@@ -5,8 +5,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {buildProject,projectSchema} from "../src/lib/cad/mscad.ts";
-import {cadTraceFrame,repairScope} from "../src/lib/cad/cad-program.ts";
+import {buildProject,projectSchema} from "../src/lib/cad/mscad/index.ts";
+import {cadTraceFrame,repairScope} from "../src/lib/cad/cad-program/index.ts";
 import {projections,pageFor} from "./drawing-reference.ts";
 import {replayCadTrace} from "./replay-cad.mjs";
 

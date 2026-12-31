@@ -143,7 +143,7 @@ mod tests {
         let mut node = Command::new("node");
         node.current_dir("web").args(["--input-type=module", "-e"]);
         let request = node.arg(r#"
-            import {start,pack} from './src/lib/cad/mscad.ts';
+            import {start,pack} from './src/lib/cad/mscad/index.ts';
             const id=crypto.randomUUID();
             const part={id,name:'Đế',folder:'',color:'#445566',shape:{kind:'sphere',radius:3},xyz:[0,0,0],yaw:0};
             globalThis.fetch=async (_,init)=>{

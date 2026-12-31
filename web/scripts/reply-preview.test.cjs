@@ -38,7 +38,7 @@ test("reopening an incomplete CAD proposal restores the draft without scheduling
   const session = {};
   const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad-session.ts"), "utf8");
   const js = ts.transpileModule(code, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
-  const cad = require("../src/lib/cad/mscad.ts");
+  const cad = require("../src/lib/cad/mscad/index.ts");
   new Function("exports","require",js.outputText)(session, name=>name==="./preview-file-store"?lib:cad);
   const chat=crypto.randomUUID(), token=crypto.randomUUID(), focus=crypto.randomUUID();
   const original=cad.start({name:"Complete",parts:[]});
@@ -85,7 +85,7 @@ function paneHooks(){
 }
 
 test("clicking an unsaved gallery card restores the pictured model even with an empty session or tab",async t=>{
-  const cad=require("../src/lib/cad/mscad.ts"),hooks=paneHooks();
+  const cad=require("../src/lib/cad/mscad/index.ts"),hooks=paneHooks();
   const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
   const chat=crypto.randomUUID(),path=lib.cadDraftPath(chat,crypto.randomUUID());
   const empty=cad.start({name:"Thiết kế mới",parts:[]});
@@ -158,7 +158,7 @@ test("outline repair recompiles the original command with its original token and
 });
 
 test("gallery recovery respects revisions, drafts, newer geometry, undo and closed tabs",async t=>{
-  const cad=require("../src/lib/cad/mscad.ts");
+  const cad=require("../src/lib/cad/mscad/index.ts");
   const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
   const empty=cad.start({name:"Thiết kế mới",parts:[]});
   const doc=cad.start({name:"Hộp đèn",parts:[{id:crypto.randomUUID(),name:"Hộp",xyz:[0,0,0],
@@ -353,7 +353,7 @@ test("opening eight parts uses the final 3D workspace before the first solid and
     react:hooks.react,"react/jsx-runtime":require("react/jsx-runtime"),"./project-pane.module.css":{default:{}},
     "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),"@/lib/cad/sketch":{planes:[]},
-    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",async buildProject(doc,signal,cache,repair,emit){
+    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad/index.ts"),serialize:()=>"{}",async buildProject(doc,signal,cache,repair,emit){
       const items=parts.map(part=>({part,solid:{}}));
       emit?.(items[0]);
       await gate.promise;
@@ -405,8 +405,8 @@ test("draft keeps the preview out of the completed count and rechecks dimensions
     "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),"@/lib/cad/sketch":{planes:[]},
     "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[332,412,170]})},
-    "@/lib/cad/cad-program":require("../src/lib/cad/cad-program.ts"),
-    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",sideCutCandidate:()=>undefined,
+    "@/lib/cad/cad-program":require("../src/lib/cad/cad-program/index.ts"),
+    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad/index.ts"),serialize:()=>"{}",sideCutCandidate:()=>undefined,
       async buildProject(doc,signal,cache,repair,emit){
         const items=parts.slice(broken?1:0).map(part=>({part,solid:{bounds:[0,0,0,332,412,170]}}));
         items.forEach(emit);
@@ -447,7 +447,7 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
     "lucide-react":require("lucide-react"),"./save-name-button":{SaveNameButton:()=>null},
     "../preview/preview-file-store":lib,"./project-pane.module.css":{default:{editStatus:"editStatus"}},
     "@/lib/cad/sketch":{planes:[]},
-    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",buildProject:async(doc,signal,cache,repair,emit)=>{
+    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad/index.ts"),serialize:()=>"{}",buildProject:async(doc,signal,cache,repair,emit)=>{
       const items=doc.parts.map(part=>({part,solid:{packet:{}}}));
       items.forEach(emit);
       return {items,issues:[],cache,warnings:[]};
@@ -574,7 +574,7 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
 
 test("AI CAD reserves each repair before sending, rejects late answers and never retries on reopen",async t=>{
   // Run the pane's draft callback with real project validation, build loop and session client.
-  const cad=require("../src/lib/cad/mscad.ts"), ai=require("../src/lib/cad/ai-cad.ts");
+  const cad=require("../src/lib/cad/mscad/index.ts"), ai=require("../src/lib/cad/ai-cad.ts");
   const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
   for(const scenario of ["mismatch","third","log-failure","repair-photo-correct","repair-photo-cancel","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
     "photo-ok","photo-switch","photo-cancel","photo-correct","photo-fail","photo-revision","photo-chat","photo-close"]){
@@ -680,7 +680,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       react:hooks.react,"react/jsx-runtime":require("react/jsx-runtime"),"./project-pane.module.css":{default:{editStatus:"editStatus"}},
       "@/components/button/button":{Button:"button"},"@/components/spinner/spinner":{Spinner:()=>null},
       zod:require("zod"),"@/lib/cad/mscad":cad,"@/lib/cad/ai-cad":ai,
-      "@/lib/cad/cad-program":require("../src/lib/cad/cad-program.ts"),
+      "@/lib/cad/cad-program":require("../src/lib/cad/cad-program/index.ts"),
       "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[20,20,10]})},
       "./drawing-thumbnail":{reviewShot:async()=>"image"},
       "@/lib/http":{http:{request:async()=>Response.json({id:"image",mime:"image/webp"})}},

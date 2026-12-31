@@ -2,7 +2,7 @@ import frames from "./cad-frames.cjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { unzipSync } from "fflate";
-import { start, change, serialize, deserialize, pack, unpack, buildSolid, buildWithRepair, buildProject } from "../src/lib/cad/mscad.ts";
+import { start, change, serialize, deserialize, pack, unpack, buildSolid, buildWithRepair, buildProject } from "../src/lib/cad/mscad/index.ts";
 
 const baseUrl=process.env.MUTIS_CAD_TEST_URL??"http://127.0.0.1:7878";
 const part = {

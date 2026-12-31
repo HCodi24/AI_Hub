@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildProject,projectSchema,sideCutCandidate,change,start,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {buildProject,projectSchema,sideCutCandidate,change,start,pack,unpack} from "../src/lib/cad/mscad/index.ts";
 import {projections} from "./drawing-reference.ts";
 import {mergeStep} from "./step-reference.ts";
-import {cadTraceFrame,compileProgram} from "../src/lib/cad/cad-program.ts";
+import {cadTraceFrame,compileProgram} from "../src/lib/cad/cad-program/index.ts";
 import {verifyGeometry,meshVerdict} from "./mesh-reference.mjs";
 
 // Synthetic reference, not the user's original drawing. Two opposite 4 mm walls.

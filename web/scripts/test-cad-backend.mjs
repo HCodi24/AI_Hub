@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildSolid} from "../src/lib/cad/mscad.ts";
-import {measureGeometry,formatMeasurement,DimensionMismatch} from "../src/lib/cad/cad-program.ts";
+import {buildSolid} from "../src/lib/cad/mscad/index.ts";
+import {measureGeometry,formatMeasurement,DimensionMismatch} from "../src/lib/cad/cad-program/index.ts";
 
 const base=process.env.MUTIS_CAD_TEST_URL;
 test("desktop OCCT → dimensions → draft and AI result",{skip:!base},async t=>{
