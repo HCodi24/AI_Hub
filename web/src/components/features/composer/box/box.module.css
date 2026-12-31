@@ -4,7 +4,6 @@
 .attachments > summary[aria-disabled="true"] { cursor: default; opacity: 1; }
 .attachmentMenu { position: absolute; bottom: calc(100% + var(--space-3)); left: 0; min-width: 220px; padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius); background: var(--color-surface-raised); box-shadow: var(--shadow-2); z-index: var(--z-toolbar); }
 .attachmentMenu > button { display: flex; justify-content: flex-start; width: 100%; min-height: 44px; white-space: nowrap; }
-.attachmentMenu > button[aria-pressed="true"] { color: var(--accent); background: var(--green-bg); }
 .submenuBack { font-weight: 600; color: var(--muted); }
 .menuDivider { height: 1px; margin: 4px 6px; background: var(--border); }
 .attachments[data-debate="true"] > summary { color: var(--accent); }

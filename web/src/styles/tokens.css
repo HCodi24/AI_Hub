@@ -11,6 +11,11 @@
   --menu-radius: var(--radius); --menu-item-radius: var(--radius-small);
   --card-radius: var(--radius); --dialog-radius: var(--radius);
   --toolbar-radius: 999px;
+  /* The theme link color follows a custom accent and stays blue in the default light theme. */
+  --selection-ink: var(--link);
+  --selection-hover: color-mix(in srgb, var(--selection-ink) 6%, transparent);
+  --selection-bg: color-mix(in srgb, var(--selection-ink) 14%, transparent);
+  --selection-down: color-mix(in srgb, var(--selection-ink) 22%, transparent);
   --titlebar-height: 40px; /* desktop window title strip (window-controls) */
   --shadow-1: 0 1px 2px #00000033;
   --shadow-2: 0 4px 12px #0000004d;

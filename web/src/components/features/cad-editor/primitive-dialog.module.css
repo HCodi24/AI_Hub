@@ -34,7 +34,7 @@
   border-radius: 8px;
 }
 .dialog fieldset button { cursor: pointer; }
-.dialog [aria-pressed="true"], .dialog footer button:last-child {
+.dialog footer button:last-child {
   background: var(--text);
   color: var(--bg);
 }

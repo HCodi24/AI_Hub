@@ -23,6 +23,30 @@ button { display: inline-flex; align-items: center; justify-content: center; gap
 button:disabled { cursor: default; opacity: .5; }
 button:active:enabled, a:active { opacity: .75; }
 button:hover:enabled, summary:hover { background: var(--color-muted); }
+/* Permission warnings and the theme's sliding indicator have their own states. */
+@media (forced-colors: none) {
+  :root body button[aria-pressed]:not([data-permission], [data-glass="theme-control"] *) {
+    transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast), opacity var(--duration-fast), transform var(--duration-normal) var(--ease-out);
+    &[aria-pressed="false"]:enabled:hover {
+      background: var(--selection-hover);
+      color: color-mix(in srgb, var(--selection-ink) 80%, var(--text));
+    }
+    &[aria-pressed="true"] {
+      background: var(--selection-bg);
+      color: var(--selection-ink);
+      border-color: transparent;
+      box-shadow: none;
+    }
+    &:enabled:active {
+      background: var(--selection-down);
+      color: var(--selection-ink);
+      opacity: 1;
+    }
+  }
+}
+@media (forced-colors: active) {
+  button[aria-pressed="true"] { border-color: Highlight; color: Highlight; }
+}
 a { color: var(--link); text-underline-offset: 3px; }
 a:hover { opacity: .8; }
 /* No blue focus ring anywhere (user choice); !important also beats the per-component focus rules. */

@@ -19,6 +19,6 @@
 .card header > strong { flex: 1; min-width: 120px; font-size: var(--font-14); font-weight: 600; }
 .card header time { font-size: var(--font-12); color: var(--muted); }
 .card footer { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: var(--space-3); margin-top: var(--space-4); }
-.card button[aria-selected=true], .card button[aria-pressed=true] { color: var(--accent); background: var(--green-bg); }
+.card button[aria-selected=true] { color: var(--selection-ink); background: var(--selection-bg); }
 .card h3 { font-size: var(--font-16); }
 .chips > span { display: inline-flex; gap: var(--space-1); align-items: center; }

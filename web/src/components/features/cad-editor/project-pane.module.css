@@ -36,7 +36,6 @@
 .partial p { margin: 6px 12px; }
 .partial ul { margin: 0; padding: 0 6px 6px; list-style: none; }
 .partial li button { width: 100%; min-height: 36px; padding: 6px; border: 0; border-radius: 6px; text-align: left; overflow-wrap: anywhere; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.partial li button:hover, .partial li button[aria-pressed="true"] { background: var(--border); }
 .parameters { display: grid; gap: 8px; padding: 16px; grid-template-columns: minmax(0, 1fr); }
 .parameters input { margin-left: auto; min-width: 0; }
 .tools { max-height: 40vh; overflow: auto; flex: none; font-size: 13px; }
@@ -334,9 +333,9 @@ form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color:
   white-space: nowrap;
 }
 .toolbar button:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
-.toolbar button[aria-expanded="true"], .toolbar button[aria-pressed="true"] {
-  background: var(--color-muted);
-  color: var(--accent);
+.toolbar button[aria-expanded="true"] {
+  background: var(--selection-bg);
+  color: var(--selection-ink);
 }
 .history { border-right: 1px solid var(--border); padding-right: 6px; margin-right: 3px; }
 .history > button, .direct > button, .group > button, .more > button {
@@ -367,8 +366,8 @@ form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color:
   border-radius: 999px;
 }
 .toolbar:not([data-sheet]) .more > button { width: 28px; padding: 0; }
-.toolbar:not([data-sheet]) :is(.group,.more) > button:hover,
-.toolbar:not([data-sheet]) .direct > button:hover, .history > button:enabled:hover { background: var(--color-muted); }
+.toolbar:not([data-sheet]) :is(.group,.more) > button[aria-expanded="false"]:hover,
+.history > button:enabled:hover { background: var(--selection-hover); color: var(--selection-ink); }
 .group, .more { position: relative; }
 .more { margin-left: auto; }
 .dropdown {

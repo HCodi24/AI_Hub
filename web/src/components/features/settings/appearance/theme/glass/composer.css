@@ -33,19 +33,6 @@
   background: var(--glass-hover-material);
 }
 
-[data-style="glass"] [data-glass="toolbar"] [data-glass="debate-button"][aria-pressed="true"] {
-  color: var(--accent);
-  background:
-    linear-gradient(color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent) 18%, transparent)) padding-box,
-    var(--glass-control-material);
-}
-
-[data-style="glass"] [data-glass="toolbar"] [data-glass="debate-button"][aria-pressed="true"]:hover:enabled {
-  background:
-    linear-gradient(color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent) 24%, transparent)) padding-box,
-    var(--glass-hover-material);
-}
-
 [data-style="glass"] [data-glass="model-group"] {
   display: flex;
   align-items: center;

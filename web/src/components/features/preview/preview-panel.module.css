@@ -19,7 +19,6 @@
 .address .reload { position: absolute; inset-inline-end: 3px; top: 50%; transform: translateY(-50%); width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 999px; }
 .barControls { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); }
 .bar:has(button[aria-pressed="true"]) { box-shadow: inset 0 -2px var(--accent); }
-.bar button[aria-pressed="true"] { background: var(--accent); color: var(--color-on-accent); border-color: var(--accent); }
 .metaBar { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--space-2); min-height: 34px; padding: 4px var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--font-12); font-variant-numeric: tabular-nums; color: var(--muted); }
 .metaBar:empty { display: none; }
 .serverGroup { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; overflow: hidden; }

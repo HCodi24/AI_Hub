@@ -251,11 +251,6 @@
 }
 
 .tree .actions button:disabled { opacity: .45; cursor: default; }
-.tree .actions button[aria-pressed="true"], .tree .cards .singleFile[aria-pressed="true"] {
-  background: color-mix(in srgb, #3887ed 18%, transparent);
-  box-shadow: inset 3px 0 #3887ed;
-  color: var(--text);
-}
 
 .cards {
   min-height: 72px;
@@ -281,7 +276,7 @@
   outline-offset: -2px;
 }
 .projectBranch:has(.singleFile[aria-pressed="true"]) > details > summary {
-  background: color-mix(in srgb, #3887ed 10%, transparent);
+  background: var(--selection-hover);
 }
 .projectBranch .subgroup { margin-left: 14px; }
 .projectBranch .subgroup summary { box-sizing: border-box; }
@@ -314,7 +309,6 @@
 .tree .subgroup > .groupToggle { top: 1px; right: 1px; }
 .tree .cards [data-movable="true"] > details > summary { padding-right: 70px; }
 .tree .moveGroup { position:absolute; top:2px; right:35px; width:30px; height:30px; }
-.tree .moveGroup[aria-pressed="true"] { background:color-mix(in srgb, #3887ed 18%, transparent); }
 .groupPosition { display:grid; gap:7px; padding:10px; font-size:12px; border-bottom:1px solid var(--border); }
 .groupPosition label, .groupPosition div { display:flex; align-items:center; gap:8px; justify-content:flex-end; }
 .groupPosition input { min-width:0; flex:1; width:0; padding:5px; background:transparent; color:inherit; border:1px solid var(--border); border-radius:4px; }
@@ -329,7 +323,7 @@
   font-size: 12px;
   border: 0;
 }
-.tree .partHistory > summary[aria-current=true] { background: var(--accent-soft); }
+.tree .partHistory > summary[aria-current=true] { background: var(--selection-bg); color: var(--selection-ink); }
 .tree .partHistory > summary[data-hidden=true] { color: var(--muted); }
 .cards span:where(:not([data-history] span)) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree :is(button:enabled, summary):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
@@ -576,12 +570,6 @@
 .chipBtn:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
-}
-
-.chipBtn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--text);
 }
 
 .pillGroup .reloadBtn {

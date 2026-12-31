@@ -61,11 +61,6 @@
   color: var(--muted);
 }
 
-[data-style="glass"] section[data-glass="token-dashboard"] [role="group"] button[aria-pressed="true"] {
-  background: var(--color-muted);
-  color: var(--text);
-}
-
 [data-style="glass"] section[data-glass="token-dashboard"] [data-glass="dash-tile"] {
   background: var(--color-muted);
 }
