@@ -42,6 +42,8 @@ namespace {
 struct FailureLocation {
     size_t step=0, sketch=0, stroke=0, contour=0, other=0;
     double gap=0;
+    double material[3]={}, cutter[3]={};
+    size_t hasNearest=0;
 };
 struct BuildFailure : FailureLocation {
     const char* code="UNKNOWN";
@@ -144,7 +146,7 @@ struct Profile {
         failure.contour=0;
     }
     // A contour inside another is a hole in it; contours apart from each other are separate faces.
-    TopoDS_Shape face(BuildFailure& failure, std::vector<size_t>* regions=nullptr) const {
+    TopoDS_Shape face(BuildFailure& failure, std::vector<size_t>* regions=nullptr, bool* nested=nullptr) const {
         const size_t n=loops.size();
         std::vector<Bnd_Box> boxes(n);
         std::vector<TopoDS_Face> disks(n);
@@ -176,14 +178,37 @@ struct Profile {
         failure.contour=0;
         std::sort(order.rbegin(),order.rend());
         std::vector<std::pair<size_t,std::vector<size_t>>> outlines;
-        for(const auto& item:order) {
-            const size_t i=item.second;
+        // Boundaries cannot touch or cross. The smallest enclosing loop is the
+        // direct parent. Inside a hole, material starts again as a new face.
+        std::vector<size_t> region(n,n);
+        for(size_t k=0;k<n;++k) {
+            const size_t i=order[k].second;
             const auto point=BRep_Tool::Pnt(TopoDS::Vertex(TopExp_Explorer(loops[i],TopAbs_VERTEX).Current()));
-            auto owner=std::find_if(outlines.begin(),outlines.end(),[&](const auto& o) {
-                return BRepClass_FaceClassifier(disks[o.first],point,1e-7).State()==TopAbs_IN;
-            });
-            if(owner==outlines.end()) outlines.push_back({i,{}});
-            else owner->second.push_back(i);
+            size_t owner=n;
+            for(size_t prev=k;prev>0;--prev) {
+                const size_t j=order[prev-1].second;
+                if(boxes[j].IsOut(point)) continue;
+                auto state=BRepClass_FaceClassifier(disks[j],point,1e-7).State();
+                if(state==TopAbs_OUT) continue;
+                if(state!=TopAbs_IN) {
+                    failure.contour=i+1;
+                    failure.other=j+1;
+                    throw ProfileError{"INVALID_HOLES"};
+                }
+                owner=region[j];
+                // Only fuse and cut have existing stock supporting nested regions.
+                if(owner==n && !nested) {
+                    failure.contour=i+1;
+                    failure.other=j+1;
+                    throw ProfileError{"INVALID_HOLES"};
+                }
+                if(owner==n) *nested=true;
+                break;
+            }
+            if(owner==n) {
+                region[i]=outlines.size();
+                outlines.push_back({i,{}});
+            } else outlines[owner].second.push_back(i);
         }
         TopoDS_Compound all;
         BRep_Builder builder;
@@ -198,7 +223,7 @@ struct Profile {
                 ShapeFix_Face fix(mk.Face());
                 fix.FixOrientation(); // holes must run against their outline
                 f=fix.Face();
-                // Rejects a contour nested inside a hole.
+                // Validate each material island with only its immediate holes.
                 if(!BRepCheck_Analyzer(f).IsValid()) throw ProfileError{"INVALID_HOLES"};
             }
             if(outlines.size()==1) return f;
@@ -230,15 +255,26 @@ static bool reachesMaterial(const TopoDS_Shape& shape,const TopoDS_Shape& tool,
         BRepBndLib::Add(it.Current(),region);
         bool possible=false;
         double gap=Precision::Infinite();
+        gp_Pnt material,cutter;
         for(const auto& [body,bounds]:bodies) {
             if(bounds.Distance(region)>=gap) continue;
             BRepExtrema_DistShapeShape distance(body,it.Current());
             // Leave ambiguous contacts to the boolean operation and volume check.
-            if(!distance.IsDone() || distance.InnerSolution() || distance.Value()<=Precision::Confusion()) {
+            if(!distance.IsDone() || distance.InnerSolution() || !distance.NbSolution()) {
                 possible=true;
                 break;
             }
-            gap=std::min(gap,distance.Value());
+            if(distance.Value()<gap){
+                gap=distance.Value();
+                material=distance.PointOnShape1(1);
+                cutter=distance.PointOnShape2(1);
+            }
+            if(gap<=Precision::Confusion()){possible=true;break;}
+        }
+        if(gap<Precision::Infinite() && (!possible || regions.size()==1)){
+            material.Coord(failure.material[0],failure.material[1],failure.material[2]);
+            cutter.Coord(failure.cutter[0],failure.cutter[1],failure.cutter[2]);
+            failure.hasNearest=1;
         }
         if(!possible) {
             if(index<regions.size()) {
@@ -254,8 +290,21 @@ static bool reachesMaterial(const TopoDS_Shape& shape,const TopoDS_Shape& tool,
     return true;
 }
 
-bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFailure& failure) {
+struct FitCut {
+    size_t step;
+    gp_Ax2 axes;
+    TopoDS_Shape stock, tool, profile;
+    bool probe=false;
+    gp_Ax2 sketchAxes;
+};
+struct StepSolid {
+    size_t step;
+    TopoDS_Shape tool;
+};
+bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFailure& failure,
+                   std::vector<FitCut>* cuts=nullptr,std::vector<StepSolid>* solids=nullptr) {
     size_t step=0;
+    std::vector<TopoDS_Shape> inputs;
     while(p<end) {
         // Set before invoking OCCT so exceptions preserve the failing step too.
         failure={};
@@ -264,12 +313,15 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
         const int op=int(p[0]),axis=int(p[2]),count=int(p[3]);
         const double value=p[1];
         p+=4;
+        inputs.push_back(shape);
+        if(op==20) continue; // suppressed cosmetic finish, preserve feature indices
         const gp_Dir dir=axis==0?gp::DX():axis==1?gp::DY():gp::DZ();
         if(op<=7) {
             failure.sketch=1;
             Profile a(p,end,failure);
             std::vector<size_t> regions;
-            auto face=a.face(failure,op==2 ? &regions : nullptr);
+            bool nested=false;
+            auto face=a.face(failure,op==2 ? &regions : nullptr,(op==2 || op==3) ? &nested : nullptr);
             failure.contour=0;
             if(op<=4) {
                 failure.code="EXTRUDE_FAILED";
@@ -278,19 +330,45 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 auto tool=BRepPrimAPI_MakePrism(face,gp_Vec(a.axes.Direction())*value).Shape();
                 if(tool.IsNull()) return false;
                 failure.code="UNKNOWN";
-                if(op==1) shape=tool;
+                if(op==1) { shape=tool; if(solids && step<=32) solids->push_back({step,tool}); }
                 if(op==2) {
+                    // A probe replays through the cut frame and final placement without cutting.
+                    if(cuts && cuts->size()==1 && cuts->front().probe && cuts->front().step==step) {
+                        cuts->front()={step,a.axes,shape,tool,face,true,a.axes};
+                        continue;
+                    }
                     if(!reachesMaterial(shape,tool,a,regions,failure)) return failure.fail("CUT_NO_EFFECT");
+                    if(nested) {
+                        // A touching inner tool can be masked by a successful outer cut.
+                        size_t index=0;
+                        for(TopExp_Explorer it(tool,TopAbs_SOLID);it.More();it.Next(),++index) {
+                            auto common=BRepAlgoAPI_Common(shape,it.Current()).Shape();
+                            if(common.IsNull() || !(volume(common)>0.)) {
+                                failure.contour=regions.at(index)+1;
+                                failure.stroke=a.starts.at(regions[index]);
+                                return failure.fail("CUT_NO_EFFECT");
+                            }
+                        }
+                    }
+                    if(cuts) for(auto& cut:*cuts) if(cut.step==step)
+                        cut={step,a.axes,shape,tool,face};
                     const double before=volume(shape);
                     shape=BRepAlgoAPI_Cut(shape,tool).Shape();
                     if(shape.IsNull()) return failure.fail("INVALID_SOLID");
                     if(volume(shape)>=before) return failure.fail("CUT_NO_EFFECT");
+                    if(nested) {
+                        TopExp_Explorer solids(shape,TopAbs_SOLID);
+                        if(!solids.More()) return failure.fail("INVALID_SOLID");
+                        solids.Next();
+                        if(solids.More()) return failure.fail("INVALID_SOLID");
+                    }
                 }
-                if(op==3) shape=BRepAlgoAPI_Fuse(shape,tool).Shape();
+                if(op==3) { shape=BRepAlgoAPI_Fuse(shape,tool).Shape(); if(solids && step<=32) solids->push_back({step,tool}); }
                 if(op==4) shape=BRepAlgoAPI_Common(shape,tool).Shape();
             } else if(op==5) {
                 gp_Ax1 ax(a.axes.Location(),axis==0?a.axes.XDirection():a.axes.YDirection());
                 shape=BRepPrimAPI_MakeRevol(face,ax,value*3.141592653589793/180.).Shape();
+                if(solids && step<=32) solids->push_back({step,shape});
             } else {
                 failure.sketch=2;
                 Profile b(p,end,failure);
@@ -307,10 +385,12 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                     loft.AddWire(a.wire);loft.AddWire(b.wire);
                     loft.Build();if(!loft.IsDone()) return false;
                     shape=loft.Shape();
+                    if(solids && step<=32) solids->push_back({step,shape});
                 } else {
                     if(b.loops.size()!=1) return false;
                     failure.sketch=0;
                     shape=BRepOffsetAPI_MakePipe(b.wire,face).Shape();
+                    if(solids && step<=32) solids->push_back({step,shape});
                 }
             }
         } else if(op==15) {
@@ -335,16 +415,29 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
             loft.Build();
             if(!loft.IsDone() || loft.Shape().ShapeType()!=TopAbs_SOLID) return false;
             shape=loft.Shape();
-        } else if(op==8 || op==9 || op==13 || op==16 || op==17) {
-            const bool bevel=op==9 || op==17;
-            const bool selected=op==16 || op==17;
+            if(solids && step<=32) solids->push_back({step,shape});
+        } else if(op==8 || op==9 || op==13 || (op>=16 && op<=19)) {
+            const bool bevel=op==9 || op==17 || op==19;
+            const bool selected=op>=16;
+            std::vector<int> groups;
+            if(op>=18) {
+                if(count<2 || count>18 || end-p<count) return failure.fail("INVALID_EDGE_SELECTION");
+                for(int k=0;k<count;k++) groups.push_back(int(*p++));
+            } else if(selected) groups.push_back(count);
+            unsigned matched=0;
             auto bounds=[](const TopoDS_Shape& s,double* b) {
                 Bnd_Box box;
                 BRepBndLib::AddOptimal(s,box,false,false);
                 box.Get(b[0],b[1],b[2],b[3],b[4],b[5]);
             };
             double part[6];
-            if(selected) bounds(shape,part);
+            TopTools_IndexedMapOfShape original;
+            if(selected && axis<0) {
+                if(size_t(-axis)>=step) return failure.fail("INVALID_EDGE_SELECTION");
+                const auto& base=inputs[-axis-1];
+                bounds(base,part);
+                TopExp::MapShapes(base,TopAbs_EDGE,original);
+            } else if(selected) bounds(shape,part);
             std::vector<TopoDS_Edge> targets;
             TopTools_IndexedMapOfShape edges;
             TopExp::MapShapes(shape,TopAbs_EDGE,edges);
@@ -359,28 +452,74 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 if(selected) {
                     double edge[6];
                     bounds(e,edge);
-                    bool matches=true;
+                    int planes=0;
                     for(int k=0;k<6;k++) {
                         // The whole edge must lie on every requested plane.
-                        if((count & (1<<k)) && std::abs(edge[(k+3)%6]-part[k])>1e-6)
-                            matches=false;
+                        if(std::abs(edge[(k+3)%6]-part[k])<=1e-6) planes|=1<<k;
                     }
-                    if(!matches) continue;
+                    unsigned hits=0;
+                    for(size_t k=0;k<groups.size();k++)
+                        if((planes & groups[k])==groups[k]) hits|=1u<<k;
+                    if(!hits) continue;
+                    // Two planes identify a line. Only accept surviving spans
+                    // of an actual original edge, never a new rib on that line.
+                    if(axis<0) {
+                        bool survives=false;
+                        for(int k=1;k<=original.Extent() && !survives;k++) {
+                            const auto& old=TopoDS::Edge(original(k));
+                            if(BRep_Tool::Degenerated(old) || BRepAdaptor_Curve(old).GetType()!=GeomAbs_Line) continue;
+                            double prior[6];
+                            bounds(old,prior);
+                            survives=true;
+                            for(int d=0;d<3;d++)
+                                if(edge[d]<prior[d]-1e-6 || edge[d+3]>prior[d+3]+1e-6 ||
+                                   (edge[d+3]-edge[d]<1e-6 && prior[d+3]-prior[d]>1e-6)) survives=false;
+                        }
+                        if(!survives) continue;
+                    }
+                    matched|=hits;
                 }
                 targets.push_back(e);
             }
+            for(size_t k=0;k<groups.size();k++) {
+                if(!(matched & (1u<<k))) {
+                    failure.other=k+1;
+                    return failure.fail("NO_MATCHING_EDGE");
+                }
+            }
             if(targets.empty()) return failure.fail("NO_MATCHING_EDGE");
             failure.code=bevel?"CHAMFER_FAILED":"FILLET_FAILED";
-            if(bevel) {
-                BRepFilletAPI_MakeChamfer chamfer(shape);
-                for(const auto& e:targets) chamfer.Add(value,e);
-                shape=chamfer.Shape();
-            } else {
-                BRepFilletAPI_MakeFillet fillet(shape);
-                for(const auto& e:targets) fillet.Add(value,e);
-                shape=fillet.Shape();
+            auto attempt=[&](double size)->TopoDS_Shape {
+                try {
+                    TopoDS_Shape result;
+                    if(bevel) {
+                        BRepFilletAPI_MakeChamfer chamfer(shape);
+                        for(const auto& e:targets) chamfer.Add(size,e);
+                        result=chamfer.Shape();
+                    } else {
+                        BRepFilletAPI_MakeFillet fillet(shape);
+                        for(const auto& e:targets) fillet.Add(size,e);
+                        result=fillet.Shape();
+                    }
+                    if(!result.IsNull() && TopExp_Explorer(result,TopAbs_SOLID).More()
+                       && BRepCheck_Analyzer(result).IsValid()) return result;
+                } catch(const Standard_Failure&) {}
+                return {};
+            };
+            auto finished=attempt(value);
+            if(finished.IsNull()){
+                // Only suggest a tested lower bound. Never silently shrink the requested finish.
+                double lo=0,hi=value;
+                for(int k=0;k<10 && hi-lo>0.001;k++){
+                    double mid=(lo+hi)/2;
+                    if(attempt(mid).IsNull()) hi=mid;
+                    else lo=mid;
+                }
+                failure.gap=lo;
+                return false;
             }
-            failure.code="UNKNOWN";
+            shape=finished;
+            continue;
         } else if(op==10) {
             TopoDS_Shape lid;
             double best=-1e100;
@@ -404,14 +543,22 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 gp_Trsf tr;tr.SetTranslation(gp_Vec(dir)*(i*value));
                 builder.Add(copies,shape.Moved(TopLoc_Location(tr)));
             }
+            if(solids) solids->clear();
             shape=copies;
         } else if(op==12) {
             gp_Trsf tr;tr.SetMirror(gp_Ax2(gp::Origin(),dir));
+            if(cuts) cuts->clear(); // A reflected profile needs a new handedness.
+            if(solids) solids->clear();
             shape=BRepBuilderAPI_Transform(shape,tr,true).Shape();
         } else if(op==14 && end-p==7) {
             gp_Trsf tr;
             tr.SetRotation(gp_Quaternion(p[3],p[4],p[5],p[6]));
             tr.SetTranslationPart(gp_Vec(p[0],p[1],p[2]));
+            if(cuts) for(auto& cut:*cuts) if(!cut.stock.IsNull()){
+                cut.axes.Transform(tr);
+                for(auto s:{&cut.stock,&cut.tool,&cut.profile}) s->Move(TopLoc_Location(tr));
+            }
+            if(solids) for(auto& s:*solids) s.tool.Move(TopLoc_Location(tr));
             shape=BRepBuilderAPI_Transform(shape,tr,true).Shape();
             p+=7;
         } else return false;

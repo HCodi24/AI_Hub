@@ -8,7 +8,7 @@ const MAX_PICTURES: u8 = 3;
 pub(crate) enum Event {
     Repair {
         attempt: u8,
-        failures: u8,
+        failures: u16,
         diagnostic: Diagnostic,
         #[serde(rename = "fixedCut", default)]
         fixed_cut: bool,
@@ -31,13 +31,42 @@ pub(crate) struct Diagnostic {
     instance: Option<u16>,
     contours: Option<Vec<u16>>,
     error_mm: Option<f64>,
+    fit_metrics: Option<FitMetrics>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct FitMetrics {
+    shortfall_mm: Option<f64>,
+    missing_area_mm2: Option<f64>,
+    volume_mm3: Option<f64>,
+}
+
+impl FitMetrics {
+    fn values(&self) -> [Option<f64>; 3] {
+        [self.shortfall_mm, self.missing_area_mm2, self.volume_mm3]
+    }
+
+    // Compare like units only. A missing measurement is not a zero error.
+    fn improves(&self, previous: &Self) -> bool {
+        let mut better = false;
+        for (now, old) in self.values().into_iter().zip(previous.values()) {
+            match (now, old) {
+                (Some(a), Some(b)) if a <= b => better |= a < b,
+                (None, None) => {}
+                _ => return false,
+            }
+        }
+        better
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct Best {
     location: Diagnostic,
-    failures: u8,
+    failures: u16,
     distance: Option<f64>,
+    fit_metrics: Option<FitMetrics>,
     #[serde(default)]
     retried_cut: bool,
 }
@@ -50,16 +79,21 @@ pub(super) struct Review {
 }
 
 impl Review {
-    fn improvement(&mut self, mut location: Diagnostic, failures: u8) -> bool {
+    fn improvement(&mut self, mut location: Diagnostic, failures: u16) -> bool {
         let distance = location.error_mm.take();
+        let fit_metrics = location.fit_metrics.take();
         if let Some(best) = self.seen.iter_mut().find(|b| b.location == location) {
-            let closer = matches!((distance, best.distance), (Some(a), Some(b)) if a < b);
+            let closer = match (&fit_metrics, &best.fit_metrics) {
+                (Some(now), Some(old)) => now.improves(old),
+                _ => matches!((distance, best.distance), (Some(a), Some(b)) if a < b),
+            };
             if failures > best.failures {
                 return false;
             }
             if failures == best.failures && !closer {
                 // A depth-only edit cannot fix a lateral miss. Allow one change of strategy.
-                if location.code != "CUT_NO_EFFECT" || best.retried_cut || distance != best.distance {
+                if location.code != "CUT_NO_EFFECT" || best.retried_cut || distance != best.distance
+                {
                     return false;
                 }
                 best.retried_cut = true;
@@ -67,11 +101,13 @@ impl Review {
             }
             best.failures = failures;
             best.distance = distance;
+            best.fit_metrics = fit_metrics;
         } else {
             self.seen.push(Best {
                 location,
                 failures,
                 distance,
+                fit_metrics,
                 retried_cut: false,
             });
         }
@@ -107,7 +143,6 @@ impl Session {
                     .pending
                     .as_ref()
                     .is_some_and(|p| p.token == token && !p.incomplete)
-                    || used != 0
                     || review.pictures.checked_add(1) != Some(attempt)
                 {
                     return Err(STALE);
@@ -128,19 +163,26 @@ impl Session {
                 if used.checked_add(1) != Some(attempt) || review.pictures != 0 {
                     return Err(STALE);
                 }
-                if !(1..=100).contains(&failures)
+                // Up to 100 parts, each with 16 fits and a separate overlap.
+                if !(1..=1700).contains(&failures)
                     || !(1..=32).contains(&diagnostic.step)
                     || diagnostic.code.is_empty()
                     || diagnostic.code.len() > 64
                     || diagnostic.contours.as_ref().is_some_and(|c| c.len() > 2)
                     || diagnostic.error_mm.is_some_and(|d| d < 0.)
+                    || diagnostic.fit_metrics.as_ref().is_some_and(|m| {
+                        m.values()
+                            .into_iter()
+                            .flatten()
+                            .any(|v| !v.is_finite() || v < 0.)
+                    })
                 {
                     return Err(BAD);
                 }
                 if review.stopped.is_none() {
                     review.stopped = if used >= MAX_REPAIRS {
                         Some("limit".into())
-                    } else if fixed_cut {
+                    } else if fixed_cut || diagnostic.code == "UNVERIFIED_FIT" {
                         Some("manual".into())
                     } else if !review.improvement(diagnostic, failures) {
                         Some("unchanged".into())

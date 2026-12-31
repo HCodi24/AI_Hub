@@ -6,7 +6,7 @@ import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { notify } from "@/components/toast/toast";
-import { buildProject, buildWithRepair, deserialize, maxFile, pack, serialize, start, unpack,
+import { buildProject, buildWithRepair, canSaveFitDraft, deserialize, maxFile, pack, serialize, start, unpack,
   type History, type Part, type PartIssue, type Project, type Solid } from "@/lib/cad/mscad";
 import { drawDrawing } from "./drawing-thumbnail";
 import { SaveNameButton } from "./save-name-button";
@@ -240,7 +240,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   const [editing,edit] = useState<Part | "new" | null>(null);
   const [load,setLoad]=useState<{doc:Project;stream:ProjectStream;visible?:Sketch[]}>();
   const [focusIssue,setFocusIssue]=useState<{id:string}>();
-  const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; issues:PartIssue[]; mismatch?:DimensionMismatch }>();
+  const [built,setBuilt] = useState<{ doc: typeof doc; items: BuiltPart[]; issues:PartIssue[]; warnings:string[]; mismatch?:DimensionMismatch }>();
   const mismatch=built?.doc===doc?built.mismatch:undefined;
   const [kept,setKept]=useState<Project>();
   const compact=!!mismatch && kept===doc;
@@ -250,6 +250,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   const fixedCut=pending && selectedIssue && sideCutCandidate(doc,selectedIssue);
   const [error,setError] = useState("");
   const complete=built?.doc===doc && !issues.length && !error;
+  const fitDraft=!error && built?.doc===doc && built.items.length===doc.parts.length && canSaveFitDraft(issues);
   const [retry,rebuild] = useState(0);
   const repairJob=useRef<AbortController|null>(null);
   const editJob=useRef<AbortController|null>(null);
@@ -287,10 +288,13 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     async function build() {
       thumbnail.current = null;
       setError("");
-      const result=await buildProject(doc,job.signal,cache.current,false,item=>stream.append(item),undefined,pending?"check":undefined);
+      const checkAssembly=pending || doc.assemblyDraft || doc.parts.some(p=>p.fits?.length);
+      const result=await buildProject(doc,job.signal,cache.current,false,item=>stream.append(item),undefined,checkAssembly?"check":undefined);
       job.signal.throwIfAborted();
       const failure=result.issues.find(i=>i.status==="failed" && i.error.diagnostic?.step)??result.issues.find(i=>i.status==="failed");
-      if(failure && !failure.assembly){
+      stream.missingRegions=result.issues.flatMap(({assembly})=>
+        (assembly?.fitErrors??(assembly?.fit?[assembly.fit]:[])).flatMap(f=>f.missingRegions??[]));
+      if(failure && !failure.assembly && !result.items.some(i=>i.part.id===failure.part.id)){
         stream.fallback=await previewBeforeFailure(doc,failure,job.signal,cache.current);
         job.signal.throwIfAborted();
         if(!stream.fallback && pending && lastGood.current?.doc===savedDoc){
@@ -301,18 +305,20 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       }else if(!pending && !result.issues.length)lastGood.current={doc,items:result.items};
       cache.current = result.cache;
       let mismatch:DimensionMismatch|undefined;
-      if(pending?.expected && !result.issues.length){
+      const required=doc.dimensionTarget && ["user","measured"].includes(doc.dimensionTarget.source)?doc.dimensionTarget:undefined;
+      const size=pending?.expected??required?.size,scope=pending?.expected?pending.expectedPart:required?.part??undefined;
+      if(size && !result.issues.length){
         try {
-          const measurement=await measureGeometry(result.items,job.signal,pending.expected,pending.expectedPart,doc);
+          const measurement=await measureGeometry(result.items,job.signal,size,scope,doc);
           job.signal.throwIfAborted();
-          formatMeasurement(result.items,measurement,pending.expected,pending.expectedPart);
+          formatMeasurement(result.items,measurement,size,scope);
         } catch(e) {
           if(!(e instanceof DimensionMismatch))throw e;
           mismatch=e;
           setError(e.message);
         }
       }
-      setBuilt({doc,items:result.items,issues:result.issues,mismatch});
+      setBuilt({doc,items:result.items,issues:result.issues,warnings:result.warnings,mismatch});
     }
     void build().catch(e => { if (!job.signal.aborted) setError(String(e.message)); }).finally(()=>stream.finish());
     return () => {
@@ -335,7 +341,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       // Keep the last complete revision until the whole edit has been checked.
       const mate=next.parts.findIndex(p=>p.id===focus && p.mount && p.mount!==doc.parts.find(q=>q.id===focus)?.mount);
       if(mate>=0 || (!pending && next.parts.length && (next.parts!==doc.parts || next.sketches!==doc.sketches))){
-        const result=await buildProject(next,job.signal,cache.current,false,undefined,pending?mate:undefined);
+        const checkFits=!pending && (next.assemblyDraft || next.parts.some(p=>p.fits?.length));
+        const result=await buildProject(next,job.signal,cache.current,false,undefined,pending?mate:undefined,checkFits?"check":undefined);
         job.signal.throwIfAborted();
         const rejected=result.issues.find(i=>i.part.id===focus);
         if(mate>=0 && rejected)throw rejected.error;
@@ -387,20 +394,21 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     finally{setSaving(false);}
   }
   async function download(name: string) {
-    if (saving || !complete || pending || built?.doc !== doc) return;
+    if (saving || (!fitDraft && (!complete || pending)) || built?.doc !== doc) return;
     setSaving(true);
     try {
-      const canvas = thumbnail.current;
+      const canvas = fitDraft ? null : thumbnail.current;
       const png = doc.parts.length && canvas ? await new Promise<Blob | null>(resolve => canvas.toBlob(resolve)) : null;
-      const zip = await pack({...history,current:{...doc,name}},new Map(built.items.map(item => [item.part.id,item.solid])), png ?? undefined);
+      const snapshot=fitDraft?start({...doc,name,assemblyDraft:true}):{...history,current:{...doc,name}};
+      const zip = await pack(snapshot,new Map(built.items.map(item => [item.part.id,item.solid])), png ?? undefined);
       const a = document.createElement("a");
       const url = URL.createObjectURL(zip);
       a.href = url;
-      a.download = name + ".mscad";
+      a.download = name + (fitDraft ? "-nhap.mscad" : ".mscad");
       a.click();
       setTimeout(() => URL.revokeObjectURL(url),30000);
       // The chosen name becomes the drawing's name, on its tab and its card.
-      if (name !== doc.name) {
+      if (!fitDraft && name !== doc.name) {
         update({...doc,name});
         updateCadFile(storeId,path,{name:name+".mscad"});
       }
@@ -500,7 +508,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       <Button size="sm" title="Làm lại" aria-label="Làm lại" disabled={!edits.future?.length} onClick={() => update("redo")}>
         {drawing ? "Làm lại" : <Redo2 size={17} aria-hidden="true" />}
       </Button>
-      <SaveNameButton small icon={!drawing && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : "Lưu .mscad"} disabled={saving || !complete || !!pending} save={name => void download(name)}
+      <SaveNameButton small icon={!drawing && <Save size={16} aria-hidden="true" />} label={saving ? "Đang lưu…" : fitDraft ? "Lưu nháp .mscad" : "Lưu .mscad"} disabled={saving || (!fitDraft && (!complete || !!pending))} save={name => void download(name)}
         initial={doc.name === "Thiết kế mới" ? doc.parts[0]?.name ?? "" : doc.name} />
   </>;
   const assembly = !drawing && panel==="assembly" && <AssemblyTools key={(selected?.id??"")+revision} doc={doc} part={selected}
@@ -543,6 +551,11 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       </>)}
     {!saved && <div role="alert">Không tự lưu được. Hãy lưu tệp trước khi đóng.</div>}
     {!showing && assembly}
+    {!drawing && !showing && built?.doc===doc && built.warnings.length>0 &&
+      <details className={styles.partial} open>
+        <summary>Cảnh báo tham chiếu ({built.warnings.length}) · Không chặn lưu hoặc xuất</summary>
+        <ul>{built.warnings.map((warning,i)=><li key={i}>{warning}</li>)}</ul>
+      </details>}
     {error && !drawing && !compact && <div role="alert" className={styles.row}>{error} {!mismatch && <Button onClick={()=>rebuild(n => n+1)}>Thử lại</Button>}</div>}
     {!drawing && !showing && (pending || issues.length>0) && <div className={styles.partial}>
       <div className={styles.row}>
@@ -579,7 +592,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         </button>
       </li>)}</ul>}
       {issues.length>0 && <>
-        <p>Chưa thể xuất STEP hoặc lưu tệp .mscad. Chọn chi tiết để sửa.</p>
+        <p>{fitDraft?"Có thể lưu nháp .mscad. Cần xử lý lỗi lắp ráp trước khi xuất STEP.":"Chưa thể xuất STEP hoặc lưu tệp .mscad. Chọn chi tiết để sửa."}</p>
         <ul>{issues.map(({part,status,error})=><li key={part.id}>
           <button type="button" aria-pressed={selected?.id===part.id} onClick={()=>{select(part.id);setPanel(null);setFocusIssue({id:part.id});}}>
             <strong>{status==="failed"?"Lỗi":"Đang chờ"} · {part.name}</strong> — {error.message}

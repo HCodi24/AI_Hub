@@ -84,6 +84,8 @@ fn photo_outline_guidance_only_for_originals() {
     let mut msg: ChatMessage = serde_json::from_value(message(&["a","b"])).unwrap();
     guide_photos(&mut msg);
     assert!(msg.content.contains("construction.views"));
+    assert!(msg.content.contains("front door") && msg.content.contains(r#""end":"front""#));
+    assert!(msg.content.contains("never in edges[]"));
     for suffix in [REVIEW, "\nRequest: Repair CAD step 2"] {
         msg.content = format!("Propose MutiS CAD commands only. Draw{suffix}");
         guide_photos(&mut msg);

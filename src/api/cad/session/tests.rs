@@ -82,17 +82,49 @@ async fn cad_session_api() {
         let turn = Uuid::new_v4();
         let path = root.join("cad-sessions").join(chat.to_string()).join(format!("{turn}.photos"));
         std::fs::write(path, [2u8]).unwrap();
-        let view = json!({"outline":"side","hidden":[],"edges":[]});
+        let view = json!({"outline":"side","hidden":[],"edges":[],"perspective":"Obscured by ruler"});
         let mut cmd = json!({"op":"program","parts":[{"name":"Box","shape":{"kind":"box","length":10,"width":10,"height":10}}]});
         let compile = |command: Value, token: Uuid| call(json!({"op":"compile","revision":initial["revision"],"command":command,"token":token}));
         assert!(compile(cmd.clone(), project).await.unwrap()["doc"].is_object());
         assert!(compile(cmd.clone(), turn).await.unwrap()["error"].as_str().is_some_and(|e|e.contains("construction.views")));
         cmd["construction"] = json!({"body":"Box","integral":[],"separate":[],"uncertain":[],"sequence":["Build"]});
+        cmd["construction"]["views"]=json!([{"outline":"side","edges":[],"hidden":[]},view]);
+        assert!(compile(cmd.clone(),turn).await.unwrap()["error"].as_str().unwrap().contains("profiles"));
         for n in [0, 1, 3, 2] {
             cmd["construction"]["views"] = json!(vec![view.clone(); n]);
             let result = compile(cmd.clone(), turn).await.unwrap();
             assert_eq!(result["doc"].is_object(), n == 2, "{result}");
         }
+        cmd["construction"]["views"][0]["profiles"]=json!([{"plane":"YZ","side":"min",
+            "kind":"inclined","samples":[[0.1,0.2],[0.5,0.1],[0.9,0.0]]}]);
+        assert!(compile(cmd.clone(),turn).await.unwrap()["error"].as_str().unwrap().contains("shapeStep"));
+        cmd["construction"]["views"][0]["profiles"][0]["shapeStep"]=json!(0);
+        assert!(compile(cmd.clone(),turn).await.unwrap()["error"].as_str().unwrap().contains("end"));
+        for (end,side,ok) in [("front","max",false),("rear","min",false),("rear","max",true),("front","min",true)] {
+            cmd["construction"]["views"][0]["profiles"][0]["end"]=json!(end);
+            cmd["construction"]["views"][0]["profiles"][0]["side"]=json!(side);
+            let result=compile(cmd.clone(),turn).await.unwrap();
+            assert_eq!(result["doc"].is_object(),ok,"{result}");
+        }
+        let planned=compile(cmd,turn).await.unwrap();
+        assert_eq!(planned["doc"]["parts"][0]["profileLocks"][0]["side"],"min");
+        assert_eq!(planned["doc"]["parts"][0]["profileLocks"][0]["essential"],true);
+        assert_eq!(planned["doc"]["parts"][0]["profileLocks"][0]["shapeStep"],0);
+        let mut body=planned["doc"].clone();
+        let qa=Uuid::new_v4();
+        let mut start=open.clone();
+        start["project"]=json!(qa);
+        let revision=call(start).await.unwrap()["revision"].clone();
+        let stage=|doc:&Value,revision:&Value|call(json!({"op":"stage","project":qa,"revision":revision,"proposal":{
+            "doc":doc,"token":turn,"focus":doc["parts"][0]["id"],"request":"photo","incomplete":true}}));
+        let draft=stage(&body,&revision).await.unwrap();
+        body["parts"][0]["profileLocks"][0]["shapeStep"]=json!(1);
+        assert_eq!(stage(&body,&draft["revision"]).await,Err(BAD));
+        body["parts"][0]["profileLocks"][0]["shapeStep"]=json!(0);
+        body["parts"][0]["profileLocks"][0]["essential"]=json!(false);
+        assert_eq!(stage(&body,&draft["revision"]).await,Err(BAD));
+        body["parts"][0].as_object_mut().unwrap().remove("profileLocks");
+        assert_eq!(stage(&body,&draft["revision"]).await,Err(BAD));
     }
     #[cfg(feature = "native-step")]
     {
@@ -130,6 +162,28 @@ async fn cad_session_api() {
         let repeated = Uuid::new_v4();
         call(event(repeated,repair(1,1,2.))).await.unwrap();
         assert_eq!(call(event(repeated,repair(2,1,2.))).await.unwrap()["reason"],"unchanged");
+        let profile_turn = Uuid::new_v4();
+        let profile_repair = |n:u8,mm:f64| json!({"kind":"repair","attempt":n,"failures":1,
+            "diagnostic":{"partId":part,"step":3,"code":"PROFILE_MISMATCH","errorMm":mm}});
+        assert_eq!(call(event(profile_turn,profile_repair(1,29.6))).await.unwrap()["action"],"repair");
+        assert_eq!(call(event(profile_turn,profile_repair(2,10.0))).await.unwrap()["action"],"repair");
+        assert_eq!(call(event(profile_turn,profile_repair(3,10.0))).await.unwrap()["reason"],"unchanged");
+        let fit_event = |attempt, failures, distance, area, volume| json!({
+            "kind":"repair","attempt":attempt,"failures":failures,
+            "diagnostic":{"partId":part,"step":2,"code":"INVALID_FIT","instance":1,
+                "fitMetrics":{"shortfallMm":distance,"missingAreaMm2":area,"volumeMm3":volume}}
+        });
+        for (distance,area,volume) in [(0.25,20.,3.),(0.5,15.,3.),(0.5,20.,2.)] {
+            let run=Uuid::new_v4();
+            assert_eq!(call(event(run,fit_event(1,3,0.5,20.,3.))).await.unwrap()["action"],"repair");
+            assert_eq!(call(event(run,fit_event(2,3,distance,area,volume))).await.unwrap()["action"],"repair");
+            assert_eq!(call(event(run,fit_event(3,3,distance,area,volume))).await.unwrap()["reason"],"unchanged");
+        }
+        let run=Uuid::new_v4();
+        call(event(run,fit_event(1,301,0.5,20.,3.))).await.unwrap();
+        assert_eq!(call(event(run,fit_event(2,300,0.5,20.,3.))).await.unwrap()["action"],"repair");
+        assert_eq!(call(event(run,fit_event(3,300,0.4,20.,4.))).await.unwrap()["reason"],"unchanged");
+        assert_eq!(call(event(Uuid::new_v4(),fit_event(1,1,-1.,0.,0.))).await,Err(BAD));
         let cut_token = Uuid::new_v4();
         for n in 1..=3 {
             let mut cut = repair(n,1,0.16);
@@ -142,6 +196,11 @@ async fn cad_session_api() {
         let mut manual = repair(1,1,1.);
         manual["fixedCut"] = json!(true);
         assert_eq!(call(event(Uuid::new_v4(),manual)).await.unwrap()["reason"],"manual");
+        let mut unsupported = repair(1,1,0.);
+        unsupported["diagnostic"]["code"] = json!("UNVERIFIED_FIT");
+        let decision = call(event(Uuid::new_v4(),unsupported)).await.unwrap();
+        assert_eq!(decision["action"], "stop");
+        assert_eq!(decision["attempt"], 0);
         assert_eq!(call(event(token,repair(5,0,1.))).await,Err(STALE));
         let photo=Uuid::new_v4();
         let picture=|n| event(photo,json!({"kind":"picture","attempt":n}));
@@ -175,9 +234,33 @@ async fn cad_session_api() {
             late["run"]=json!(photo);
             assert_eq!(call(late).await,Err(STALE));
         }
-        let restored=call(start).await.unwrap();
+        let restored=call(start.clone()).await.unwrap();
         assert_eq!(restored["pending"],staged["pending"]);
         assert_eq!(restored["revision"],staged["revision"]);
+        // Picture review uses a separate budget after geometry repairs succeed.
+        let repaired_photo=Uuid::new_v4();
+        let mut cur_rev=restored["revision"].clone();
+        for n in 1..=3 {
+            let mut rep=event(repaired_photo,repair(n,4-n,4.-f64::from(n)));
+            rep["revision"]=cur_rev.clone();
+            assert_eq!(call(rep).await.unwrap()["action"],"repair");
+        }
+        let repaired_staged=call(json!({"op":"stage","project":qa,"revision":cur_rev,"run":repaired_photo,"proposal":{
+            "token":repaired_photo,"focus":part,"request":"QA","expected":[10,10,5],"doc":{"name":"QA","parts":[{
+            "id":part,"name":"Plate","xyz":[0,0,0],"folder":"","color":"#123456","yaw":0,
+            "shape":{"kind":"box","length":10,"width":10,"height":5}}]}}})).await.unwrap();
+        cur_rev=repaired_staged["revision"].clone();
+        for n in 1..=4 {
+            let mut pic=event(repaired_photo,json!({"kind":"picture","attempt":n}));
+            pic["revision"]=cur_rev.clone();
+            let decision=call(pic).await.unwrap();
+            assert_eq!(decision["action"],if n==4 {"stop"}else{"picture"});
+            assert_eq!(decision["limit"],3);
+        }
+        // Once picture review starts, further geometry repair reservations on the same run are rejected.
+        let mut late_repair=event(repaired_photo,repair(4,1,0.5));
+        late_repair["revision"]=cur_rev;
+        assert_eq!(call(late_repair).await,Err(STALE));
     }
     let log = root.join("cad-sessions").join(chat.to_string()).join(format!("{project}.trace.json"));
     let frame = json!({"geometry":{"name":"CAD","parts":[{"id":part,"name":"CAD","xyz":[0,0,0],
@@ -185,16 +268,30 @@ async fn cad_session_api() {
         "changes":[],"result":{"issues":[{"partId":part,"step":1,"code":"FILLET_FAILED","status":"failed"}],"solids":0}});
     let trace = |n| json!({"op":"trace","token":token,"attempt":n,"revision":initial["revision"],"frame":frame});
     let mut secret = trace(0);
+    secret["frame"]["assemblyChecked"] = json!(true);
+    secret["frame"]["geometry"]["parts"][0]["fits"] = json!([
+        {"kind":"opening","host":project,"feature":1,"ventCuts":[2,3],"depth":4},
+        {"kind":"hinge","host":project,"angle":-90,"clearance":0.2},
+        {"kind":"latch","host":project,"slideAxis":"Y","travel":-8}]);
+    secret["frame"]["result"]["issues"][0]["fitErrors"] = json!([
+        {"index":1,"reason":"TRAVEL","obstacle":part,"volumeMm3":0.6123,"angle":-15},
+        {"index":2,"reason":"CLEARANCE","gapMm":0,"requiredClearanceMm":0.5,"travelMm":-2}]);
+    for key in ["reason","obstacle","message"] {
+        let mut invalid = secret.clone();
+        invalid["frame"]["result"]["issues"][0]["fitErrors"][0][key] = json!("private");
+        assert_eq!(call(invalid).await, Err(BAD));
+    }
+    let mechanical = secret.clone();
     secret["frame"]["geometry"]["parts"][0]["name"] = json!("private");
     assert_eq!(call(secret).await, Err(BAD));
     assert!(!log.exists());
     let mut foreign = trace(0);
     foreign["chat"] = json!(Uuid::new_v4());
     assert_eq!(call(foreign).await, Err(StatusCode::NOT_FOUND));
-    assert_eq!(call(trace(0)).await.unwrap(), json!({"recorded":0}));
+    assert_eq!(call(mechanical.clone()).await.unwrap(), json!({"recorded":0}));
     assert_eq!(call(trace(1)).await, Err(STALE));
     let read_log = || serde_json::from_slice::<Value>(&std::fs::read(&log).unwrap()).unwrap();
-    assert_eq!(read_log()["frames"][0]["frame"], frame);
+    assert_eq!(read_log()["frames"][0]["frame"], mechanical["frame"]);
     assert_eq!(call(open.clone()).await.unwrap(), initial);
     let repair = |n| json!({"op":"repair","token":token,"attempt":n,"revision":initial["revision"]});
     assert_eq!(call(repair(0)).await, Err(STALE));
@@ -678,7 +775,31 @@ fn curvedrod_sections_rebuild_and_validate() {
 }
 
 #[test]
+fn dimensions_keep_their_source() {
+    let empty=json!({"name":"QA","parts":[]});
+    for source in ["photo","assumed","user","measured"] {
+        let cmd=json!({"op":"program","expect":{"source":source,"size":[320,395,150]},
+            "parts":[{"name":"Box","shape":{"kind":"box","length":320,"width":415,"height":150}}]});
+        let plan=compiler::compile(&empty,&cmd,None).unwrap();
+        assert_eq!(plan["doc"]["dimensionTarget"]["source"],source);
+        assert_eq!(plan["expected"].is_null(),matches!(source,"photo"|"assumed"));
+        if plan["expected"].is_array(){
+            let edit=json!({"op":"program","parts":[{"id":plan["focus"],"xyz":[1,0,0]}],
+                "expect":{"source":"photo","size":[320,415,150]}});
+            assert!(compiler::compile(&plan["doc"],&edit,None).is_err());
+        }
+    }
+}
+
+#[test]
 fn edge_planes_are_bounded_and_operation_specific() {
+    let cosmetic=|f:Value|compiler::compile(&json!({"name":"QA","parts":[]}),
+        &json!({"op":"program","parts":[{"name":"Body","shape":{"kind":"box","length":40,"width":40,"height":10},
+          "features":[f]}]}),None);
+    let mut f=json!({"kind":"fillet","value":2,"optional":true,"edges":"rearCorners"});
+    assert!(cosmetic(f.clone()).is_ok());
+    f["suppressed"]=json!(true);
+    assert!(cosmetic(f).is_err());
     let make = |kind: &str, edges: Value| {
         compiler::compile(
             &json!({"name":"QA","parts":[]}),
@@ -689,6 +810,13 @@ fn edge_planes_are_bounded_and_operation_specific() {
     };
     for kind in ["fillet", "chamfer"] {
         assert!(make(kind, json!(["xmin", "ymax"])).is_ok());
+        for edges in [json!("rearCorners"),json!([["xmin","ymax"],["xmax","ymax"]]),
+                      json!(["xmin+ymax|xmax+ymax"])] {
+            let result=make(kind,edges).unwrap();
+            assert!(result.to_string().contains("xmin+ymax|xmax+ymax"));
+        }
+        let reason=make(kind,json!(["xmin","xmax"])).unwrap_err().to_string();
+        assert!(reason.contains("Box") && reason.contains("1") && reason.contains("xmin+ymax"),"{reason}");
         for bad in [
             json!([]),
             json!(["x"]),

@@ -49,6 +49,12 @@ pub struct Feature {
     vertical: bool,
     points: Option<Vec<[f64; 4]>>,
     edges: Option<Vec<String>>,
+    #[serde(default)]
+    optional: bool,
+    #[serde(default)]
+    suppressed: bool,
+    #[serde(rename="edgeBase")]
+    edge_base: Option<usize>,
 }
 
 #[derive(Deserialize, Default, Clone, Copy)]
@@ -70,9 +76,9 @@ impl Feature {
     }
 
     // Low three bits are minima, high three maxima, in XYZ order.
-    pub fn edge_mask(&self) -> Option<u8> {
+    pub fn edge_masks(&self) -> Option<Vec<u8>> {
         let Some(edges) = &self.edges else {
-            return Some(0);
+            return Some(vec![]);
         };
         if self.vertical
             || !matches!(self.kind, Op::Fillet | Op::Chamfer)
@@ -80,17 +86,29 @@ impl Feature {
         {
             return None;
         }
-        let mut mask = 0;
-        for edge in edges {
-            let bit = ["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"]
-                .iter()
-                .position(|s| *s == edge)?;
-            if mask & (9 << (bit % 3)) != 0 {
+        // Legacy flat pairs are intersections. Each union term is independently required.
+        if edges.iter().any(|e| e.len() > 179 || (edges.len() == 2 && e.len() != 4)) {
+            return None;
+        }
+        let expression = edges.join("+");
+        let mut masks = Vec::new();
+        for term in expression.split('|') {
+            let mut mask = 0u8;
+            for edge in term.split('+') {
+                let bit = ["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"]
+                    .iter()
+                    .position(|s| *s == edge)?;
+                if mask & (9 << (bit % 3)) != 0 {
+                    return None;
+                }
+                mask |= 1 << bit;
+            }
+            if mask.count_ones() > 2 || masks.len() >= 18 {
                 return None;
             }
-            mask |= 1 << bit;
+            masks.push(mask);
         }
-        Some(mask)
+        Some(masks)
     }
 }
 
@@ -132,6 +150,9 @@ pub fn checked_program(
             ..Default::default()
         };
         let radius = matches!(f.kind, Fillet | Chamfer);
+        if (f.optional && !radius) || (f.suppressed && !f.optional) {
+            return Err(error("INVALID_OPERATION"));
+        }
         let starts = matches!(f.kind, Extrude | Revolve | Curvedrod | Loft | Sweep);
         if starts != (i == 0 && base.is_none()) || f.axis > 2 {
             return Err(error("INVALID_OPERATION"));
@@ -160,9 +181,10 @@ pub fn checked_program(
         if f.vertical && !matches!(f.kind, Fillet) {
             return Err(error("INVALID_EDGE_SELECTION"));
         }
-        let mask = f
-            .edge_mask()
+        let masks = f
+            .edge_masks()
             .ok_or_else(|| error("INVALID_EDGE_SELECTION"))?;
+        let mask=masks.first().copied().unwrap_or_default();
         let code = match f.kind {
             Extrude => 1.,
             Cut => 2.,
@@ -172,6 +194,8 @@ pub fn checked_program(
             Curvedrod => 15.,
             Loft => 6.,
             Sweep => 7.,
+            Fillet if masks.len()>1 => 18.,
+            Chamfer if masks.len()>1 => 19.,
             Fillet if mask != 0 => 16.,
             Chamfer if mask != 0 => 17.,
             Fillet if f.vertical => 13.,
@@ -207,9 +231,27 @@ pub fn checked_program(
             out.extend(points.iter().flatten());
             continue;
         }
+        // Finishes have no direction. Negative axis encodes the 1-based
+        // operation whose input solid supplied the original corner planes.
+        let axis = if let Some(step) = f.edge_base {
+            if step == 0 || step > i || masks.is_empty() || masks.iter().any(|m| m.count_ones()!=2)
+                || !steps[step-1..i].iter().all(|s| matches!(s.kind,Cut|Fuse)) {
+                return Err(error("INVALID_EDGE_SELECTION"));
+            }
+            -(step as f64)
+        } else { f.axis as f64 };
+        if f.suppressed {
+            out.extend([20.,0.,0.,0.]);
+            continue;
+        }
+        if masks.len()>1 {
+            out.extend([code,f.value,axis,masks.len() as f64]);
+            out.extend(masks.into_iter().map(f64::from));
+            continue;
+        }
         let count = if mask == 0 { f.count } else { mask };
         let value_index = out.len() + 1;
-        out.extend([code, f.value, f.axis as f64, count as f64]);
+        out.extend([code, f.value, axis, count as f64]);
         let at = out.len();
         let mut append = |input: &Option<Sketch>, sketch| {
             let missing = || ProgramError {

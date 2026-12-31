@@ -1,5 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {repairPayload} from "../src/lib/cad/ai-cad.ts";
+test("a declined repair is distinct from malformed CAD and a stale token",()=>{
+  const token=crypto.randomUUID(),reply="CAD_"+token+"\nnull";
+  for(const text of [reply,"null","\x60\x60\x60json\nnull\n\x60\x60\x60",reply+"\n<memory>none</memory>"])
+    assert.equal(repairPayload(text,token),null);
+  assert.equal(optionalCadPayload(reply,token),undefined);
+  assert.match(cadChatText(reply,false,false),/Giữ nguyên bản nháp/);
+  assert.throws(()=>repairPayload(reply,crypto.randomUUID()));
+  assert.throws(()=>repairPayload("CAD_"+token+"\n{bad",token));
+});
 import {replayCad,legacyProposal,cadInspection} from "../src/lib/cad/ai-cad.ts";
 import {buildSolid,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "./drawing-reference.ts";

@@ -392,6 +392,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
         setTreeOpen(project?.total===0 || (useAppearance.getState().treeOpen ?? (Boolean(project) || (host.clientWidth || initialWidth) >= 620)));
         if (sketches) localViewer.showSketches(sketches);
         if(project?.fallback?.sketch)localViewer.showSketches([project.fallback.sketch],0xe04732);
+        if(project?.missingRegions.length)localViewer.showMissingRegions(project.missingRegions);
         localViewer.setLoading(false);
         if (thumbnail && project && !project.fallback && project.items.length===project.total) {
           const canvas = document.createElement("canvas");

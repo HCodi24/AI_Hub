@@ -7,6 +7,24 @@ use axum::{
 };
 
 #[test]
+fn assembly_repair_keeps_originals_without_starting_a_photo_program() {
+    let token = id();
+    let mut req = request(&id(), vec![
+        message(&["front", "side"]),
+        json!({"role":"assistant","content":format!("CAD_{token}\n{{}}")}),
+        message(&[]),
+    ]);
+    req.cad_turns.push(token);
+    req.messages[2].content = format!(
+        "Propose MutiS CAD commands only. No tools or file edits. Repair only the reported fit. Output CAD_{}\nRequest: Repair CAD step 1 (INVALID_FIT)", id()
+    );
+    prepare_cad_images(&mut req);
+    let turn = &req.messages[2];
+    assert_eq!(references(turn).iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["front", "side"]);
+    assert!(photo_turn(turn).is_none());
+}
+
+#[test]
 fn spacesift_preference_and_tab_isolation() {
     let token = id();
     let mut history = vec![

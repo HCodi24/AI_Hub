@@ -150,9 +150,12 @@ mod tests {
                 process.stdout.write(Buffer.from(await init.body.arrayBuffer()));
                 return new Response();
             };
-            await pack(start({name:'A',parts:[part]}),new Map([[id,{
+            const panel={...part,id:crypto.randomUUID(),name:'Panel',
+              fits:[{host:id,kind:'opening',feature:2,sketch:crypto.randomUUID(),depth:5}]};
+            const solid={
                 step:new TextEncoder().encode('ISO-10303-21;').buffer,packet:new Uint32Array([1]).buffer
-            }]]));
+            };
+            await pack(start({name:'A',parts:[part,panel]}),new Map([[id,solid],[panel.id,solid]]));
         "#).output().unwrap();
         assert!(
             request.status.success(),
@@ -167,7 +170,10 @@ mod tests {
                 r#"
             const f=require('fflate'), assert=require('node:assert/strict');
             const files=f.unzipSync(require('node:fs').readFileSync(0));
-            const part=JSON.parse(f.strFromU8(files['manifest.json'])).history.current.parts[0];
+            const [part,panel]=JSON.parse(f.strFromU8(files['manifest.json'])).history.current.parts;
+            assert.equal(panel.fits[0].host,part.id);
+            assert.equal(panel.fits[0].kind,'opening');
+            assert.equal(panel.fits[0].depth,5);
             assert.equal(part.name,'Đế');
             assert.equal(f.strFromU8(files['geometry/'+part.id+'.step']),'ISO-10303-21;');
             assert.equal(files['cache/'+part.id+'.bin'][0],1);

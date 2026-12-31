@@ -1,13 +1,16 @@
 import {z} from "zod";
-import type {Project, Part, PartIssue, Sketch, SketchRepair, Solid} from "./mscad";
+import type {Feature, Project, Part, PartIssue, Sketch, SketchRepair, Solid, TraceRoles} from "./mscad";
 
 const fields=z.record(z.string(),z.unknown());
+// Match session/compiler.rs. Only missing fields get defaults, then projectSchema checks types.
+const strokeDefaults=(s:Record<string,unknown>)=>({construction:false,sides:6,width:1,sweep:90,...s});
 const program=z.object({
   op:z.literal("program"),
   parameters:z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/),z.number().min(-1e7).max(1e7)).optional(),
   sketches:z.array(fields).max(100).default([]),
   parts:z.array(fields).max(100).default([]),
   expect:z.object({size:z.tuple([z.number().positive(),z.number().positive(),z.number().positive()]).optional(),
+    source:z.enum(["user","measured","photo","assumed"]).optional(),
     part:z.union([z.string().uuid(),z.number().int().positive()]).optional(),
     count:z.number().int().positive().optional()}).strict().optional()
 }).strict();
@@ -112,7 +115,7 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
       if(typeof key!=="string"||!key||refs.has(key)||sketches.some(s=>s.id===key))throw Error("Khóa Sketch trùng hoặc rỗng.");
       refs.set(key,uid);
     }
-    if(data.strokes)data.strokes=objects(data.strokes).map(s=>({construction:false,sides:6,width:1,sweep:90,...s}));
+    if(data.strokes)data.strokes=objects(data.strokes).map(strokeDefaults);
     patch(data,uid,0);
     // The schema wants an exact unit normal; a tilted one written with a few decimals is off by more than it allows.
     const plane=data.plane as {label?:unknown;normal?:unknown}|undefined, n=plane?.normal;
@@ -168,6 +171,8 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
         const list=[...base,...objects(data.append??[])];
         if(list.length>32)throw Error("Quá 32 lệnh trên một chi tiết.");
         data.features=list.map(f=>{
+          if(!prior?.features?.some(old=>old===f) && ("suppressed" in f || "edgeBase" in f))
+            throw Error("Chỉ backend được phép khôi phục hoặc bỏ qua bước bo cạnh.");
           const op:Dict={...f,axis:f.axis??0,count:f.count??2};
           if(op.kind==="cut"&&op.support==="through"&&op.value===undefined)op.value=-1;
           if(op.value===undefined&&["mirror","loft","sweep","curvedrod"].includes(String(op.kind)))op.value=0;
@@ -199,7 +204,15 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
   const expectedPart=typeof target==="number"?next.parts[target-1]?.id:target;
   if(target!==undefined && (!spec.expect?.size || !next.parts.some(p=>p.id===expectedPart)))
     throw Error("Thiếu kích thước hoặc chi tiết cần đo.");
-  return {doc:next,part:focus,expected:spec.expect?.size,expectedPart,summary:next.parts.filter(p=>touched.has(p.id)).length+" chi tiết thay đổi"};
+  const source=spec.expect?.source;
+  if(source){
+    if(!spec.expect?.size)throw Error("Thiếu kích thước tham chiếu.");
+    if(["photo","assumed"].includes(source) && next.dimensionTarget && ["user","measured"].includes(next.dimensionTarget.source))
+      throw Error("Không thể thay số đo đã xác nhận bằng ước lượng.");
+    next.dimensionTarget={source,size:spec.expect.size,part:expectedPart};
+  }
+  const hard=next.dimensionTarget && ["user","measured"].includes(next.dimensionTarget.source)?next.dimensionTarget:undefined;
+  return {doc:next,part:focus,expected:hard?.size??(source?undefined:spec.expect?.size),expectedPart:hard?hard.part??undefined:source?undefined:expectedPart,summary:next.parts.filter(p=>touched.has(p.id)).length+" chi tiết thay đổi"};
 }
 
 type Bounds={min:number[];max:number[]};
@@ -283,12 +296,164 @@ const location=z.object({
   errorMm:z.number().nonnegative().optional(),
 }).passthrough();
 
+function protectedFinish(f:Feature|undefined){
+  return (f?.kind==="fillet" || f?.kind==="chamfer") && !!(f.edges || f.vertical || f.optional!==undefined);
+}
+
+// Prefer a measured correction to changing a cut reference. Keep all diagnostics
+// for the prompt, but select the actionable fit independently of backend order.
+export function repairScope(doc:Project,issue:PartIssue,canAdvance=true){
+  const assembly=issue.assembly;
+  if(!assembly?.fitErrors?.length)return scopeFor(doc,issue,canAdvance);
+  const errors=[...assembly.fitErrors].sort((a,b)=>a.index-b.index || a.reason.localeCompare(b.reason));
+  let fallback;
+  for(const fit of errors){
+    try{
+      const scope=scopeFor(doc,{...issue,assembly:{...assembly,fit,fitErrors:errors}},canAdvance);
+      if("fitRepair" in scope.data && (scope.data.fitRepair.canAdjust || scope.data.fitRepair.advanceLimit))return scope;
+      fallback??=scope;
+    }catch(e){
+      if(e!==issue.error)throw e;
+    }
+  }
+  if(!fallback)throw issue.error;
+  return fallback;
+}
+
 /** Only the failed operation and its private, unconstrained sketch can be patched. */
-export function repairScope(doc:Project,issue:PartIssue){
+function scopeFor(doc:Project,issue:PartIssue,canAdvance:boolean){
   const {error,part}=issue;
   if(issue.assembly){
     const assembly=issue.assembly;
-    if(assembly.locked || !assembly.targets.length || part.id!==assembly.partId || !doc.parts.includes(part))throw error;
+    if(assembly.code==="INVALID_FIT" || assembly.fit){
+      const failure=assembly.fit;
+      if(!failure || assembly.code==="UNVERIFIED_FIT" ||
+         ["SLIDE","HINGE_AXIS","UNMEASURED"].includes(failure.reason) ||
+         part.id!==assembly.partId || !doc.parts.includes(part))throw error;
+      if(failure.reason==="TRAVEL"){
+        const movingSteps=[...new Set(failure.movingSteps??[])].sort((a,b)=>a-b);
+        if(assembly.locked!==false || !movingSteps.length || part.profileLocks ||
+          doc.bindings?.some(b=>b.id===part.id))throw error;
+        const travelSketches:Sketch[]=[];
+        const seen=new Set<string>();
+        for(const s of movingSteps){
+          const feat=part.features?.[s-1];
+          if(!feat || !["extrude","fuse","revolve"].includes(feat.kind) || !feat.sketch || feat.second ||
+            protectedFinish(feat))throw error;
+          const sk=doc.sketches?.find(q=>q.id===feat.sketch);
+          if(!sk || sk.constraints?.length || sk.outline?.length || doc.bindings?.some(b=>b.id===sk.id) ||
+            doc.parts.some(p=>p.features?.some((f,k)=>(p!==part || !movingSteps.includes(k+1)) &&
+              (f.sketch===sk.id || f.second===sk.id)) || p.fits?.some(f=>f.sketch===sk.id)))throw error;
+          if(!seen.has(sk.id)){seen.add(sk.id);travelSketches.push(sk);}
+        }
+        const editableIds=new Set(travelSketches.map(s=>s.id));
+        const obstaclePart=doc.parts.find(p=>p.id===failure.obstacle);
+        const obstacleSketchIds=new Set<string>();
+        if(obstaclePart?.features?.[0]?.sketch)obstacleSketchIds.add(obstaclePart.features[0].sketch);
+        for(const f of part.fits??[])if(f.host===obstaclePart?.id && f.sketch)obstacleSketchIds.add(f.sketch);
+        const obstacleSketches=doc.sketches?.filter(s=>obstacleSketchIds.has(s.id))
+          .map(s=>({id:s.id,name:s.name,plane:s.plane,strokes:s.strokes}))??[];
+        const hingeIndices=failure.hingeIndices??[failure.index];
+        const hinges=hingeIndices.map(k=>part.fits?.[k]).filter((f):f is NonNullable<typeof f>=>!!f).map(f=>{
+          const bore=doc.sketches?.find(s=>s.id===f.sketch);
+          return {host:f.host,feature:f.feature,angle:f.angle,clearance:f.clearance,depth:f.depth,
+            bore:bore?{id:bore.id,plane:bore.plane,strokes:bore.strokes}:undefined};
+        });
+        const diagnostic={partId:part.id,code:assembly.code,step:movingSteps[0],instance:failure.index+1};
+        const data={diagnostic,part,assembly,travelRepair:{
+          movingSteps,
+          sketches:travelSketches.map(s=>({id:s.id,name:s.name,plane:s.plane,strokes:s.strokes})),
+          hinges,
+          obstacle:obstaclePart?{id:obstaclePart.id,name:obstaclePart.name,xyz:obstaclePart.xyz,yaw:obstaclePart.yaw,
+            sketches:obstacleSketches}:undefined,
+          collision:{angle:failure.angle,volumeMm3:failure.volumeMm3,pointMm:failure.pointMm,
+            endpointAngle:part.fits?.[failure.index]?.angle,endpointVolumeMm3:failure.endpointVolumeMm3,
+            reverseAngle:failure.reverseAngle,reverseVolumeMm3:failure.reverseVolumeMm3}
+        }};
+        function apply(input:unknown){
+          const patch=z.object({
+            op:z.literal("repair"),partId:z.literal(part.id),step:z.literal(diagnostic.step),
+            sketches:z.array(z.object({
+              id:z.string().uuid(),
+              strokes:z.array(fields.transform(strokeDefaults)).min(1).max(1000),
+              plane:z.object({origin:z.array(z.number()),normal:z.array(z.number())}).strict().optional()
+            }).strict()).min(1).max(travelSketches.length)
+          }).strict().safeParse(input);
+          if(!patch.success)throw Error("AI sửa ngoài phạm vi cho phép. Đã giữ nguyên bản dựng trước.");
+          const edits=new Map<string,typeof patch.data.sketches[number]>();
+          for(const edit of patch.data.sketches){
+            if(!editableIds.has(edit.id) || edits.has(edit.id))
+              throw Error("AI sửa ngoài phạm vi cho phép. Đã giữ nguyên bản dựng trước.");
+            edits.set(edit.id,edit);
+          }
+          const next={...doc,sketches:doc.sketches?.map(s=>{
+            const edit=edits.get(s.id);
+            return edit?{...s,strokes:edit.strokes,plane:edit.plane?{...s.plane,...edit.plane}:s.plane}:s;
+          })};
+          if(JSON.stringify(next)===JSON.stringify(doc))throw error;
+          return next;
+        }
+        return {data,apply};
+      }
+      const fit=part.fits?.[failure.index],host=doc.parts.find(p=>p.id===fit?.host);
+      if(!fit?.feature || !host || fit.kind==="contact")throw error;
+      const step=fit.feature;
+      const diagnostic={partId:part.id,code:assembly.code,step,instance:failure.index+1};
+      const boreFit=fit.kind==="hinge" || fit.kind==="through" || fit.kind==="clearance";
+      const cuts=host.features?.flatMap((f,i)=>{
+        if(f.kind!=="cut" || !f.sketch || (fit.kind==="through" && f.support!=="through") ||
+          part.fits?.some((other,k)=>k!==failure.index && other.host===host.id && other.feature===i+1))return [];
+        const candidate=doc.sketches?.find(s=>s.id===f.sketch);
+        if(boreFit && candidate && !candidate.strokes.some(s=>s.kind==="circle" && !s.construction))return [];
+        return [{feature:i+1,sketch:f.sketch}];
+      })??[];
+      const sketch=doc.sketches?.find(s=>s.id===fit.sketch);
+      const stroke=sketch?.strokes[0];
+      const editable=failure.reason==="PIN" && sketch && stroke?.kind==="circle" && sketch.strokes.length===1 &&
+        !stroke.grid && !stroke.construction && !sketch.constraints?.length && !sketch.outline?.length &&
+        !doc.bindings?.some(b=>b.id===sketch.id) && !host.mount?.fixed &&
+        !doc.parts.some(p=>p.features?.some((f,k)=>(p!==host || k!==step-1) && (f.sketch===sketch.id || f.second===sketch.id)) ||
+          p.fits?.some(other=>other!==fit && other.sketch===sketch.id));
+      const wrongCut=failure.reason==="REFERENCE" || failure.reason==="NO_ENTRY" ||
+        (failure.reason==="PIN" && (failure.offsetMm??Infinity)>0.05);
+      const alternatives=wrongCut?cuts.filter(c=>c.feature!==step || c.sketch!==fit.sketch):[];
+      const canAdjust=editable && failure.delta && failure.pinDiameterMm!==undefined &&
+        ((failure.offsetMm??0)>0.05 || (failure.clearanceMm??0)<(fit.clearance??0));
+      const shortfall=(failure.requiredDepthMm??0)-(failure.engagementMm??0);
+      const advanceLimit=canAdvance && fit.kind==="latch" && fit.slideAxis && fit.travel &&
+        ["NO_ENTRY","DEPTH"].includes(failure.reason) && assembly.locked===false &&
+        !part.mount && !part.profileLocks && !doc.bindings?.some(b=>b.id===part.id) &&
+        !doc.parts.some(p=>p.mount?.parent===part.id || p.fits?.some(f=>f.host===part.id))
+        ?Math.min(Math.abs(fit.travel),failure.reason==="DEPTH"?Math.max(0,Number(shortfall.toFixed(6))):Infinity):0;
+      if(!alternatives.length && !canAdjust && !advanceLimit)throw error;
+      const data={diagnostic,part,assembly,fitRepair:{fit,alternatives,canAdjust:!!canAdjust,advanceLimit,
+        profiles:doc.sketches?.filter(s=>cuts.some(c=>c.sketch===s.id)).map(s=>({id:s.id,plane:s.plane,strokes:s.strokes}))}};
+      function apply(input:unknown){
+        const patch=z.object({op:z.literal("repair"),partId:z.literal(part.id),step:z.literal(step),
+          fit:z.union([z.object({feature:z.number().int()}).strict(),z.object({alignBore:z.literal(true)}).strict(),
+            z.object({advanceMm:z.number().positive().max(advanceLimit)}).strict()])}).strict().parse(input);
+        const edit=patch.fit;
+        if("advanceMm" in edit){
+          if(!fit?.slideAxis || !fit.travel || !advanceLimit)throw error;
+          const xyz:Part["xyz"]=[...part.xyz];
+          const axis={X:0,Y:1,Z:2}[fit.slideAxis];
+          xyz[axis]-=Math.sign(fit.travel)*edit.advanceMm;
+          if(Math.abs(xyz[axis])>1e7)throw error;
+          return {...doc,parts:doc.parts.map(p=>p===part?{...p,xyz}:p)};
+        }
+        if("feature" in edit){
+          const target=alternatives.find(c=>c.feature===edit.feature);
+          if(!target)throw error;
+          return {...doc,parts:doc.parts.map(p=>p!==part?p:{...p,fits:p.fits?.map((v,k)=>k===failure!.index?{...v,...target}:v)})};
+        }
+        if(!canAdjust || !stroke || !failure?.delta || !failure.pinDiameterMm)throw error;
+        const a=[stroke.a[0]+failure.delta[0],stroke.a[1]+failure.delta[1]];
+        const radius=Math.max(Math.hypot(stroke.b[0]-stroke.a[0],stroke.b[1]-stroke.a[1]),failure.pinDiameterMm/2+(fit?.clearance??0));
+        return {...doc,sketches:doc.sketches?.map(s=>s!==sketch?s:{...s,strokes:[{...stroke,a,b:[a[0]+radius,a[1]]}]})};
+      }
+      return {data,apply};
+    }
+    if(assembly.code==="UNVERIFIED_FIT" || assembly.locked || !assembly.targets.length || part.id!==assembly.partId || !doc.parts.includes(part))throw error;
     const diagnostic={partId:part.id,code:assembly.code,step:1};
     const data={diagnostic,part,assembly};
     function apply(input:unknown){
@@ -329,16 +494,21 @@ export function repairScope(doc:Project,issue:PartIssue){
   const data={diagnostic,part,sketches,locked,editableSketch:editable?sketchId:null,
     parent:parent && {id:parent.id,xyz:parent.xyz,yaw:parent.yaw,mount:parent.mount}};
   function apply(input:unknown){
+    if(protectedFinish(feature))throw error;
     const patch=z.object({
       op:z.literal("repair"),partId:z.literal(part.id),step:z.literal(step),
       feature:z.object({value:z.number(),support:z.enum(["fixed","end","through"]),axis:z.number(),
-        edges:z.array(z.string()),vertical:z.boolean(),points:z.array(z.array(z.number()))}).partial().strict().optional(),
-      sketch:z.object({id:z.literal(sketchId??""),strokes:z.array(fields).min(1).optional(),
+        points:z.array(z.array(z.number()))}).partial().strict().optional(),
+      sketch:z.object({id:z.literal(sketchId??""),strokes:z.array(fields.transform(strokeDefaults)).min(1).max(1000).optional(),
         plane:z.object({origin:z.array(z.number()),normal:z.array(z.number())}).strict().optional()}).strict().optional()
     }).strict().safeParse(input);
     if(!patch.success || (patch.data.sketch && !editable) || locked.some(k=>Object.hasOwn(patch.data.feature??{},k)))
       throw Error("AI sửa ngoài phạm vi cho phép. Đã giữ nguyên bản dựng trước.");
     const {feature:change,sketch:edit}=patch.data;
+    // Legacy all-edge finishes allowed only an unbound size adjustment.
+    if((feature?.kind==="fillet" || feature?.kind==="chamfer") &&
+      (edit || !change || Object.keys(change).length!==1 || change.value===undefined ||
+       change.value<0.001 || change.value>1e6))throw error;
     const next={...doc,
       parts:doc.parts.map(p=>p!==part?p:{...p,features:p.features?.map((f,i)=>i===step-1?{...f,...change}:f)}),
       sketches:doc.sketches?.map(s=>s!==sketch || !edit?s:{...s,strokes:edit.strokes??s.strokes,plane:{...s.plane,...edit.plane}})
@@ -352,17 +522,18 @@ export function repairScope(doc:Project,issue:PartIssue){
 type Built={doc:Project;issues:PartIssue[]};
 
 // Resolved operations are enough to rebuild. Leave chat, expressions and user labels out.
-export function cadTraceFrame(built:Built & {items:{part:Part}[];corrections:SketchRepair[]}, previous:Project|undefined,
+export function cadTraceFrame(built:Built & {items:{part:Part}[];corrections:SketchRepair[];traceRoles?:TraceRoles}, previous:Project|undefined,
   bounds:Measurements|undefined, expected?:number[],expectedPart?:string, verdict?:"built"|"mismatch"){
-  const {doc,issues,items}=built;
+  const {doc,issues,items,traceRoles:roles}=built;
   const refs=new Set(doc.parts.flatMap(p=>p.features?.flatMap(f=>[f.sketch,f.second])??[]));
   const geometry={
     name:"CAD",
-    parts:doc.parts.map(({id,shape,features,xyz,yaw,mount})=>({
-      id,shape,features,xyz,yaw,mount,name:"CAD",folder:"",color:"#888888"
+    parts:doc.parts.map(({id,shape,features,xyz,yaw,mount,fits})=>({
+      id,shape,features,xyz,yaw,mount,fits,folder:"",color:"#888888",
+      name:roles?.filters.includes(id)?"CAD strainer":roles?.pipes.includes(id)?"CAD drain":"CAD"
     })),
     sketches:doc.sketches?.filter(s=>refs.has(s.id)).map(({id,plane,strokes,constraints})=>({
-      id,name:"CAD",plane:{...plane,label:"CAD"},strokes,constraints
+      id,name:roles?.vents.includes(id)?"CAD vent":"CAD",plane:{...plane,label:"CAD"},strokes,constraints
     }))??[]
   };
   const changes:string[]=[];
@@ -377,26 +548,115 @@ export function cadTraceFrame(built:Built & {items:{part:Part}[];corrections:Ske
     issues:issues.map(({part,status,error,assembly})=>{
       const d=("diagnostic" in error?error.diagnostic:null) as Partial<z.infer<typeof location>>|null;
       return {partId:part.id,status,code:assembly?.code??d?.code??"UNKNOWN",step:d?.step,sketchId:d?.sketchId,
-        stroke:d?.stroke,instance:d?.instance,contours:d?.contours,errorMm:d?.errorMm};
+        stroke:d?.stroke,instance:d?.instance,contours:d?.contours,errorMm:d?.errorMm,
+        fitErrors:assembly?.fitErrors??(assembly?.fit?[assembly.fit]:undefined)};
     })};
-  return {geometry,expected,expectedPart,changes,auto,result};
+  return {geometry,assemblyChecked:!!roles || issues.some(i=>i.assembly),expected,expectedPart,changes,auto,result};
 }
 
 export type RepairData=ReturnType<typeof repairScope>["data"];
+
+type FitMetrics={shortfallMm?:number;missingAreaMm2?:number;volumeMm3?:number};
+
+export function repairProgress(issues:PartIssue[]){
+  let failures=0;
+  const fitMetrics:FitMetrics={};
+  function add(key:keyof FitMetrics,value?:number){
+    if(value!==undefined && Number.isFinite(value))
+      fitMetrics[key]=(fitMetrics[key]??0)+Math.max(0,value);
+  }
+  for(const issue of issues){
+    if(issue.status!=="failed")continue;
+    const a=issue.assembly;
+    const errors=a?.fitErrors?.length?a.fitErrors:a?.fit?[a.fit]:[];
+    failures+=errors.length;
+    if(!errors.length || a?.code==="SOLID_OVERLAP")failures++;
+    for(const f of errors){
+      if(f.reason==="DEPTH" && f.requiredDepthMm!==undefined && f.engagementMm!==undefined)
+        add("shortfallMm",f.requiredDepthMm-f.engagementMm);
+      if(f.reason==="CLEARANCE" && f.requiredClearanceMm!==undefined && f.gapMm!==undefined)
+        add("shortfallMm",f.requiredClearanceMm-f.gapMm);
+      if(f.reason==="CONTACT" || f.reason==="NO_ENTRY")add("shortfallMm",f.gapMm);
+      if(f.reason==="PIN"){
+        // Measured pin clearance already includes the off-axis displacement.
+        add("shortfallMm",Math.max(f.offsetMm??0,(f.requiredClearanceMm??0)-(f.clearanceMm??0),
+          (f.requiredDepthMm??0)-(f.engagementMm??0)));
+      }
+      add("missingAreaMm2",f.missingAreaMm2);
+      add("volumeMm3",f.endpointVolumeMm3!==undefined?Math.max(f.volumeMm3??0,f.endpointVolumeMm3):f.volumeMm3);
+    }
+  }
+  // Ignore numerical noise and summation order below the kernel's precision.
+  for(const key of Object.keys(fitMetrics) as (keyof FitMetrics)[])
+    fitMetrics[key]=Number(fitMetrics[key]!.toFixed(6));
+  return {failures,fitMetrics};
+}
+
+export function betterDraft(now:ReturnType<typeof repairProgress> & {warnings:number},
+  old:ReturnType<typeof repairProgress> & {warnings:number}){
+  if(now.failures!==old.failures)return now.failures<old.failures;
+  let better=false;
+  for(const key of ["shortfallMm","missingAreaMm2","volumeMm3"] as const){
+    const a=now.fitMetrics[key],b=old.fitMetrics[key];
+    if(a===b)continue;
+    if(a===undefined || b===undefined || a>b)return false;
+    better=true;
+  }
+  return better || now.warnings<old.warnings;
+}
+
+function nextRepair(doc:Project,failures:PartIssue[],advanced:Set<string>){
+  // Traverse mounts and fit hosts before their consumers. Document order breaks
+  // ties and the visited set also bounds cyclic or malformed references.
+  const parts=new Map(doc.parts.map(p=>[p.id,p]));
+  const failed=new Map(failures.map(i=>[i.part.id,i]));
+  const seen=new Set<string>();
+  const ordered:PartIssue[]=[];
+  function visit(id:string){
+    const part=parts.get(id);
+    if(!part || seen.has(id))return;
+    seen.add(id);
+    if(part.mount?.parent)visit(part.mount.parent);
+    for(const fit of part.fits??[])visit(fit.host);
+    const issue=failed.get(id);
+    if(issue)ordered.push(issue);
+  }
+  for(const part of doc.parts)visit(part.id);
+  for(const issue of ordered){
+    if(issue.error.fixedCut || issue.assembly?.code==="UNVERIFIED_FIT")continue;
+    try{
+      const scope=repairScope(doc,issue,!advanced.has(issue.part.id));
+      if(!issue.assembly && protectedFinish(issue.part.features?.[scope.data.diagnostic.step-1]))continue;
+      return {issue,scope};
+    }catch(e){
+      if(e!==issue.error)throw e;
+    }
+  }
+  throw (ordered[0]??failures[0]).error;
+}
+
 export async function reviewProgram<T extends Built>(doc:Project,build:(candidate:unknown)=>Promise<T>,
   ask:((data:RepairData,attempt:number,error:PartIssue["error"],failures:number)=>Promise<unknown>)|undefined,check:()=>void){
   let candidate:unknown=doc;
+  const advanced=new Set<string>();
   for(let attempt=1;;attempt++){
     check();
     const result=await build(candidate);
     check();
     if(!result.issues.length)return result;
     const failures=result.issues.filter(i=>i.status==="failed");
-    const issue=failures[0]??result.issues[0];
-    if(!ask || !failures.length)throw issue.error;
-    const scope=repairScope(result.doc,issue);
-    const patch=await ask(scope.data,attempt,issue.error,failures.length);
+    if(!ask || !failures.length)throw (failures[0]??result.issues[0]).error;
+    const {issue,scope}=nextRepair(result.doc,failures,advanced);
+    const progress=repairProgress(failures);
+    if(issue.assembly && Object.keys(progress.fitMetrics).length)
+      Object.assign(scope.data.diagnostic,{fitMetrics:progress.fitMetrics});
+    const patch=await ask(scope.data,attempt,issue.error,progress.failures);
     check();
-    candidate=scope.apply(patch);
+    const next=scope.apply(patch);
+    if("fitRepair" in scope.data && next.parts.find(p=>p.id===issue.part.id)?.xyz!==issue.part.xyz){
+      if(advanced.has(issue.part.id))throw issue.error;
+      advanced.add(issue.part.id);
+    }
+    candidate=next;
   }
 }

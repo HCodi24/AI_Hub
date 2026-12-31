@@ -170,6 +170,65 @@ impl Request {
 }
 
 #[cfg(feature="native-step")]
+pub(super) async fn bore_center(mut host:Request, step:usize, mut pin:Request, prefix:Option<usize>,
+    radius:f64, gap:f64)->Option<[f64;8]> {
+    host.features.truncate(step);
+    if let Some(n)=prefix { pin.features.truncate(n); }
+    let a=host.program().ok()?;
+    let b=pin.program().ok()?;
+    let ticket=solid_cache::ADMISSION.try_acquire().ok()?;
+    let permit=SLOT.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_bore_center(p:*const f64,n:usize,step:usize,q:*const f64,m:usize,
+                radius:f64,gap:f64,out:*mut f64)->bool;
+        }
+        let mut center=[0.;8];
+        // Local XY, world point and unit direction. Buffers live through the call.
+        let ok=unsafe {mutis_bore_center(a.as_ptr(),a.len(),step,b.as_ptr(),b.len(),radius,gap,center.as_mut_ptr())};
+        (ok && center.iter().all(|x|x.is_finite() && x.abs()<=1e7)).then_some(center)
+    }).await.ok()?
+}
+
+#[cfg(feature="native-step")]
+pub(super) async fn receiver(mut host:Request,step:usize,insert:Request,depth:f64,gap:f64)->Option<[f64;5]> {
+    host.features.truncate(step);
+    let a=host.program().ok()?;
+    let b=insert.program().ok()?;
+    let ticket=solid_cache::ADMISSION.try_acquire().ok()?;
+    let permit=SLOT.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_receiver(p:*const f64,n:usize,step:usize,q:*const f64,m:usize,
+                depth:f64,gap:f64,out:*mut f64)->bool;
+        }
+        let mut result=[0.;5];
+        // Both programs and the five output doubles live through this synchronous call.
+        let ok=unsafe {mutis_receiver(a.as_ptr(),a.len(),step,b.as_ptr(),b.len(),depth,gap,result.as_mut_ptr())};
+        (ok && result.iter().all(|x|x.is_finite())).then_some(result)
+    }).await.ok()?
+}
+
+#[cfg(feature="native-step")]
+pub(super) async fn cut_volume(mut request:Request,step:usize,depth:f64)->Option<f64>{
+    request.features.truncate(step);
+    let program=request.program().ok()?;
+    let ticket=solid_cache::ADMISSION.try_acquire().ok()?;
+    let permit=SLOT.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_cut_volume(p:*const f64,count:usize,step:usize,depth:f64)->f64;
+        }
+        // The checked program lives until the synchronous OCCT call returns.
+        let removed=unsafe {mutis_cut_volume(program.as_ptr(),program.len(),step,depth)};
+        (removed.is_finite() && removed>0.).then_some(removed)
+    }).await.ok()?
+}
+
+#[cfg(feature="native-step")]
 pub(super) async fn panel_planes(request:Request)->Option<Vec<[f64;9]>> {
     let program=request.program().ok()?;
     let ticket=solid_cache::ADMISSION.try_acquire().ok()?;
@@ -188,20 +247,57 @@ pub(super) async fn panel_planes(request:Request)->Option<Vec<[f64;9]>> {
     }).await.ok()?
 }
 
-pub(super) type Contacts = (Vec<[f64;6]>,Vec<u8>,Vec<f64>,Vec<[f64;6]>);
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct TravelHit {
+    pub angle: f64,
+    pub volume: f64,
+    pub point: [f64;3],
+    pub obstacle: u32,
+    pub status: u32,
+    pub moving_face: u32,
+    pub obstacle_face: u32,
+    pub axial_shift: [f64;3],
+    pub moving_step_mask: u32,
+    pub _pad: u32,
+    pub endpoint_volume: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct FitResult {
+    pub pin_radius: f64,
+    pub bore_radius: f64,
+    pub offset: f64,
+    pub engagement: f64,
+    pub gap: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub measured_depth: f64,
+    pub covered_fraction: f64,
+    pub reason: u32,
+    pub status: u32,
+    pub forward: TravelHit,
+    pub reverse: TravelHit,
+    pub missing_area: f64,
+    pub missing_center: [f64;3],
+    pub regions: [[f64;12];32],
+    pub edge_mask: u32,
+    pub region_count: u32,
+}
+pub(super) type Contacts = (Vec<[f64;6]>,Vec<u8>,Vec<FitResult>);
 #[cfg(not(feature="native-step"))]
-pub(super) async fn contacts(_:Vec<Request>,_:Vec<(usize,usize)>)->Result<Contacts,StatusCode>{
+pub(super) async fn contacts(_:Vec<Request>,_:Vec<[f64;7]>)->Result<Contacts,StatusCode>{
     Err(StatusCode::NOT_IMPLEMENTED)
 }
 #[cfg(feature="native-step")]
-pub(super) async fn contacts(requests:Vec<Request>,pairs:Vec<(usize,usize)>)->Result<Contacts,StatusCode>{
+pub(super) async fn contacts(requests:Vec<Request>,pairs:Vec<[f64;7]>)->Result<Contacts,StatusCode>{
     let ticket=solid_cache::ADMISSION.try_acquire().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
     let programs=requests.into_iter().map(Request::program).collect::<Result<Vec<_>,_>>()?;
     let permit=SLOT.acquire().await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
     tokio::task::spawn_blocking(move||{
         let _held=(ticket,permit);
         unsafe extern "C" {
-            fn mutis_contacts(p:*const *const f64,sizes:*const usize,n:usize,b:*mut f64,c:*mut u8,gaps:*mut f64,bores:*mut f64,capacity:usize,count:*mut usize)->bool;
+            fn mutis_contacts(p:*const *const f64,sizes:*const usize,n:usize,b:*mut f64,c:*mut u8,gaps:*mut f64,fits:*const f64,count:usize,results:*mut FitResult)->bool;
         }
         let n=programs.len();
         let ptrs:Vec<_>=programs.iter().map(|p|p.as_ptr()).collect();
@@ -209,15 +305,17 @@ pub(super) async fn contacts(requests:Vec<Request>,pairs:Vec<(usize,usize)>)->Re
         let mut bounds=vec![[0.;6];n];
         let mut links=vec![0;n*n];
         let mut gaps=vec![-1.;n*n];
-        let mut bores=vec![[0.;6];if pairs.is_empty(){0}else{4096}];
-        let mut count=0;
-        for (i,j) in pairs {gaps[i*n+j]=0.;gaps[j*n+i]=0.;}
+        let mut results=vec![FitResult::default();pairs.len()];
+        for f in &pairs {
+            let (i,j)=(f[0] as usize,f[1] as usize);
+            if i>=n || j>=n || i==j {return Err(StatusCode::BAD_REQUEST)}
+            gaps[i*n+j]=0.;gaps[j*n+i]=0.;
+        }
         // All input slices and output buffers remain live for the synchronous call.
-        if !unsafe {mutis_contacts(ptrs.as_ptr(),sizes.as_ptr(),n,bounds.as_mut_ptr().cast(),links.as_mut_ptr(),gaps.as_mut_ptr(),bores.as_mut_ptr().cast(),bores.len(),&mut count)}{
+        if !unsafe {mutis_contacts(ptrs.as_ptr(),sizes.as_ptr(),n,bounds.as_mut_ptr().cast(),links.as_mut_ptr(),gaps.as_mut_ptr(),pairs.as_ptr().cast(),pairs.len(),results.as_mut_ptr())}{
             return Err(StatusCode::UNPROCESSABLE_ENTITY)
         }
-        bores.truncate(count);
-        Ok((bounds,links,gaps,bores))
+        Ok((bounds,links,results))
     }).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
@@ -266,6 +364,12 @@ struct FailureLocation {
     other: usize,
     #[serde(skip)]
     gap: f64,
+    #[serde(skip)]
+    material: [f64;3],
+    #[serde(skip)]
+    cutter: [f64;3],
+    #[serde(skip)]
+    has_nearest: usize,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -343,7 +447,15 @@ pub(super) async fn generate(req: Request) -> Result<Output, (StatusCode, serde_
             let step = failure.location.step;
             let mut detail = serde_json::json!(failure);
             if failure.location.gap > 0. {
-                detail["errorMm"] = serde_json::json!(failure.location.gap);
+                let key=if matches!(failure.code,"FILLET_FAILED"|"CHAMFER_FAILED") {
+                    "testedSizeMm"
+                } else {"errorMm"};
+                detail[key] = serde_json::json!(failure.location.gap);
+            }
+            if failure.code=="CUT_NO_EFFECT" && failure.location.has_nearest!=0 {
+                let l=&failure.location;
+                let delta:[f64;3]=std::array::from_fn(|k|l.material[k]-l.cutter[k]);
+                detail["nearest"]=serde_json::json!({"material":l.material,"cutter":l.cutter,"delta":delta});
             }
             // A candidate is applied only after checking project references and rebuilding.
             if failure.location.sketch == 1
@@ -701,6 +813,7 @@ async fn preflight_checks_contours_and_edge_targets() {
         (json!([plate,cut(40)]), "CUT_NO_EFFECT"),
         (json!([pair,cut(30)]), "CUT_NO_EFFECT"),
         (json!([disk,edge]), "NO_MATCHING_EDGE"),
+        (json!([disk,{"kind":"fillet","value":1,"edges":["zmax|xmin+ymin"]}]), "NO_MATCHING_EDGE"),
         (json!([extrude(json!([stroke("rect",[0,0],[20,20]),stroke("circle",[2,5],[4,5])]))]), "CONTOURS_TOUCH"),
     ] {
         assert_eq!(check(features.clone()).await, Err(code), "{features}");
@@ -710,11 +823,22 @@ async fn preflight_checks_contours_and_edge_targets() {
         json!([plate,cut(14)]),
         json!([pair,cut(50)]),
         json!([plate,edge]),
+        json!([plate,{"kind":"chamfer","value":1,"edges":["xmin+ymax|xmax+ymax"]}]),
         json!([extrude(json!([stroke("rect",[0,0],[20,20]),stroke("circle",[3,5],[5,5])]))]),
         json!([extrude(json!([circle,stroke("circle",[40,5],[42,5])]))]),
     ] {
         assert_eq!(check(features.clone()).await, Ok(()), "{features}");
     }
+    let req=serde_json::from_value(json!({"features":[plate,{"kind":"fillet","value":40,
+        "edges":["xmin+ymax|xmax+ymax"]}]})).unwrap();
+    let (_,error)=generate(req).await.unwrap_err();
+    assert_eq!(error["code"],"FILLET_FAILED");
+    let tested=error["testedSizeMm"].as_f64().unwrap();
+    assert!(tested>9.9 && tested<=10.,"{error}");
+    let missing=serde_json::from_value(json!({"features":[disk,{"kind":"fillet","value":1,
+        "edges":["zmax|xmin+ymin"]}]})).unwrap();
+    let (_,error)=generate(missing).await.unwrap_err();
+    assert_eq!(error["other"],2);
 }
 
 #[cfg(all(test, feature = "native-step"))]
@@ -796,6 +920,9 @@ async fn primitive_reports_native_diagnostics() {
         if code == "CUT_NO_EFFECT" {
             let gap = diagnostic.as_object_mut().unwrap().remove("errorMm").unwrap();
             assert!((gap.as_f64().unwrap()-10.).abs()<1e-6);
+            let nearest=diagnostic.as_object_mut().unwrap().remove("nearest").unwrap();
+            let delta:[f64;3]=serde_json::from_value(nearest["delta"].clone()).unwrap();
+            assert!((delta.iter().map(|v|v*v).sum::<f64>().sqrt()-10.).abs()<1e-6);
         }
         assert_eq!(
             diagnostic,
@@ -926,6 +1053,11 @@ async fn feature_geometry() {
             "curvedrod",
             json!([{"kind":"curvedrod","value":0,"points":[[0,0,0,5],[15,5,50,7],[0,10,100,8]]}]),
             -1.,
+        ),
+        (
+            "two rear corners R25",
+            json!([base,{"kind":"fillet","value":25,"edges":["xmin+ymax|xmax+ymax"]}]),
+            100000. - 2.*625.*(1.-pi/4.)*20.,
         ),
         (
             "one corner",

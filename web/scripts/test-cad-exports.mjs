@@ -1,10 +1,551 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {prepareStep} from "../src/lib/cad/merge-step.ts";
-import {buildSolid,previewBeforeFailure,buildProject} from "../src/lib/cad/mscad.ts";
-import {repairScope,reviewProgram} from "../src/lib/cad/cad-program.ts";
+import {buildSolid,previewBeforeFailure,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize} from "../src/lib/cad/mscad.ts";
+import {betterDraft,repairProgress,repairScope,reviewProgram} from "../src/lib/cad/cad-program.ts";
+import {cadRepairPrompt} from "../src/lib/cad/ai-cad.ts";
 import {projections,pageFor,dxf} from "./drawing-reference.ts";
 const base=process.env.MUTIS_CAD_TEST_URL;
+test("fit progress compares shortfalls, uncovered area and collision volume separately",()=>{
+  const errors=[
+    {reason:"DEPTH",requiredDepthMm:7,engagementMm:5},
+    {reason:"CLEARANCE",requiredClearanceMm:0.5,gapMm:0.1},
+    {reason:"COVERAGE",missingAreaMm2:991.449},
+    {reason:"TRAVEL",volumeMm3:0.6123}
+  ];
+  const score=fitErrors=>({...repairProgress([{status:"waiting"},{status:"failed",
+    assembly:{code:"SOLID_OVERLAP",fit:fitErrors[0],fitErrors}}]),warnings:0});
+  const original=score(errors);
+  assert.deepEqual(original,{failures:5,warnings:0,fitMetrics:{shortfallMm:2.4,missingAreaMm2:991.449,volumeMm3:0.6123}});
+  assert.deepEqual(score([...errors].reverse()),original);
+  assert.equal(betterDraft(score(errors.slice(1)),original),true);
+  errors[0].engagementMm=6;
+  assert.equal(betterDraft(score(errors),original),true);
+  errors[3].volumeMm3=1;
+  assert.equal(betterDraft(score(errors),original),false);
+  delete errors[3].volumeMm3;
+  assert.equal(betterDraft(score(errors),original),false);
+});
+test("repair chooses the latch in either issue and fit order, skipping a blocked hinge",async()=>{
+  const id=()=>crypto.randomUUID(),host={id:id()},door={id:id()};
+  const latch={id:id(),xyz:[0,0,0],fits:[
+    {host:host.id,kind:"latch",feature:2,slideAxis:"X",depth:4,travel:-5},
+    {host:host.id,kind:"slot",feature:3,clearance:0.5}]};
+  const doc={parts:[host,door,latch]};
+  const failed=(part,errors)=>({part,status:"failed",error:Error("blocked"),
+    assembly:{code:"INVALID_FIT",partId:part.id,locked:false,fit:errors[0],fitErrors:errors}});
+  const blocked=failed(door,[{index:0,reason:"TRAVEL"}]);
+  const entry={index:0,reason:"NO_ENTRY"},gap={index:1,reason:"CLEARANCE",gapMm:0,requiredClearanceMm:0.5};
+  for(const errors of [[entry,gap],[gap,entry]]){
+    const issue=failed(latch,errors);
+    assert.equal(repairScope(doc,issue).data.fitRepair.advanceLimit,5);
+    for(const issues of [[blocked,issue],[issue,blocked]]){
+      let calls=0;
+      await assert.rejects(reviewProgram(doc,async()=>({doc,issues}),async (data,_attempt,_error,failures)=>{
+        calls++;
+        assert.equal(failures,3);
+        assert.equal(data.diagnostic.fitMetrics.shortfallMm,0.5);
+        assert.equal(data.part.id,latch.id);
+        assert.equal(data.assembly.fit.reason,"NO_ENTRY");
+        assert.equal(data.assembly.fitErrors.length,2);
+        throw Error("selected");
+      },()=>{}),/selected/);
+      assert.equal(calls,1);
+    }
+    assert.equal(issue.assembly.fit,errors[0]);
+  }
+});
+test("failed hosts precede dependent parts regardless of report order",async()=>{
+  const make=()=>({id:crypto.randomUUID(),features:[{kind:"cut",value:3}]});
+  const host=make(),child={...make(),mount:{parent:host.id}},pin={...make(),fits:[{host:child.id}]};
+  const doc={parts:[pin,child,host]};
+  const failed=part=>({part,status:"failed",error:Object.assign(Error("bad"),{
+    diagnostic:{code:"CUT_NO_EFFECT",partId:part.id,step:1}})});
+  for(const issues of [doc.parts.map(failed),doc.parts.map(failed).reverse()]){
+    await assert.rejects(reviewProgram(doc,async()=>({doc,issues}),async data=>{
+      assert.equal(data.part.id,host.id);
+      throw Error("host selected");
+    },()=>{}),/host selected/);
+  }
+});
+test("sliding latch keeps signed stroke and reports linear collisions in millimetres",async t=>{
+  const make=name=>({id:crypto.randomUUID(),name,folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:40,width:40,height:10}});
+  const host=make("Base"),part=make("Bolt");
+  const fit={host:host.id,kind:"latch",feature:2,sketch:crypto.randomUUID(),depth:2,clearance:0.5,slideAxis:"Y",travel:-8};
+  part.fits=[fit];
+  const doc=deserialize(serialize(start({name:"Test",parts:[host,part]}))).current;
+  assert.deepEqual(doc.parts[1].fits,[fit]);
+  assert.throws(()=>start({...doc,parts:[host,{...part,fits:[{...fit,travel:0}]}]}));
+  const detail={index:0,reason:"SLIDE",travelMm:-3.5,obstacle:host.id,volumeMm3:0.1};
+  t.mock.method(globalThis,"fetch",async()=>Response.json({corrections:[],issues:[{
+    partId:part.id,code:"INVALID_FIT",bounds:[0,0,0,40,40,10],outside:false,locked:false,targets:[],fit:detail,fitErrors:[detail]}]}));
+  const {inspectAssembly}=await import("../src/lib/cad/mscad.ts");
+  const report=await inspectAssembly(doc,AbortSignal.timeout(3000));
+  assert.match(report.issues[0].error.message,/Base.*-3.500 mm.*Y/);
+  assert.throws(()=>repairScope(doc,report.issues[0]),/trượt/);
+  Object.assign(detail,{reason:"DEPTH",engagementMm:1.9996,requiredDepthMm:2});
+  const {issues}=await inspectAssembly(doc,AbortSignal.timeout(3000));
+  assert.match(issues[0].error.message,/1\.999600 mm.*thiếu 0\.0004 mm/);
+  const patch=advanceMm=>({op:"repair",partId:part.id,step:2,fit:{advanceMm}});
+  const scope=repairScope(doc,issues[0]);
+  const moved=scope.apply(patch(0.0004));
+  assert.deepEqual(moved.parts[1].xyz,[0,0.0004,0]);
+  assert.deepEqual(moved.parts[1].fits,[fit]);
+  assert.deepEqual(doc.parts[1].xyz,[0,0,0]);
+  for(const n of [-1,0,0.001,8.01])assert.throws(()=>scope.apply(patch(n)));
+  let builds=0;
+  await assert.rejects(reviewProgram(doc,async candidate=>{
+    builds++;
+    assert.ok(builds<=2);
+    return {doc:candidate,issues:[{...issues[0],part:candidate.parts[1]}]};
+  },async()=>patch(0.0004),()=>{}),/thiếu 0\.0004 mm/);
+  assert.equal(builds,2);
+  assert.throws(()=>repairScope({...doc,bindings:[{id:part.id}]},issues[0]));
+  assert.throws(()=>repairScope(doc,{...issues[0],assembly:{...issues[0].assembly,locked:true}}));
+});
+test("coverage keeps separate edge and interior outlines for the viewer",async t=>{
+  const body={id:crypto.randomUUID(),name:"Body",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:200,width:200,height:5}};
+  const panel={...body,id:crypto.randomUUID(),name:"Door",fits:[{host:body.id,kind:"opening",
+    feature:2,sketch:crypto.randomUUID(),depth:5}]};
+  const missingRegions=[
+    {edge:true,corners:[[0,0,5],[1,0,5],[1,100,5],[0,100,5]]},
+    {edge:false,corners:[[20,20,5],[25,20,5],[25,25,5],[20,25,5]]}
+  ];
+  const fit={index:0,reason:"COVERAGE",coverage:0.9622,missingAreaMm2:991.449,missingRegions,missingRegionCount:2};
+  t.mock.method(globalThis,"fetch",async()=>Response.json({corrections:[],issues:[{
+    partId:panel.id,code:"INVALID_FIT",bounds:[0,0,0,200,200,5],outside:false,locked:false,targets:[],fit,fitErrors:[fit]}]}));
+  const {inspectAssembly}=await import("../src/lib/cad/mscad.ts");
+  const {issues}=await inspectAssembly({name:"Door",parts:[body,panel]},AbortSignal.timeout(3000));
+  assert.deepEqual(issues[0].assembly.fitErrors[0].missingRegions,missingRegions);
+  assert.match(issues[0].error.message,/96\.22%.*991\.449.*đỏ: hở mép.*cam: vùng hở bên trong/);
+});
+test("assembly sees recovered corners and reordered finishes exactly as saved",async t=>{
+  const make=name=>({id:crypto.randomUUID(),name,folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:40,width:40,height:10},features:[
+      {kind:"fuse",value:10,axis:0,count:2},
+      {kind:"fillet",edges:["xmin+ymax|xmax+ymax"],value:2,axis:0,count:2}]});
+  const doc={name:"Box",parts:[make("A"),make("B")]};
+  let inspected;
+  t.mock.method(globalThis,"fetch",async (path,init)=>{
+    if(path==="/api/cad/assembly"){
+      inspected=JSON.parse(init.body).parts;
+      return Response.json({issues:[],corrections:[]});
+    }
+    return new Response(new Blob([0,1].flatMap(index=>{
+      const frame=JSON.stringify({index,bytes:2,stepSize:1,volume:16000,bounds:[0,0,0,40,40,10],
+        finishCorrections:[{method:index?"move":"reference",step:2,before:1}]});
+      return [new Uint32Array([frame.length]),frame,new Uint8Array(2)];
+    })));
+  });
+  const result=await buildProject(doc,AbortSignal.timeout(3000),new Map(),true,undefined,undefined,"check");
+  assert.equal(inspected[0].features[1].edgeBase,1);
+  assert.equal(inspected[1].features[0].kind,"fillet");
+  assert.equal(doc.parts[1].features[0].kind,"fuse");
+  assert.deepEqual(deserialize(serialize(start(result.doc))).current.parts,result.doc.parts);
+});
+test("finish corrections persist without mutating the source or skipping mandatory steps",async t=>{
+  const finish={kind:"fillet",edges:["xmin+ymax|xmax+ymax"],value:2,axis:0,count:2,optional:true};
+  const part={id:crypto.randomUUID(),name:"Body",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:40,width:40,height:10},features:[finish]};
+  const doc={name:"Body",parts:[part]};
+  const frame=JSON.stringify({index:0,bytes:2,stepSize:1,volume:16000,bounds:[0,0,0,40,40,10],
+    finishCorrections:[{method:"suppress",step:1}]});
+  t.mock.method(globalThis,"fetch",async()=>new Response(new Blob([new Uint32Array([frame.length]),frame,new Uint8Array(2)])));
+  const build=()=>buildProject(doc,AbortSignal.timeout(3000),new Map(),true);
+  const result=await build();
+  assert.equal(result.warnings.length,1);
+  assert.equal(finish.suppressed,undefined);
+  assert.equal(deserialize(serialize(start(result.doc))).current.parts[0].features[0].suppressed,true);
+  delete finish.optional;
+  await assert.rejects(build(),/bước bo/);
+});
+test("photo contours survive reopening and a failed projection stays visible as a draft",async t=>{
+  const profileLocks=[{photo:2,kind:"inclined",essential:true,plane:"YZ",side:"min",samples:[[0.1,0.02],[0.5,0.1],[0.9,0.18]]}];
+  const part={id:crypto.randomUUID(),name:"Body",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:5,width:60,height:40},profileLocks};
+  const doc=deserialize(serialize(start({name:"Draft",parts:[part]}))).current;
+  assert.deepEqual(doc.parts[0].profileLocks,profileLocks);
+  const frame=JSON.stringify({index:0,bytes:2,stepSize:1,volume:12000,bounds:[0,0,0,5,60,40],profileError:"YZ slope"});
+  t.mock.method(globalThis,"fetch",async()=>new Response(new Blob([new Uint32Array([frame.length]),frame,new Uint8Array(2)])));
+  const result=await buildProject(doc,AbortSignal.timeout(3000),new Map(),true);
+  assert.equal(result.items.length,1);
+  assert.equal(result.cache.size,0);
+  assert.equal(result.issues[0].error.diagnostic.code,"PROFILE_MISMATCH");
+  assert.match(result.issues[0].error.message,/YZ slope/);
+  assert.throws(()=>repairScope(result.doc,result.issues[0]));
+});
+test("PROFILE_MISMATCH with shapeStep opens scoped step repair while preserving profileLocks",async t=>{
+  const baseId=crypto.randomUUID(),slotId=crypto.randomUUID(),partId=crypto.randomUUID();
+  const profileLocks=[{photo:2,kind:"step",essential:true,shapeStep:2,plane:"ZY",side:"max",samples:[[0.15,1],[0.5,0.7],[0.85,1]]}];
+  const sketches=[
+    {id:baseId,name:"Outer",plane:{label:"XY",origin:[0,0,0],normal:[0,0,1]},
+      strokes:[{kind:"rect",a:[0,0],b:[320,400],construction:false,sides:6,width:1,sweep:90}]},
+    {id:slotId,name:"SideSlots",plane:{label:"YZ",origin:[320,0,0],normal:[1,0,0]},
+      strokes:[{kind:"rect",a:[120,120],b:[200,152],construction:false,sides:6,width:1,sweep:90}]}
+  ];
+  const part={id:partId,name:"Housing",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,shape:null,profileLocks,
+    features:[
+      {kind:"extrude",sketch:baseId,value:150,axis:0,count:2},
+      {kind:"cut",sketch:slotId,support:"fixed",value:-10,axis:0,count:2}
+    ]};
+  const doc=deserialize(serialize(start({name:"Box",parts:[part],sketches}))).current;
+  assert.deepEqual(doc.parts[0].profileLocks,profileLocks);
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async(_url,init)=>{
+    calls++;
+    const body=JSON.parse(init.body);
+    const depth=body.parts[0].features[1].value;
+    const ok=depth<=-320;
+    const frame=new TextEncoder().encode(JSON.stringify({index:0,bytes:2,stepSize:1,volume:12000,bounds:[0,0,0,320,400,150],
+      ...(ok?{}:{profileError:"Ảnh 2 · ZY max · \"step\" · Mốc 2 lệch 29.60 mm: Mất chuyển tiếp bậc",
+        profileErrorStep:2,profileErrorLock:0,profileErrorMm:29.6})}));
+    return new Response(new Blob([new Uint32Array([frame.byteLength]),frame,new Uint8Array(2)]));
+  });
+  const first=await buildProject(doc,AbortSignal.timeout(3000),new Map(),true);
+  assert.equal(first.issues.length,1);
+  const issue=first.issues[0];
+  assert.equal(issue.error.diagnostic.code,"PROFILE_MISMATCH");
+  assert.equal(issue.error.diagnostic.step,2);
+  assert.equal(issue.error.diagnostic.sketchId,slotId);
+  assert.equal(issue.error.diagnostic.errorMm,29.6);
+  assert.deepEqual(issue.error.diagnostic.profileLock,profileLocks[0]);
+  assert.deepEqual(issue.error.diagnostic.bounds,[0,0,0,320,400,150]);
+  assert.match(issue.error.message,/bước 2 \(cut\)/);
+  assert.equal(await previewBeforeFailure(first.doc,issue,AbortSignal.timeout(3000),new Map()),undefined);
+  const scope=repairScope(first.doc,issue);
+  const prompt=cadRepairPrompt(scope.data,1,"tok");
+  assert.match(prompt,/PROFILE_MISMATCH/);
+  assert.match(prompt,/both opposite walls/);
+  assert.throws(()=>scope.apply({op:"repair",partId,step:1,feature:{value:200}}));
+  assert.throws(()=>scope.apply({op:"repair",partId,step:2,feature:{value:-320},profileLocks:[]}));
+  const repaired=await reviewProgram(doc,candidate=>buildProject(candidate,AbortSignal.timeout(3000),new Map(),true),
+    async(data)=>{
+      assert.equal(data.diagnostic.code,"PROFILE_MISMATCH");
+      assert.equal(data.diagnostic.step,2);
+      return {op:"repair",partId,step:2,feature:{value:-320}};
+    },()=>{});
+  assert.equal(repaired.issues.length,0);
+  assert.equal(repaired.doc.parts[0].features[1].value,-320);
+  assert.deepEqual(repaired.doc.parts[0].profileLocks,profileLocks);
+  assert.equal(calls,3);
+});
+test("estimated slope and size allow saving while assembly inspection still runs",async t=>{
+  const make=name=>({id:crypto.randomUUID(),name,folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:320,width:415,height:150}});
+  const doc={name:"Box",parts:[make("Body"),make("Door")],dimensionTarget:{source:"photo",size:[320,395,150]}};
+  let inspected=false;
+  t.mock.method(globalThis,"fetch",async path=>{
+    if(path==="/api/cad/assembly"){inspected=true;return Response.json({issues:[],corrections:[]});}
+    return new Response(new Blob([0,1].flatMap(index=>{
+      const frame=JSON.stringify({index,bytes:2,stepSize:1,volume:12000,bounds:[0,0,0,320,415,150],
+        profileWarnings:index?[]:["55.07 vs 27.92"]});
+      return [new Uint32Array([frame.length]),frame,new Uint8Array(2)];
+    })));
+  });
+  const result=await buildProject(doc,AbortSignal.timeout(3000),new Map(),true,undefined,undefined,"align");
+  assert.ok(inspected);
+  assert.equal(result.issues.length,0);
+  assert.equal(result.warnings.length,2);
+  assert.match(result.warnings[1],/395.*415/);
+  assert.deepEqual(deserialize(serialize(start(result.doc))).current.dimensionTarget,doc.dimensionTarget);
+});
+test("a verified cut updates the persisted feature and sketch without altering the input",async t=>{
+  const id=crypto.randomUUID();
+  const sketch={id,name:"Bore",plane:{label:"XY",origin:[0,0,9],normal:[0,0,1]},
+    strokes:[{kind:"circle",a:[20,20],b:[26,20],construction:false,sides:6,width:1,sweep:90}]};
+  const part={id:crypto.randomUUID(),name:"Body",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:40,width:40,height:5},features:[{kind:"cut",sketch:id,value:5,axis:0,count:2}]};
+  const doc={name:"Draft",parts:[part],sketches:[sketch]};
+  const meta=JSON.stringify({index:0,bytes:2,stepSize:1,volume:7434.5,bounds:[0,0,0,40,40,5],
+    cutCorrection:{step:1,id,method:"shift",origin:[0,0,5],value:-5,removedMm3:565.487}});
+  t.mock.method(globalThis,"fetch",async()=>new Response(new Blob([new Uint32Array([meta.length]),meta,new Uint8Array(2)])));
+  const result=await buildProject(doc,AbortSignal.timeout(3000),new Map(),true);
+  const saved=deserialize(serialize(start(result.doc))).current;
+  assert.equal(saved.parts[0].features[0].value,-5);
+  assert.deepEqual(saved.sketches[0].plane.origin,[0,0,5]);
+  assert.equal(result.items[0].part,result.doc.parts[0]);
+  assert.match(result.repairs[0],/565\.487/);
+  assert.equal(part.features[0].value,5);
+  assert.equal(sketch.plane.origin[2],9);
+  await assert.rejects(buildProject(doc,AbortSignal.timeout(3000),new Map(),false),/xác nhận/);
+  const second={...part,id:crypto.randomUUID()};
+  const frame=JSON.parse(meta);
+  Object.assign(frame.cutCorrection,{method:"linked",value:5,center:[12,15],end:[18,15]});
+  const bytes=[0,1].flatMap(index=>{
+    const header=JSON.stringify({...frame,index});
+    return [new Uint32Array([header.length]),header,new Uint8Array(2)];
+  });
+  t.mock.restoreAll();
+  t.mock.method(globalThis,"fetch",async()=>new Response(new Blob(bytes)));
+  const linked=await buildProject({...doc,parts:[part,second]},AbortSignal.timeout(3000),new Map(),true);
+  const reopened=deserialize(serialize(start(linked.doc))).current;
+  assert.deepEqual(reopened.sketches[0].strokes[0],{...sketch.strokes[0],a:[12,15],b:[18,15]});
+  assert.deepEqual(sketch.strokes[0].a,[20,20]);
+  assert.equal(reopened.parts[1].features[0].sketch,id);
+  assert.deepEqual(linked.corrections[1].before.strokes[0].a,[20,20]);
+  // Multi-circle sketch: update only strokeIndex and preserve auxiliary circles.
+  const aux={kind:"circle",a:[6,6],b:[8,6],construction:false,sides:6,width:1,sweep:90};
+  const multiSketch={...sketch,strokes:[aux,sketch.strokes[0]]};
+  const multiDoc={name:"Draft",parts:[part],sketches:[multiSketch]};
+  const multiFrame=JSON.parse(meta);
+  Object.assign(multiFrame.cutCorrection,{method:"linked",strokeIndex:1,value:5,center:[12,15],end:[18,15]});
+  const makeSingle=header=>new Response(new Blob([new Uint32Array([header.length]),header,new Uint8Array(2)]));
+  t.mock.restoreAll();
+  t.mock.method(globalThis,"fetch",async()=>makeSingle(JSON.stringify(multiFrame)));
+  const multiRepaired=await buildProject(multiDoc,AbortSignal.timeout(3000),new Map(),true);
+  const multiSaved=deserialize(serialize(start(multiRepaired.doc))).current;
+  assert.deepEqual(multiSaved.sketches[0].strokes[0],aux);
+  assert.deepEqual(multiSaved.sketches[0].strokes[1],{...sketch.strokes[0],a:[12,15],b:[18,15]});
+  for(const bad of [undefined,2]){
+    const invalid=structuredClone(multiFrame);
+    if(bad===undefined)delete invalid.cutCorrection.strokeIndex;
+    else invalid.cutCorrection.strokeIndex=bad;
+    t.mock.restoreAll();
+    t.mock.method(globalThis,"fetch",async()=>makeSingle(JSON.stringify(invalid)));
+    await assert.rejects(buildProject(multiDoc,AbortSignal.timeout(3000),new Map(),true),/Thiếu dữ liệu căn tâm lỗ/);
+  }
+});
+test("verified reversal changes both hinge signs and rechecks without moving the leaf",async t=>{
+  const make=name=>({id:crypto.randomUUID(),name,folder:"",color:"#112233",xyz:[1,2,3],yaw:0,
+    shape:{kind:"box",length:20,width:20,height:5}});
+  const host=make("Host"),door=make("Door");
+  door.fits=[{kind:"contact",host:host.id},...[90,-90].map((angle,i)=>({
+    kind:"hinge",angle,host:host.id,feature:i+2,depth:5,clearance:0.3,sketch:crypto.randomUUID()
+  }))];
+  let checks=0;
+  t.mock.method(globalThis,"fetch",async (path,init)=>{
+    const {parts}=JSON.parse(init.body);
+    if(path==="/api/cad/build-project"){
+      return new Response(new Blob(parts.flatMap((_,index)=>{
+        const meta=JSON.stringify({index,bytes:2,stepSize:1,volume:1,bounds:[0,0,0,1,1,1]});
+        return [new Uint32Array([meta.length]),meta,new Uint8Array(2)];
+      })));
+    }
+    assert.equal(path,"/api/cad/assembly");
+    if(++checks===1)return Response.json({issues:[],corrections:[{partId:door.id,reverseHinges:true}]});
+    assert.deepEqual(parts[1],{...door,fits:door.fits.map(f=>f.angle?{...f,angle:-f.angle}:f)});
+    return Response.json({issues:[],corrections:[]});
+  });
+  const result=await buildProject({name:"Draft",parts:[host,door]},AbortSignal.timeout(3000),new Map(),false,undefined,undefined,"align");
+  assert.equal(checks,2);
+  assert.equal(result.doc.parts[1].fits[1].angle,-90);
+  assert.equal(door.fits[1].angle,90);
+  checks=0;
+  t.mock.restoreAll();
+  const moved=[1,2,3.03];
+  t.mock.method(globalThis,"fetch",async (path,init)=>{
+    const {parts}=JSON.parse(init.body);
+    if(path==="/api/cad/build-project")return new Response(new Blob(parts.flatMap((_,index)=>{
+      const meta=JSON.stringify({index,bytes:2,stepSize:1,volume:1,bounds:[0,0,0,1,1,1]});
+      return [new Uint32Array([meta.length]),meta,new Uint8Array(2)];
+    })));
+    if(++checks===1)return Response.json({issues:[],corrections:[{partId:door.id,hingePosition:moved,reverseHinges:false}]});
+    assert.deepEqual(parts[1],{...door,xyz:moved});
+    return Response.json({issues:[],corrections:[]});
+  });
+  const adjusted=await buildProject({name:"Draft",parts:[host,door]},AbortSignal.timeout(3000),new Map(),true,undefined,undefined,"align");
+  assert.deepEqual(adjusted.doc.parts[1].xyz,moved);
+  assert.equal(checks,2);
+  checks=0;
+  t.mock.restoreAll();
+  const latch=make("Latch"),id=door.fits[1].sketch;
+  const sketch={id,name:"Bore",plane:{label:"XY",origin:[0,0,0],normal:[0,0,1]},
+    strokes:[{kind:"circle",a:[20,20],b:[26,20],construction:false,sides:6,width:1,sweep:90}]};
+  const draft={name:"Draft",parts:[host,door,latch],sketches:[sketch]};
+  t.mock.method(globalThis,"fetch",async(path,init)=>{
+    const {parts}=JSON.parse(init.body);
+    if(path==="/api/cad/build-project")return new Response(new Blob(parts.flatMap((_,index)=>{
+      const meta=JSON.stringify({index,bytes:2,stepSize:1,volume:1,bounds:[0,0,0,1,1,1]});
+      return [new Uint32Array([meta.length]),meta,new Uint8Array(2)];
+    })));
+    if(++checks===1)return Response.json({issues:[],corrections:[
+      {partId:door.id,hingePosition:[1.5,2,3],reverseHinges:false,bores:[{id,origin:[0.5,0,0]}]},
+      {partId:latch.id,latchPosition:[1,2,5]}]});
+    return Response.json({issues:[],corrections:[]});
+  });
+  const fixed=await buildProject(draft,AbortSignal.timeout(3000),new Map(),true,undefined,undefined,"align");
+  assert.deepEqual(fixed.doc.sketches[0].plane.origin,[0.5,0,0]);
+  assert.deepEqual(fixed.doc.parts[2].xyz,[1,2,5]);
+  assert.deepEqual(sketch.plane.origin,[0,0,0]);
+  assert.deepEqual(door.xyz,[1,2,3]);
+  assert.equal(checks,2);
+});
+test("fit repair preserves the mount, travel, other fits and constrained geometry",()=>{
+  const id=()=>crypto.randomUUID(),hole=id(),other=id();
+  const host={id:id(),features:[{kind:"extrude"},{kind:"cut",sketch:hole},{kind:"cut",sketch:other}]};
+  const fit={kind:"hinge",host:host.id,feature:2,sketch:hole,angle:90,clearance:0.3,depth:5};
+  const part={id:id(),mount:{parent:host.id,offset:[0,5,9]},fits:[{kind:"contact",host:host.id},fit]};
+  const sketch={id:hole,strokes:[{kind:"circle",a:[1,0],b:[4.6,0]}]};
+  const doc={parts:[host,part],sketches:[sketch]};
+  const failure={index:1,reason:"PIN",delta:[-1,0],offsetMm:1,pinDiameterMm:7,clearanceMm:-0.9};
+  const issue={part,error:Error("fit"),assembly:{code:"INVALID_FIT",partId:part.id,fit:failure}};
+  const {data,apply}=repairScope(doc,issue);
+  assert.match(cadRepairPrompt(data,1,"qa"),/alignBore/);
+  const patch={op:"repair",partId:part.id,step:2};
+  const aligned=apply({...patch,fit:{alignBore:true}});
+  assert.deepEqual(aligned.sketches[0].strokes[0],{kind:"circle",a:[0,0],b:[3.8,0]});
+  assert.deepEqual(aligned.parts,doc.parts);
+  assert.deepEqual(apply({...patch,fit:{feature:3}}).parts[1],
+    {...part,fits:[part.fits[0],{...fit,feature:3,sketch:other}]});
+  for(const bad of [{mount:part.mount},{fit:{feature:1}},{fit:{feature:3,clearance:0}},{fit:{angle:1}}])
+    assert.throws(()=>apply({...patch,...bad}));
+  const bound=repairScope({...doc,bindings:[{id:hole}]},issue);
+  assert.throws(()=>bound.apply({...patch,fit:{alignBore:true}}));
+  // Bore fits exclude non-circle cut sketches from alternatives.
+  const rectCut=id();
+  const withRectHost={...host,features:[...host.features,{kind:"cut",sketch:rectCut}]};
+  const withRectSketches=[sketch,{id:other,strokes:[{kind:"circle",a:[10,0],b:[12,0]}]},
+    {id:rectCut,strokes:[{kind:"rect",a:[0,0],b:[10,10]}]}];
+  const filtered=repairScope({parts:[withRectHost,part],sketches:withRectSketches},issue);
+  assert.deepEqual(filtered.data.fitRepair.alternatives,[{feature:3,sketch:other}]);
+  // Already-coaxial PIN errors with canAdjust=false do not offer irrelevant cut alternatives.
+  const coaxial={...failure,offsetMm:0.00014,clearanceMm:0.29986,requiredClearanceMm:0.3};
+  const coaxialIssue={part,error:Error("coaxial"),assembly:{code:"INVALID_FIT",partId:part.id,fit:coaxial}};
+  assert.throws(()=>repairScope({parts:[withRectHost,part],sketches:withRectSketches,bindings:[{id:hole}]},coaxialIssue),/coaxial/);
+  // When editable, an already-coaxial PIN error only exposes alignBore (no cut switching).
+  const coaxialEditable=repairScope({parts:[withRectHost,part],sketches:withRectSketches},coaxialIssue);
+  assert.equal(coaxialEditable.data.fitRepair.canAdjust,true);
+  assert.deepEqual(coaxialEditable.data.fitRepair.alternatives,[]);
+  // Engaged fit mismatches (DEPTH/COVERAGE/CLEARANCE/CONTACT/BLOCKED) never offer cut switching.
+  const openFit={kind:"opening",host:host.id,feature:2,sketch:hole,depth:4};
+  const doorPart={id:id(),xyz:[0,0,0],fits:[openFit]};
+  const doorDoc={parts:[withRectHost,doorPart],sketches:withRectSketches};
+  for(const reason of ["DEPTH","COVERAGE","CLEARANCE","CONTACT","BLOCKED"]){
+    const engaged={part:doorPart,error:Error(reason),assembly:{code:"INVALID_FIT",partId:doorPart.id,
+      fit:{index:0,reason,engagementMm:3.999,requiredDepthMm:4}}};
+    assert.throws(()=>repairScope(doorDoc,engaged),new RegExp(reason));
+  }
+  // True reference/entry misses still expose cut alternatives.
+  for(const reason of ["REFERENCE","NO_ENTRY"]){
+    const missed=repairScope(doorDoc,{part:doorPart,error:Error(reason),assembly:{code:"INVALID_FIT",partId:doorPart.id,
+      fit:{index:0,reason}}});
+    assert.ok(missed.data.fitRepair.alternatives.length>0);
+  }
+  // Sliding latch DEPTH still exposes advanceMm without irrelevant cut alternatives.
+  const sliderPart={id:id(),xyz:[0,0,0],fits:[{kind:"latch",host:host.id,feature:2,sketch:hole,depth:5,slideAxis:"Z",travel:-4}]};
+  const sliderScope=repairScope({parts:[withRectHost,sliderPart],sketches:withRectSketches},{
+    part:sliderPart,error:Error("depth"),assembly:{code:"INVALID_FIT",partId:sliderPart.id,locked:false,
+      fit:{index:0,reason:"DEPTH",engagementMm:3,requiredDepthMm:5}}
+  });
+  assert.equal(sliderScope.data.fitRepair.advanceLimit,2);
+  assert.deepEqual(sliderScope.data.fitRepair.alternatives,[]);
+  failure.reason="TRAVEL";
+  assert.throws(()=>repairScope(doc,issue),/fit/);
+});
+test("sub-millimetre PIN shortfalls display six decimals instead of contradicting required values",async()=>{
+  const native=globalThis.fetch;
+  const host={id:crypto.randomUUID(),name:"Box",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:20,width:20,height:10}};
+  const door={id:crypto.randomUUID(),name:"Door",folder:"",color:"#eeeeee",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:10,width:10,height:2},
+    fits:[{host:host.id,kind:"hinge",feature:13,sketch:crypto.randomUUID(),depth:9,clearance:0.3,angle:90}]};
+  globalThis.fetch=async()=>new Response(JSON.stringify({
+    issues:[{partId:door.id,code:"INVALID_FIT",bounds:[0,0,0,10,10,2],outside:false,locked:false,targets:[],fitErrors:[
+      {index:0,reason:"PIN",offsetMm:0.00014,clearanceMm:0.29986,requiredClearanceMm:0.3,engagementMm:9,requiredDepthMm:9}
+    ]}],corrections:[]
+  }),{status:200,headers:{"content-type":"application/json"}});
+  try{
+    const {issues}=await inspectAssembly({name:"Draft",parts:[host,door]},AbortSignal.timeout(5000));
+    assert.match(issues[0].error.message,/lệch tâm 0\.000140 mm/);
+    assert.match(issues[0].error.message,/khe hở 0\.299860 mm \(cần 0\.3 mm\)/);
+    assert.match(issues[0].error.message,/chiều sâu 9\.000 mm \(cần 9 mm\)/);
+  }finally{globalThis.fetch=native;}
+});
+test("TRAVEL repair edits only colliding editable sketches and tracks endpoint volume progress",async()=>{
+  const id=()=>crypto.randomUUID();
+  const outer=id(),opening=id(),bore=id(),panel=id(),armL=id(),armR=id(),pin=id();
+  const host={id:id(),name:"Housing",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,shape:null,
+    features:[{kind:"extrude",sketch:outer,value:100},{kind:"cut",sketch:opening,value:-6},{kind:"cut",sketch:bore,value:5}]};
+  const door={id:id(),name:"FrontDoor",folder:"",color:"#eeeeee",xyz:[0,0,0],yaw:0,shape:null,
+    features:[
+      {kind:"extrude",sketch:panel,value:3.5},
+      {kind:"fuse",sketch:armL,value:4},
+      {kind:"fuse",sketch:armR,value:4},
+      {kind:"fuse",sketch:pin,value:16}
+    ],
+    fits:[
+      {host:host.id,kind:"opening",feature:2,sketch:opening,depth:3},
+      {host:host.id,kind:"hinge",feature:3,sketch:bore,depth:3,clearance:0.3,angle:-45}
+    ]};
+  const makeSketch=(sid,name,plane,strokes)=>({id:sid,name,plane,strokes});
+  const sketches=[
+    makeSketch(outer,"Outer",{label:"YZ",origin:[0,0,0],normal:[1,0,0]},[{kind:"rect",a:[0,0],b:[120,150]}]),
+    makeSketch(opening,"Opening",{label:"Slope",origin:[0,-0.8,70.6],normal:[0,-0.8,0.6]},[{kind:"rect",a:[10,16],b:[90,74]}]),
+    makeSketch(bore,"Bore",{label:"YZ",origin:[-1,0,0],normal:[1,0,0]},[{kind:"circle",a:[56.8,132.4],b:[60.1,132.4]}]),
+    makeSketch(panel,"Panel",{label:"Slope",origin:[0,0,70],normal:[0,-0.8,0.6]},[{kind:"rect",a:[6,6],b:[94,78]}]),
+    makeSketch(armL,"ArmL",{label:"YZ",origin:[13,0,0],normal:[1,0,0]},[{kind:"rect",a:[40,120],b:[55,125]}]),
+    makeSketch(armR,"ArmR",{label:"YZ",origin:[83,0,0],normal:[1,0,0]},[{kind:"rect",a:[40,120],b:[55,125]}]),
+    makeSketch(pin,"Pin",{label:"YZ",origin:[0,0,0],normal:[1,0,0]},[{kind:"circle",a:[56.8,132.4],b:[59.8,132.4]}])
+  ];
+  const doc={name:"Draft",parts:[host,door],sketches};
+  const native=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(JSON.stringify({
+    issues:[{partId:door.id,code:"INVALID_FIT",bounds:[0,0,0,100,100,150],outside:false,locked:false,targets:[],fitErrors:[
+      {index:1,hingeIndices:[1],reason:"TRAVEL",angle:-15,volumeMm3:0.0037,endpointVolumeMm3:25.4,
+        movingSteps:[2,3],obstacle:host.id,pointMm:[50,46.79,127.41],movingFace:10,obstacleFace:43,reverseClear:false}
+    ]}],corrections:[]
+  }),{status:200,headers:{"content-type":"application/json"}});
+  let issue;
+  try{
+    const inspected=await inspectAssembly(doc,AbortSignal.timeout(5000));
+    issue=inspected.issues[0];
+    assert.match(issue.error.message,/bước va chạm 2, 3/);
+    assert.match(issue.error.message,/tại -45\.0°: 25\.4000 mm³/);
+  }finally{globalThis.fetch=native;}
+
+  const {data,apply}=repairScope(doc,issue);
+  assert.deepEqual(data.travelRepair.movingSteps,[2,3]);
+  assert.deepEqual(data.travelRepair.sketches.map(s=>s.id),[armL,armR]);
+  assert.equal(data.travelRepair.hinges.length,1);
+  assert.equal(data.travelRepair.obstacle.id,host.id);
+  const prompt=cadRepairPrompt(data,1,"qa");
+  assert.match(prompt,/travelRepair\.sketches/);
+  assert.match(prompt,/Never change fits, hinge angle/);
+
+  const trimmed=[{kind:"rect",a:[40,118],b:[55,121]}];
+  const next=apply({op:"repair",partId:door.id,step:2,sketches:[{id:armL,strokes:trimmed},{id:armR,strokes:trimmed}]});
+  assert.deepEqual(next.parts,doc.parts);
+  assert.equal(next.sketches.find(s=>s.id===armL).strokes[0].b[1],121);
+  assert.equal(next.sketches.find(s=>s.id===armR).strokes[0].b[1],121);
+  assert.deepEqual(next.sketches.find(s=>s.id===panel),doc.sketches.find(s=>s.id===panel));
+
+  // Reject edits to non-colliding sketches, duplicate ids, fit overrides, and locked/bound targets.
+  assert.throws(()=>apply({op:"repair",partId:door.id,step:2,sketches:[{id:panel,strokes:trimmed}]}),/phạm vi/);
+  assert.throws(()=>apply({op:"repair",partId:door.id,step:2,sketches:[{id:bore,strokes:trimmed}]}),/phạm vi/);
+  assert.throws(()=>apply({op:"repair",partId:door.id,step:2,sketches:[{id:armL,strokes:trimmed},{id:armL,strokes:trimmed}]}),/phạm vi/);
+  assert.throws(()=>apply({op:"repair",partId:door.id,step:2,fit:{angle:-10},sketches:[{id:armL,strokes:trimmed}]}),/phạm vi/);
+  assert.throws(()=>repairScope(doc,{...issue,assembly:{...issue.assembly,locked:true}}));
+  assert.throws(()=>repairScope({...doc,bindings:[{id:armL}]},issue));
+  assert.throws(()=>repairScope({...doc,sketches:sketches.map(s=>s.id===armL?{...s,constraints:[{kind:"equal"}]}:s)},issue));
+
+  // Progress tracks max(first-hit, endpoint) volume so clearing -15° into a smaller -40° hit counts as progress.
+  const startProg={...repairProgress([issue]),warnings:0};
+  const betterIssue={...issue,assembly:{...issue.assembly,fitErrors:[{...issue.assembly.fitErrors[0],
+    angle:-40,volumeMm3:0.12,endpointVolumeMm3:0.8}]}};
+  const worseIssue={...issue,assembly:{...issue.assembly,fitErrors:[{...issue.assembly.fitErrors[0],
+    angle:-40,volumeMm3:0.12,endpointVolumeMm3:30.0}]}};
+  assert.equal(startProg.fitMetrics.volumeMm3,25.4);
+  assert.equal(betterDraft({...repairProgress([betterIssue]),warnings:0},startProg),true);
+  assert.equal(betterDraft({...repairProgress([worseIssue]),warnings:0},startProg),false);
+});
+test("unverified fits preserve draft constraints without requesting AI repair",async()=>{
+  const body={id:crypto.randomUUID(),name:"Body",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:20,width:20,height:5}};
+  const panel={...body,id:crypto.randomUUID(),name:"Panel",fits:[{host:body.id,kind:"opening",
+    feature:2,sketch:crypto.randomUUID(),depth:5,ventCuts:[3]}]};
+  const doc={name:"Draft",parts:[body,panel]};
+  const issue={part:panel,status:"failed",error:Error("manual"),assembly:{partId:panel.id,
+    code:"UNVERIFIED_FIT",locked:false,targets:[{id:body.id}]}};
+  let calls=0;
+  await assert.rejects(reviewProgram(doc,async()=>({doc,issues:[issue]}),async()=>{calls++},()=>{}),/manual/);
+  assert.equal(calls,0);
+  assert.ok(canSaveFitDraft([issue]));
+  assert.ok(canSaveFitDraft([issue,{...issue,assembly:{code:"SOLID_OVERLAP"}}]));
+  assert.ok(!canSaveFitDraft([issue,{...issue,assembly:undefined}]));
+  assert.deepEqual(deserialize(serialize(start(doc))).current,doc);
+});
 test("OCCT checks the assembly after automatic and scoped AI mounts",{skip:!base},async t=>{
   const native=globalThis.fetch;
   t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));

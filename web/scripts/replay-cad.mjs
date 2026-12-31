@@ -28,7 +28,9 @@ export async function replayCadTrace(path){
         assert.equal(diagnostic.sketchId,id);
       }
     }
-    const built=await buildProject(input,AbortSignal.timeout(120000),new Map(),false);
+    // Old traces recorded geometry only. Never apply corrections during replay.
+    const built=await buildProject(input,AbortSignal.timeout(120000),new Map(),false,
+      undefined,undefined,frame.assemblyChecked?"check":undefined);
     const packets=built.items.map(item=>item.solid.packet);
     const bounds=packets.length?projections(packets,null):undefined;
     const check=!built.issues.length && built.items.length && built.items.every(i=>i.solid.bounds)
@@ -49,7 +51,7 @@ if(import.meta.main){
   assert.ok(url.protocol==="http:" && url.hostname==="127.0.0.1","Only local OCCT is allowed");
   const native=globalThis.fetch;
   globalThis.fetch=(route,options)=>{
-    assert.ok(["/api/cad/build-project","/api/cad/dimensions"].includes(route));
+    assert.ok(["/api/cad/build-project","/api/cad/dimensions","/api/cad/assembly"].includes(route));
     return native(new URL(route,url),{...options,redirect:"error"});
   };
   console.log(JSON.stringify(await replayCadTrace(process.argv[2]),null,2));

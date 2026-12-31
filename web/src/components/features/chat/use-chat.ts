@@ -13,7 +13,7 @@ import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
 import { cadAction, cadIntent } from "../preview/cad-session";
-import { drawBrief, cadPrompt, cadInspection, drawingTurns, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { CAD_COMMAND, drawBrief, cadPrompt, cadInspection, drawingTurns, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { notify } from "@/components/toast/toast";
@@ -29,7 +29,7 @@ const DONE_LONG_MIN_MS = 60_000;
 const controllers = new Map<string, AbortController>();
 async function cadContext(id:string,text:string,drawing=false){
   const file=activeCad(id);
-  if(!file?.project || text.startsWith("Propose MutiS CAD commands only."))return;
+  if(!file?.project || text.startsWith(CAD_COMMAND))return;
   const {text:request,selections}=splitPreviewSelectionText(text);
   const notes=selections.filter(s=>s.text.split(/\r?\n/)[0]==="Mô hình 3D: "+file.path);
   if(notes.length!==selections.length)return;
@@ -51,7 +51,7 @@ export function useChat() {
   async function send(text: string, direct = false, attachments: ChatAttachmentInput[] = [], followup?: string) {
     const state = useChatStore.getState();
     if (deleting.current || useCardStore.getState().running) return false;
-    if(text.includes("Preview selection ") && !text.startsWith("Propose MutiS CAD commands only.")){
+    if(text.includes("Preview selection ") && !text.startsWith(CAD_COMMAND)){
       const active=activeCad(state.id);
       const stale=splitPreviewSelectionText(text).selections.some(({text:note})=>
         note.startsWith("Mô hình 3D: mscad:v1:") && note.split(/\r?\n/)[0]!=="Mô hình 3D: "+active?.path);
@@ -172,7 +172,7 @@ export function useChat() {
     preview?.setState({editingCadPath:editingPath,open:true});
     const drawRequest = () => {
       const reply = chatStoreFor(id)?.getState().messages.at(-1);
-      return !draw && !text.startsWith("Propose MutiS CAD commands only.") && !controller.signal.aborted && reply?.role === "assistant" && !reply.error ? drawBrief(reply.content) : undefined;
+      return !draw && !text.startsWith(CAD_COMMAND) && !controller.signal.aborted && reply?.role === "assistant" && !reply.error ? drawBrief(reply.content) : undefined;
     };
     try {
       const draft=session || draw

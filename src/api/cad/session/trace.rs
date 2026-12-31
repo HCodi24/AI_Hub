@@ -45,25 +45,34 @@ pub(super) fn expire(path: &Path) {
 
 // No free text, original names, prompts, expressions, attachments or credentials.
 fn safe(value: &Value, key: &str) -> bool {
-    const KEYS: &str = "geometry parts sketches id name folder color shape kind length width height radius xyz yaw mount parent offset rotation fixed value features axis count sketch second support vertical edges points plane label origin normal strokes a b construction sides sweep grid constraints i j end other y result issues partId status code step sketchId stroke instance contours errorMm solids size expected changes auto";
-    const KINDS: &str = "box cylinder cone sphere free concentric plane distance angle extrude cut fuse common revolve loft sweep curvedrod fillet chamfer shell pattern mirror line rect circle arc polygon slot horizontal vertical parallel perpendicular coincident tangent equal length radius diameter fix width height";
+    const KEYS: &str = "geometry parts sketches id name folder color shape kind length width height radius xyz yaw mount parent offset rotation fixed value features axis count sketch second support vertical optional suppressed edgeBase edges points plane label origin normal strokes a b construction sides sweep grid constraints i j end other y result issues partId status code step sketchId stroke instance contours errorMm solids size expected changes auto";
+    const KINDS: &str = "box cylinder cone sphere free concentric plane distance angle extrude cut fuse common revolve loft sweep curvedrod fillet chamfer shell pattern mirror line rect circle arc polygon slot horizontal vertical parallel perpendicular coincident tangent equal length radius diameter fix width height contact opening latch through clearance hinge";
+    const MECHANICAL: &str = "assemblyChecked fits host feature depth clearance angle ventCuts slideAxis travel
+        fitErrors index reason gapMm coverage volumeMm3 pointMm travelMm hingeIndices movingFace obstacleFace
+        reverseMovingFace reverseObstacleFace axialShift reverseShift reverseClear reverseObstacle reverseAngle
+        reverseVolumeMm3 reversePointMm pinDiameterMm boreDiameterMm offsetMm delta clearanceMm engagementMm
+        requiredClearanceMm requiredDepthMm obstacle missingRegions missingRegionCount missingAreaMm2 missingCenterMm edge corners";
     match value {
         Value::Object(map) => map
             .iter()
-            .all(|(k, v)| (k == "expectedPart" || KEYS.split_ascii_whitespace().any(|allowed| allowed == k)) && safe(v, k)),
+            .all(|(k, v)| (k == "expectedPart" || KEYS.split_ascii_whitespace()
+                .chain(MECHANICAL.split_ascii_whitespace()).any(|allowed| allowed == k)) && safe(v, k)),
         Value::Array(items) => items.iter().all(|v| safe(v, key)),
         Value::String(s) => match key {
-            "id" | "parent" | "sketch" | "second" | "partId" | "expectedPart" | "sketchId" | "changes" | "auto" => {
+            "id" | "parent" | "sketch" | "second" | "partId" | "expectedPart" | "sketchId" | "changes" | "auto"
+            | "host" | "obstacle" | "reverseObstacle" => {
                 Uuid::parse_str(s).is_ok()
             }
             "kind" => KINDS.split_ascii_whitespace().any(|v| v == s),
-            "name" | "label" => s == "CAD",
+            "name" => matches!(s.as_str(), "CAD" | "CAD vent" | "CAD strainer" | "CAD drain"),
+            "label" => s == "CAD",
+            "slideAxis" => matches!(s.as_str(), "X" | "Y" | "Z"),
+            "reason" => matches!(s.as_str(), "REFERENCE" | "GEOMETRY" | "PIN" | "TRAVEL" | "SLIDE"
+                | "HINGE_AXIS" | "DEPTH" | "CONTACT" | "COVERAGE" | "BLOCKED" | "NO_ENTRY" | "CLEARANCE" | "UNMEASURED"),
             "color" => s == "#888888",
             "folder" => s.is_empty(),
-            "edges" => matches!(
-                s.as_str(),
-                "xmin" | "ymin" | "zmin" | "xmax" | "ymax" | "zmax"
-            ),
+            "edges" => s.len()<=179 && s.split('|').all(|group|group.split('+').all(|plane|
+                matches!(plane,"xmin"|"ymin"|"zmin"|"xmax"|"ymax"|"zmax"))),
             "support" => matches!(s.as_str(), "fixed" | "through" | "end"),
             "status" => matches!(s.as_str(), "waiting" | "failed" | "built" | "mismatch"),
             "code" => {

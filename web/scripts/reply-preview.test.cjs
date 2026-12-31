@@ -353,12 +353,12 @@ test("opening eight parts uses the final 3D workspace before the first solid and
     react:hooks.react,"react/jsx-runtime":require("react/jsx-runtime"),"./project-pane.module.css":{default:{}},
     "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),"@/lib/cad/sketch":{planes:[]},
-    "@/lib/cad/mscad":{serialize:()=>"{}",async buildProject(doc,signal,cache,repair,emit){
+    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",async buildProject(doc,signal,cache,repair,emit){
       const items=parts.map(part=>({part,solid:{}}));
       emit?.(items[0]);
       await gate.promise;
       items.slice(1).forEach(item=>emit?.(item));
-      return {items,cache,issues:[]};
+      return {items,cache,issues:[],warnings:[]};
     }}
   });
   function render(){
@@ -391,7 +391,7 @@ test("draft keeps the preview out of the completed count and rechecks dimensions
   const parts=Array.from({length:11},(_,i)=>({id:crypto.randomUUID(),name:"Part "+i,xyz:[0,0,0]}));
   const review={doc:{name:"QA",parts},expected:[320,400,170],focus:parts[0].id,incomplete:true,token:crypto.randomUUID()};
   lib.openCadFile(storeId,{path,name:"QA",project:history,review,sessionRevision:crypto.randomUUID()});
-  let broken=true;
+  let broken=true,unverified=false;
   t.mock.method(global,"fetch",async(url,init)=>{
     assert.equal(url,"/api/cad/dimensions");
     assert.equal(JSON.parse(init.body).parts.length,11);
@@ -406,13 +406,13 @@ test("draft keeps the preview out of the completed count and rechecks dimensions
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),"@/lib/cad/sketch":{planes:[]},
     "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[332,412,170]})},
     "@/lib/cad/cad-program":require("../src/lib/cad/cad-program.ts"),
-    "@/lib/cad/mscad":{serialize:()=>"{}",sideCutCandidate:()=>undefined,
+    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",sideCutCandidate:()=>undefined,
       previewBeforeFailure:async()=>({part:parts[0],solid:{},step:7}),
       async buildProject(doc,signal,cache,repair,emit){
         const items=parts.slice(broken?1:0).map(part=>({part,solid:{bounds:[0,0,0,332,412,170]}}));
         items.forEach(emit);
         const error=Object.assign(Error("INVALID_SUPPORT"),{diagnostic:{step:8}});
-        return {items,cache,issues:broken?[{part:parts[0],error,status:"failed"}]:[]};
+        return {items,cache,warnings:[],issues:broken?[{part:parts[0],error,status:"failed"}]:unverified?[{part:parts[0],status:"failed",error:Error("manual"),assembly:{code:"UNVERIFIED_FIT"}}]:[]};
       }}
   });
   function render(){hooks.reset();return ProjectPane({path,history,storeId,hidden:false});}
@@ -432,6 +432,9 @@ test("draft keeps the preview out of the completed count and rechecks dimensions
   assert.match(partial,/10\/11.*Chỉ xem đến bước 7/);
   assert.doesNotMatch(partial,/Giữ nháp và chỉnh sửa/);
   broken=false;
+  unverified=true;
+  assert.match(await check(),/Có thể lưu nháp .mscad/);
+  unverified=false;
   assert.match(await check(),/332 × 412 × 170.*11\/11.*Chưa đạt kích thước.*Giữ nháp và chỉnh sửa/);
 });
 
@@ -445,10 +448,10 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
     "lucide-react":require("lucide-react"),"./save-name-button":{SaveNameButton:()=>null},
     "../preview/preview-file-store":lib,"./project-pane.module.css":{default:{editStatus:"editStatus"}},
     "@/lib/cad/sketch":{planes:[]},
-    "@/lib/cad/mscad":{serialize:()=>"{}",buildProject:async(doc,signal,cache,repair,emit)=>{
+    "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",buildProject:async(doc,signal,cache,repair,emit)=>{
       const items=doc.parts.map(part=>({part,solid:{packet:{}}}));
       items.forEach(emit);
-      return {items,issues:[],cache};
+      return {items,issues:[],cache,warnings:[]};
     }},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),
     "@/components/button/button":{Button:"button"},"@/components/spinner/spinner":{Spinner:() => null},
@@ -574,9 +577,10 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
   // Run the pane's draft callback with real project validation, build loop and session client.
   const cad=require("../src/lib/cad/mscad.ts"), ai=require("../src/lib/cad/ai-cad.ts");
   const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
-  for(const scenario of ["mismatch","third","log-failure","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
+  for(const scenario of ["mismatch","third","log-failure","repair-photo-correct","repair-photo-cancel","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
     "photo-ok","photo-switch","photo-cancel","photo-correct","photo-fail","photo-revision","photo-chat","photo-close"]){
     const photo=scenario.startsWith("photo-");
+    const repairPhoto=scenario.startsWith("repair-photo-");
     const id=crypto.randomUUID(),token=crypto.randomUUID(),key=lib.cadDraftPath(id,token);
     const history=cad.start({name:"QA",parts:[]}),view=lib.previewStoreFor(id);
     const part={id:crypto.randomUUID(),name:"Rim",folder:"",xyz:[0,0,0],yaw:0,color:"#224466",
@@ -590,7 +594,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
     const fetch=t.mock.method(global,"fetch",async (url,init)=>{
       const body=JSON.parse(init.body);
       if(url==="/api/cad/build-project"){
-        const code=!photo && !(scenario==="mismatch" && sends) && ["INVALID_RADIUS","NO_MATCHING_EDGE","FILLET_FAILED"][sends];
+        const code=!photo && !(scenario==="mismatch" && sends) && !(repairPhoto && sends>=1) && ["INVALID_RADIUS","NO_MATCHING_EDGE","FILLET_FAILED"][sends];
         return require("./cad-frames.cjs")([{index:0,error:code?{code,step:1}:undefined}]);
       }
       if(url==="/api/cad/dimensions"){
@@ -600,10 +604,11 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       const {op,revision}=body;
       if(op==="compile"){
         if(!sends)assert.equal(view.getState().cadBuild?.token,token);
-        if(photo && sends){
+        if((photo || repairPhoto) && sends){
           assert.equal(revision,view.getState().files[0].sessionRevision);
           assert.equal(body.command.parts[0].id,part.id);
-          return Response.json({doc:{...doc,parts:[{...part,color:"#112233"}]},focus:part.id,changed:1});
+          const current=proposal?.doc?.parts?.[0]??part;
+          return Response.json({doc:{...doc,parts:[{...current,color:"#112233"}]},focus:part.id,changed:1});
         }
         return Response.json({doc,focus:part.id,changed:1,expected:scenario==="mismatch"?[10,20,10]:undefined});
       }
@@ -631,26 +636,28 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
     });
     const send=async prompt=>{
       sends++;
+      const inPicture=events.at(-1)==="picture";
       assert.equal(view.getState().cadBuild?.token,token);
-      assert.match(view.getState().cadBuild?.progress,photo?/xem ảnh bản vẽ [12]\/2/:/tự sửa bản vẽ lần [123]\/3/);
-      if(photo){
+      assert.match(view.getState().cadBuild?.progress,inPicture?/xem ảnh bản vẽ [12]\/2/:/tự sửa bản vẽ lần [123]\/3/);
+      if(inPicture){
+        const picSends=events.filter(e=>e==="picture").length;
         assert.equal(writes.at(-1),"stage");
         assert.equal(proposal.token,token);
         assert.ok(prompt.includes(part.id));
-        if(sends===2)assert.ok(prompt.includes("#112233"));
+        if(picSends===2)assert.ok(prompt.includes("#112233"));
         if(scenario==="photo-correct"){
           renderPane();
-          assert.deepEqual(preview.items.map(item=>item.part.color),[sends===1?part.color:"#112233"]);
+          assert.deepEqual(preview.items.map(item=>item.part.color),[picSends===1?part.color:"#112233"]);
         }
         if(scenario==="photo-switch"){view.getState().setActive("other");view.getState().setActive(key);}
-        if(scenario==="photo-cancel")clickStop("AI đang xem ảnh bản vẽ 1/2…");
+        if(scenario==="photo-cancel" || scenario==="repair-photo-cancel")clickStop("AI đang xem ảnh bản vẽ 1/2…");
         if(scenario==="photo-chat")state.id=crypto.randomUUID();
         if(scenario==="photo-close")view.getState().closeFile(key);
         if(scenario==="photo-revision")lib.updateCadFile(id,key,{sessionRevision:crypto.randomUUID()});
         if(scenario==="photo-fail")throw new TypeError("offline");
         const marker=/CAD_[a-f0-9-]{36}/.exec(prompt)[0];
         const correction={op:"program",parts:[{id:part.id,color:"#112233"}]};
-        state.messages.push({role:"assistant",content:scenario==="photo-correct" && sends===1?marker+"\n"+JSON.stringify(correction):"OK"});
+        state.messages.push({role:"assistant",content:(scenario==="photo-correct" || scenario==="repair-photo-correct") && picSends===1?marker+"\n"+JSON.stringify(correction):"OK"});
         return true;
       }
       if(scenario==="cancel"){
@@ -712,8 +719,21 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       assert.equal(view.getState().cadBuild,undefined,scenario);
     }
     await start();
-    if(scenario==="cancel" || scenario==="photo-cancel")assert.equal(events.at(-1),"stop");
+    if(scenario==="cancel" || scenario==="photo-cancel" || scenario==="repair-photo-cancel")assert.equal(events.at(-1),"stop");
     if(scenario==="photo-correct")assert.deepEqual(events,["picture","picture"]);
+    if(repairPhoto){
+      fetch.mock.restore();
+      const cancelled=scenario==="repair-photo-cancel";
+      assert.deepEqual(events,cancelled?["repair","picture","stop"]:["repair","picture","picture"],scenario);
+      assert.deepEqual(writes,cancelled?["stage"]:["stage","stage","apply"],scenario);
+      assert.equal(applied,cancelled?0:1);
+      assert.equal(proposal.doc.parts[0].features[0].value,8);
+      assert.equal(proposal.doc.parts[0].color,cancelled?part.color:"#112233");
+      assert.equal(view.getState().turns[token].repairAttempts,1);
+      assert.equal(view.getState().turns[token].looked,true);
+      assert.equal(view.getState().turns[token].stopped,cancelled?"cancel":undefined);
+      continue;
+    }
     if(photo){
       const stopped={"photo-switch":"switch","photo-cancel":"cancel","photo-revision":"changed","photo-chat":"chat","photo-close":"closed"}[scenario];
       const interrupted=!!stopped;
@@ -746,15 +766,16 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       continue;
     }
     const success=["third","log-failure"].includes(scenario);
-    assert.equal(sends,success?3:["reopen","conflict"].includes(scenario)?0:1,scenario);
+    assert.equal(sends,success?4:["reopen","conflict"].includes(scenario)?0:1,scenario);
     assert.equal(traces.length,scenario==="third"?4:scenario==="reopen"?0:1);
     assert.ok(traces.every((b,i)=>b.token===token && b.attempt===i && b.chat===id && b.project===token));
     if(scenario==="third"){
+      assert.deepEqual(events,["repair","repair","repair","picture"]);
       assert.deepEqual(traces.map(b=>b.frame.result.issues[0]?.code),["INVALID_RADIUS","NO_MATCHING_EDGE","FILLET_FAILED",undefined]);
       assert.deepEqual(traces.map(b=>b.frame.changes),[[],[part.id],[part.id],[part.id]]);
       assert.deepEqual(traces[3].frame.result.size,[20,20,10]);
     }
-    assert.equal(reserved.length,sends);
+    assert.equal(reserved.length,success?3:sends);
     assert.ok(reserved.every((b,i)=>b.token===token && b.attempt===i+1 && b.chat===id && b.project===token));
     assert.equal(stops,scenario==="cancel"?1:0);
     if(["revision","switch","cancel","conflict"].includes(scenario)){
@@ -764,6 +785,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       assert.deepEqual(writes,["stage","apply"]);
       assert.equal(proposal.doc.parts[0].features[0].value,6);
       assert.equal(view.getState().turns[token].repairAttempts,3);
+      assert.equal(view.getState().turns[token].looked,true);
     }else{
       assert.deepEqual(writes,["stage"],scenario);
       assert.equal(proposal.incomplete,true);

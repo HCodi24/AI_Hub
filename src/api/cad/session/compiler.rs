@@ -4,6 +4,56 @@ use serde_json::{json, Map, Value as V};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 mod construction;
+pub(super) use construction::rebind;
+
+// Some providers duplicate the profile's end on a sketch edge. Only accept
+// this alias when the view, generating step and physical side identify one profile.
+pub(super) fn end_profile<'a>(view:&'a V, edge:&V)->Option<&'a V> {
+    if edge["plane"]!="YZ" || edge["kind"]!="inclined" || !edge["feature"].is_u64() {return None}
+    let side=match edge["end"].as_str()? {"front"=>"min","rear"=>"max",_=>return None};
+    let mut matches=view["profiles"].as_array()?.iter().filter(|p|
+        p["plane"]=="YZ" && p["side"]==side && p["shapeStep"]==edge["feature"]
+        && matches!(p["kind"].as_str(),Some("inclined"|"taper"))
+        && p.get("end").is_none_or(|end|*end==edge["end"]));
+    let profile=matches.next()?;
+    matches.next().is_none().then_some(profile)
+}
+
+// Preserve legacy intersections. Only explicit groups or named intents form a union.
+fn normalize_edges(raw: &V) -> Option<V> {
+    let clean = |s: &str| s.trim().to_ascii_lowercase();
+    if let Some(name) = raw.as_str().or_else(|| {
+        let a=raw.as_array()?;
+        if a.len()==1 {a[0].as_str()} else {None}
+    }) {
+        let key=clean(name);
+        return Some(json!([match key.as_str() {
+            "rearcorners" => "xmin+ymax|xmax+ymax",
+            "frontcorners" => "xmin+ymin|xmax+ymin",
+            "toprim" => "zmax",
+            "bottomrim" => "zmin",
+            _ => &key,
+        }]));
+    }
+    let groups=raw.as_array()?;
+    if groups.is_empty() || groups.len()>18 {return None}
+    if groups.iter().all(V::is_string) {
+        return Some(json!(groups.iter().map(|g|clean(g.as_str().unwrap())).collect::<Vec<_>>()));
+    }
+    let mut terms=Vec::new();
+    for group in groups {
+        let faces=group.as_array()?;
+        if !(1..=2).contains(&faces.len()) {return None}
+        let mut term=vec![];
+        for face in faces {
+            let name=clean(face.as_str()?);
+            if name.len()!=4 {return None}
+            term.push(name);
+        }
+        terms.push(term.join("+"));
+    }
+    Some(json!([terms.join("|")]))
+}
 
 fn list(v: &V) -> Result<&[V]> {
     if v.is_null() {
@@ -390,11 +440,28 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                     data["shape"] = item["shape"].clone();
                 }
                 if data.get("features").is_some() || data.get("append").is_some() {
+                    for f in list(&data["features"])?.iter().chain(list(&data["append"])?) {
+                        ensure!(f.get("suppressed").is_none() && f.get("edgeBase").is_none(),
+                            "Only the geometry backend may recover or suppress a finish");
+                        if let Some(optional)=f.get("optional") {
+                            ensure!(optional.is_boolean() && matches!(f["kind"].as_str(),Some("fillet"|"chamfer")),
+                                "optional is only valid for fillet or chamfer");
+                        }
+                    }
                     let mut fs = list(data.get("features").unwrap_or(&item["features"]))?.to_vec();
                     fs.extend_from_slice(list(&data["append"])?);
                     ensure!(fs.len() <= 32, "Too many features");
-                    for f in &mut fs {
+                    for (index,f) in fs.iter_mut().enumerate() {
                         ensure!(f.is_object(), "Invalid feature");
+                        if matches!(f["kind"].as_str(),Some("fillet"|"chamfer")) && f.get("optional").is_none() {
+                            f["optional"]=json!(false);
+                        }
+                        if let Some(raw)=f.get("edges").cloned() {
+                            let name=data["name"].as_str().or_else(||item["name"].as_str()).unwrap_or("?");
+                            let why=||format!("{name} · bước {} ({}) · edges={raw}, vertical={}. Chỉ dùng fillet/chamfer. Chọn một hoặc hai mặt khác trục, hoặc nhóm riêng như [\"xmin+ymax|xmax+ymax\"]. Không kết hợp vertical=true.",index+1,f["kind"],f["vertical"]);
+                            let edges=normalize_edges(&raw).with_context(why)?;
+                            f["edges"]=edges;
+                        }
                         if f["axis"].is_null() {
                             f["axis"] = json!(0)
                         }
@@ -473,7 +540,10 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
     let parts = list(&doc["parts"])?;
     let expected = &cmd["expect"];
     if !expected.is_null() {
-        labeled_fields(expected, "size count part name", "$.expect")?;
+        labeled_fields(expected, "size count part name source", "$.expect")?;
+        if let Some(source)=expected.get("source") {
+            ensure!(matches!(source.as_str(),Some("user"|"measured"|"photo"|"assumed")) && expected["size"].is_array(),"Invalid dimension source");
+        }
     }
     if let Some(count) = expected.get("count") {
         ensure!(
@@ -505,19 +575,18 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
     };
     for p in parts {
         let mut copies = 1u64;
-        for f in list(&p["features"])? {
+        for (index,f) in list(&p["features"])?.iter().enumerate() {
+            if let Some(edges)=f.get("edges") {
+                let feature: mutis_cad::features::Feature = serde_json::from_value(f.clone())?;
+                ensure!(feature.edge_masks().is_some_and(|m| !m.is_empty()),
+                    "{} · bước {} ({}) · edges={edges}, vertical={}. Chỉ dùng fillet/chamfer với vertical=false. Chọn hai mặt khác trục hoặc tách nhóm như [\"xmin+ymax|xmax+ymax\"].",
+                    p["name"],index+1,f["kind"],f["vertical"]);
+            }
             if f["kind"] == "curvedrod" || f.get("points").is_some() {
                 let feature = serde_json::from_value(f.clone())?;
                 ensure!(
                     mutis_cad::features::program(None, Default::default(), &[feature]).is_some(),
                     "Invalid curvedrod points"
-                );
-            }
-            if f.get("edges").is_some() {
-                let feature: mutis_cad::features::Feature = serde_json::from_value(f.clone())?;
-                ensure!(
-                    feature.edge_mask().is_some_and(|m| m != 0),
-                    "Invalid edge selection"
                 );
             }
             if f["kind"] == "pattern" {
@@ -545,8 +614,20 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
         .iter()
         .filter(|p| b.touched.contains(p["id"].as_str().unwrap_or("")))
         .collect::<Vec<_>>();
-    let focus = &changed.first().context("No affected part")?["id"];
-    Ok(json!({"doc":doc,"focus":focus,"expected":expected["size"],"expectedPart":expected_part,"changed":changed.len()}))
+    let focus = changed.first().context("No affected part")?["id"].clone();
+    let changed=changed.len();
+    let target=expected_part.cloned().unwrap_or_default();
+    let estimate=matches!(expected["source"].as_str(),Some("photo"|"assumed"));
+    if expected.get("source").is_some() {
+        let prior=&doc["dimensionTarget"];
+        ensure!(!estimate || !matches!(prior["source"].as_str(),Some("user"|"measured")),
+            "Cannot downgrade a confirmed dimension to an estimate");
+        doc["dimensionTarget"]=json!({"size":expected["size"],"part":target,"source":expected["source"]});
+    }
+    let hard=&doc["dimensionTarget"];
+    let confirmed=matches!(hard["source"].as_str(),Some("user"|"measured"));
+    let (size,part)=if confirmed {(&hard["size"],&hard["part"])} else if estimate {(&V::Null,&V::Null)} else {(&expected["size"],&target)};
+    Ok(json!({"doc":doc,"focus":focus,"expected":size,"expectedPart":part,"changed":changed}))
 }
 
 fn legacy(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
@@ -761,18 +842,22 @@ pub(super) fn compile_with_repairs(
 
 pub(super) fn compile(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
     ensure!(cmd.to_string().len() <= 512000, "Command too large");
-    let result = if cmd["op"] == "program" && construction::requested(cmd) {
+    let mut result = if cmd["op"] == "program" && construction::requested(cmd) {
         let mut expanded = cmd.clone();
         construction::prepare(doc, &mut expanded)?;
         let mut built = program(doc.clone(), &expanded)?;
         construction::attach_fits(cmd,&mut built["doc"])?;
         construction::check_views(&cmd["construction"], &built["doc"])?;
+        construction::attach_profiles(&cmd["construction"], &mut built["doc"])?;
         built
     } else if cmd["op"] == "program" {
         program(doc.clone(), cmd)?
     } else {
         program(doc.clone(), &legacy(doc, cmd, selected)?)?
     };
+    if doc["parts"].as_array().is_some_and(|a|!a.is_empty()) {
+        construction::rebind(doc,&mut result["doc"])?;
+    }
     validate(&result["doc"]).map_err(|_| anyhow::anyhow!("Invalid CAD project"))?;
     ensure!(
         result["doc"]["parts"] != doc["parts"] || result["doc"]["sketches"] != doc["sketches"],

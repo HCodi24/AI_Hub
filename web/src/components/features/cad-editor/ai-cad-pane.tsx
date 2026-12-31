@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
-import { cadTraceFrame, canRepair, reviewPictures, reviewProgram, measureGeometry, formatMeasurement, type RepairData } from "@/lib/cad/cad-program";
-import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { betterDraft, cadTraceFrame, canRepair, repairProgress, reviewPictures, reviewProgram, measureGeometry, formatMeasurement, type RepairData } from "@/lib/cad/cad-program";
+import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, repairPayload } from "@/lib/cad/ai-cad";
 import { http } from "@/lib/http";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
@@ -118,9 +118,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       const attachments=shot?[shot]:[];
       const token=crypto.randomUUID();
       replyToken=token;
-      const prompt=repair && "feedback" in repair
-        ? "Propose MutiS CAD commands only. No tools or file edits. Output CAD_"+token+" on its own line then one JSON object without fences.\n"+repair.feedback+"\nRequest: Repair CAD step "+attempts+" (OUTLINE)"
-        :repair?cadRepairPrompt(repair,attempts,token):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
+      const prompt=repair?cadRepairPrompt(repair,attempts,token):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
       function cancelRequest(){
         const chat=useChatStore.getState();
         // Chat stop also clears queued messages. Switching tabs only discards the late answer.
@@ -133,9 +131,9 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
       if(state.id!==storeId || state.error || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
-      return shot?optionalCadPayload(answer.content,token):cadPayload(answer.content,token);
+      return shot?optionalCadPayload(answer.content,token):repair?repairPayload(answer.content,token):cadPayload(answer.content,token);
     }
-    let partial: {doc:History["current"];focus:string;token:string;count:number;solids:Map<string,Solid>;expected?:number[];expectedPart?:string}|undefined;
+    let partial: (ReturnType<typeof repairProgress> & {doc:History["current"];focus:string;token:string;count:number;warnings:number;solids:Map<string,Solid>;expected?:number[];expectedPart?:string})|undefined;
     let target=file?.review?.expected?{size:file.review.expected,part:file.review.expectedPart}:undefined;
     async function review(command:unknown,allowRepair=false){
       check();
@@ -180,10 +178,11 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         setStep(undefined);
         markBuilding();
         recordCadTurn(storeId,replyToken,{path,repairAttempts:attempt});
+        if(patch===null)throw Error("AI không có phương án sửa phù hợp. "+error.message);
         return patch;
       }
       let previous:History["current"]|undefined;
-      const {doc,items,repairs,measured}=await reviewProgram(plan.doc,async candidate=>{
+      const {doc,items,repairs,measured,warnings}=await reviewProgram(plan.doc,async candidate=>{
         const input=projectSchema.parse(candidate);
         const stream=new ProjectStream(input.parts.length);
         let nextProgress=0;
@@ -201,7 +200,10 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         cache.current=result.cache;
         // Keep one complete attempt together, including a later build that fails measurement.
         const failed=issues.find(i=>i.status==="failed")??issues[0];
-        partial={doc,focus:failed?.part.id??expectedPart??plan.part.id,token:replyToken,count:items.length,solids:result.cache,expected,expectedPart};
+        const progress={...repairProgress(issues),warnings:result.warnings.length};
+        if(!partial || items.length>partial.count || (items.length===partial.count && betterDraft(progress,partial)))
+          partial={doc,focus:failed?.part.id??expectedPart??plan.part.id,token:replyToken,count:items.length,
+            ...progress,solids:result.cache,expected,expectedPart};
         const measurement=issues.length?undefined:await measureGeometry(items,signal,expected,expectedPart);
         check();
         let measured="",measurementError:unknown;
@@ -226,7 +228,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         return {...result,measured};
       },allowRepair && program?(data,_attempt,error,failures)=>repair(data,error,failures):undefined,check);
       partial=undefined;
-      return {doc,items,program,focus:plan.part.id,summary:[plan.summary,measured,...repairs].join(" · ")};
+      return {doc,items,program,focus:plan.part.id,summary:[plan.summary,measured,...repairs,...warnings.map(w=>"Cảnh báo tham chiếu · "+w)].join(" · ")};
     }
     // Stage each verified version before an optional image pass. Only apply commits to undo history.
     async function stage(built:Awaited<ReturnType<typeof review>>,token:string){
@@ -264,12 +266,12 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     }
     try{
       const command=incoming?incoming.command:parameters?{op:"program",parameters}:await ask("");
+      const key=replyToken;
       let result=await review(command,automatic);
       check();
-      const key=replyToken;
       if(!incoming?.restored)await stage(result,key);
       // Mark the whole review before starting so reopening cannot restart the loop.
-      if(automatic && !attempts && result.program && chatReady()){
+      if(automatic && result.program && chatReady()){
         recordCadTurn(storeId,key,{path,looked:true});
         result=await reviewPictures(result,async (built,attempt)=>{
           check();

@@ -3,7 +3,7 @@ import { Virtuoso } from "react-virtuoso";
 import { EmptyState } from "@/components/empty-state/empty-state";
 import { ScrollArea } from "@/components/scroll-area";
 import { chatChoices } from "@/lib/chat-choices";
-import { cadChatText, hasEarlierPicture, cadRepairNote, cadToken, replayCad } from "@/lib/cad/ai-cad";
+import { CAD_COMMAND, cadChatText, hasEarlierPicture, cadRepairNote, cadToken, replayCad } from "@/lib/cad/ai-cad";
 import { deserialize, start } from "@/lib/cad/mscad";
 import { cadDeleted, cadDraftPath, openCadDraft, openCadFile, previewStoreFor } from "../preview/preview-file-store";
 import { useStore } from "zustand";
@@ -78,7 +78,7 @@ const MessageRow = memo(function MessageRow({ index, send, retryTurn, taskBoardE
   const building = useStore(previewStoreFor(id), s => token && s.cadBuild?.token === token ? s.cadBuild : undefined);
   const editing = useStore(previewStoreFor(id), s => streaming && !!s.editingCadPath);
   const deleted = token && cadDeleted(turn?.path ?? cadDraftPath(id, token));
-  const directCad = askedText.startsWith("Propose MutiS CAD commands only.") && askedText.includes("CAD_");
+  const directCad = askedText.startsWith(CAD_COMMAND) && askedText.includes("CAD_");
   const followUp = directCad && cadRepairNote(askedText);
   const cadActivity = drawing || editing || (streaming && directCad)
     ? {label:followUp ? "Đang "+followUp : editing ? "Đang chuẩn bị chỉnh sửa" : "Đang chuẩn bị bản vẽ",running:true}

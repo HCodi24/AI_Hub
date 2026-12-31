@@ -100,10 +100,14 @@ pub(super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
         );
         end = start;
     }
+    let mut bindings = Bindings {
+        vars: doc["parameters"].as_object().cloned().unwrap_or_default(),
+        ..Default::default()
+    };
     for (index, f) in fits.iter().enumerate() {
         fields(
             f,
-            "part host kind feature depth clearance angle",
+            "part host kind feature depth clearance angle ventCuts slideAxis travel",
             &format!("$.construction.fits[{index}]"),
         )?;
         let name = f["part"].as_str().context("Missing fit part")?;
@@ -118,51 +122,88 @@ pub(super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
             .context("Expected one receiving host")?
             .start;
         let receiver = &doc["parts"][parent];
-        let mut fit = f.clone();
-        fit.as_object_mut().unwrap().remove("part");
-        fit["host"] = receiver["id"].clone();
-        let kind = f["kind"].as_str().context("Missing fit kind")?;
-        if kind == "contact" {
-            fields(f, "part host kind", "contact")?;
-        } else {
-            ensure!(
-                matches!(kind, "through" | "clearance" | "slot" | "opening" | "hinge"),
-                "Unknown fit kind"
-            );
-            let step = f["feature"]
-                .as_u64()
-                .and_then(|n| n.checked_sub(1))
-                .context("Missing receiving cut")? as usize;
-            let cut = &receiver["features"][step];
-            ensure!(
-                cut["kind"] == "cut" && cut["sketch"].is_string(),
-                "{host} needs a receiving cut at step {}",
-                step + 1
-            );
-            fit["sketch"] = cut["sketch"].clone();
-            ensure!(
-                f["depth"].as_f64().is_some_and(|d| d > 0. && d <= 1e6),
-                "Invalid receiving depth"
-            );
-            if let Some(c) = f.get("clearance") {
-                ensure!(
-                    c.as_f64().is_some_and(|d| (0.0..=1e6).contains(&d)),
-                    "Invalid clearance"
-                );
+        let host_id = receiver["id"].clone();
+        for (instance, i) in ranges[name].clone().enumerate() {
+            let mut resolved = f.clone();
+            let id = doc["parts"][i]["id"].as_str().context("Missing part id")?;
+            let slot = list(&doc["parts"][i]["fits"])?.len();
+            for key in ["depth", "clearance", "travel"] {
+                if let Some(value) = resolved.get_mut(key) {
+                    bindings.resolve(value, id, &format!("fits.{slot}.{key}"), instance, false)?;
+                }
             }
-            if kind == "hinge" {
-                ensure!(
-                    f["angle"]
-                        .as_f64()
-                        .is_some_and(|a| a != 0. && a.abs() <= 360.),
-                    "Missing hinge travel"
-                );
+            let f = &resolved;
+            let mut fit = f.clone();
+            fit.as_object_mut().unwrap().remove("part");
+            fit["host"] = host_id.clone();
+            let kind = f["kind"].as_str().context("Missing fit kind")?;
+            if kind == "contact" {
+                fields(f, "part host kind", "contact")?;
             } else {
-                ensure!(f.get("angle").is_none(), "Only hinges have travel");
+                ensure!(
+                    matches!(
+                        kind,
+                        "through" | "clearance" | "slot" | "latch" | "opening" | "hinge"
+                    ),
+                    "Unknown fit kind"
+                );
+                let step = f["feature"]
+                    .as_u64()
+                    .and_then(|n| n.checked_sub(1))
+                    .context("Missing receiving cut")? as usize;
+                let cut = &doc["parts"][parent]["features"][step];
+                ensure!(
+                    cut["kind"] == "cut" && cut["sketch"].is_string(),
+                    "{host} needs a receiving cut at step {}",
+                    step + 1
+                );
+                fit["sketch"] = cut["sketch"].clone();
+                ensure!(
+                    f["depth"].as_f64().is_some_and(|d| d > 0. && d <= 1e6),
+                    "Invalid receiving depth"
+                );
+                if let Some(c) = f.get("clearance") {
+                    ensure!(
+                        c.as_f64().is_some_and(|d| (0.0..=1e6).contains(&d)),
+                        "Invalid clearance"
+                    );
+                }
+                if f.get("travel").is_some() || f.get("slideAxis").is_some() {
+                    ensure!(
+                        kind == "latch"
+                            && matches!(f["slideAxis"].as_str(), Some("X" | "Y" | "Z"))
+                            && f["travel"]
+                                .as_f64()
+                                .is_some_and(|d| (0.001..=1000.).contains(&d.abs())),
+                        "Expected latch slideAxis and signed travel in mm"
+                    );
+                }
+                if kind == "hinge" {
+                    ensure!(
+                        f["angle"]
+                            .as_f64()
+                            .is_some_and(|a| a != 0. && a.abs() <= 360.),
+                        "Missing hinge travel"
+                    );
+                } else {
+                    ensure!(f.get("angle").is_none(), "Only hinges have travel");
+                }
             }
-        }
-        for i in ranges[name].clone() {
             let p = &mut doc["parts"][i];
+            if let Some(raw) = f.get("ventCuts") {
+                let vents = raw.as_array().context("Expected ventCuts list")?;
+                let mut seen = HashSet::new();
+                ensure!(
+                    kind == "opening"
+                        && (1..=32).contains(&vents.len())
+                        && vents
+                            .iter()
+                            .all(|v| v.as_u64().is_some_and(|n| (1..=32).contains(&n)
+                                && seen.insert(n)
+                                && p["features"][n as usize - 1]["kind"] == "cut")),
+                    "ventCuts must name distinct cuts on the covering part"
+                );
+            }
             if p.get("fits").is_none() {
                 p["fits"] = json!([])
             }
@@ -173,6 +214,135 @@ pub(super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
             );
             entries.push(fit.clone());
         }
+    }
+    let existing = doc["bindings"].as_array_mut().context("Missing bindings")?;
+    ensure!(
+        existing.len() + bindings.next.len() <= 3000,
+        "Too many bindings"
+    );
+    existing.extend(bindings.next);
+    Ok(())
+}
+
+// A cut's sketch UUID survives feature insertions. Never guess between
+// repeated uses of the same sketch or silently retarget a deleted cut.
+pub(in crate::api::cad::session) fn rebind(old: &V, new: &mut V) -> Result<()> {
+    let parts = list(&new["parts"])?;
+    let mut changes = vec![];
+    for (i, p) in parts.iter().enumerate() {
+        let Some(prior) = list(&old["parts"])?
+            .iter()
+            .find(|item| item["id"] == p["id"])
+        else {
+            continue;
+        };
+        for (j, fit) in list(&p["fits"])?.iter().enumerate() {
+            let previous = &prior["fits"][j];
+            if previous["host"] != fit["host"] || previous["sketch"] != fit["sketch"] {
+                continue;
+            }
+            let resolve = |id: &V, n: &V, expected: Option<&V>| -> Result<V> {
+                let before = list(&old["parts"])?
+                    .iter()
+                    .find(|v| v["id"] == *id)
+                    .context("Missing original host")?;
+                let after = parts
+                    .iter()
+                    .find(|v| v["id"] == *id)
+                    .context("Missing host")?;
+                if before["features"] == after["features"] {
+                    return Ok(n.clone());
+                }
+                let idx = n
+                    .as_u64()
+                    .and_then(|k| k.checked_sub(1))
+                    .context("Invalid cut index")? as usize;
+                let cut = &before["features"][idx];
+                ensure!(
+                    cut["kind"] == "cut"
+                        && cut["sketch"].is_string()
+                        && expected.is_none_or(|s| *s == cut["sketch"]),
+                    "Invalid original cut"
+                );
+                let matches = |v: &V| v["kind"] == "cut" && v["sketch"] == cut["sketch"];
+                let mut hits = list(&after["features"])?
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| matches(v));
+                let (k, _) = hits.next().context("Receiving cut removed")?;
+                ensure!(
+                    hits.next().is_none()
+                        && list(&before["features"])?
+                            .iter()
+                            .filter(|v| matches(v))
+                            .count()
+                            == 1,
+                    "Ambiguous receiving cut"
+                );
+                Ok(json!(k + 1))
+            };
+            let mut updated = fit.clone();
+            if let Some(n) = fit.get("feature") {
+                updated["feature"] = resolve(&fit["host"], n, fit.get("sketch"))?;
+            }
+            if let Some(vents) = fit.get("ventCuts") {
+                updated["ventCuts"] = V::Array(
+                    list(vents)?
+                        .iter()
+                        .map(|n| resolve(&p["id"], n, None))
+                        .collect::<Result<_>>()?,
+                );
+            }
+            if updated != *fit {
+                changes.push((i, j, updated))
+            }
+        }
+    }
+    for (i, j, fit) in changes {
+        new["parts"][i]["fits"][j] = fit;
+    }
+    Ok(())
+}
+
+pub(super) fn attach_profiles(plan:&V, doc:&mut V) -> Result<()> {
+    use crate::api::cad::project_build::silhouette::Target;
+    let mut locks=vec![];
+    for (i,view) in list(&plan["views"])?.iter().enumerate() {
+        if let Some(reason)=view.get("perspective") {
+            ensure!(reason.as_str().is_some_and(|r| !r.trim().is_empty() && r.len()<=512),
+                "Explain uncertain perspective in view {}",i+1);
+        }
+        for profile in list(&view["profiles"])? {
+            fields(profile,"kind plane side samples shapeStep end","construction.views.profiles")?;
+            ensure!(locks.len()<10,"Too many photo contours");
+            let mut lock=profile.clone();
+            // Keep the physical end independent of the sign of the slope.
+            // The validated side is persisted by profileLocks across repairs.
+            if let Some(end)=lock.as_object_mut().unwrap().remove("end") {
+                ensure!(profile["plane"]=="YZ" && matches!((end.as_str(),profile["side"].as_str()),
+                    (Some("front"),Some("min")) | (Some("rear"),Some("max"))),
+                    "Ảnh {} có end và side không khớp. Trên YZ, phía trước là front/min, phía sau là rear/max. Kiểm tra lại vị trí cửa và biên dạng thân.",i+1);
+            }
+            if let Some(raw)=lock.get("shapeStep") {
+                let step=raw.as_u64().context("Invalid shapeStep")?;
+                let body=list(&doc["parts"])?.iter().find(|p|p["name"]==plan["body"])
+                    .context("Missing reference body")?;
+                let valid=if step==0 {body["shape"].is_object()} else {
+                    list(&body["features"])?.get((step-1) as usize).is_some_and(|f|f["optional"]!=true)
+                };
+                ensure!(valid,"Ảnh {} cần shapeStep trỏ tới bước dựng thân bắt buộc",i+1);
+                lock["essential"]=json!(profile["kind"]!="straight");
+            }
+            lock["photo"]=json!(i+1);
+            Target::locked(&lock,Uuid::nil())?;
+            locks.push(lock);
+        }
+    }
+    if !locks.is_empty(){
+        let body=doc["parts"].as_array_mut().context("Missing parts")?.iter_mut()
+            .find(|p|p["name"]==plan["body"]).context("Missing reference body")?;
+        ensure!(body.get("profileLocks").is_none(),"Cannot replace photo contours");
+        body["profileLocks"]=V::Array(locks);
     }
     Ok(())
 }
@@ -193,7 +363,7 @@ pub(super) fn check_views(plan: &V, doc: &V) -> Result<()> {
     for (i, view) in views.iter().enumerate() {
         labeled_fields(
             view,
-            "outline hidden edges name",
+            "outline hidden edges name profiles perspective",
             &format!("$.construction.views[{i}]"),
         )?;
         ensure!(
@@ -208,9 +378,13 @@ pub(super) fn check_views(plan: &V, doc: &V) -> Result<()> {
         for (j, edge) in edges.iter().enumerate() {
             labeled_fields(
                 edge,
-                "feature stroke plane kind name",
+                "feature stroke plane kind name end",
                 &format!("$.construction.views[{i}].edges[{j}]"),
             )?;
+            if edge.get("end").is_some() {
+                ensure!(end_profile(view,edge).is_some(),
+                    "Ảnh {} · cạnh {} · end cần khớp đúng một profiles[] cùng bước dựng YZ. Ghi end trong profiles[], dùng front/min hoặc rear/max.",i+1,j+1);
+            }
             if let Err(err) = check_edge(edge, body, doc) {
                 let features = list(&body["features"])?;
                 let op = edge["feature"]
@@ -555,6 +729,70 @@ mod tests {
         *views = json!([{"outline":"Front","hidden":["Slope"],"edges":[]},side]);
         let sloped = compile(&empty, &cmd, None).unwrap();
         assert_eq!(sloped["changed"], 1);
+        let mut tagged=cmd.clone();
+        let v=&mut tagged["construction"]["views"][1];
+        v["edges"][0]["end"]=json!("front");
+        v["profiles"]=json!([{"kind":"inclined","plane":"YZ","side":"min","shapeStep":1,
+            "end":"front","samples":[[0.1,0.02],[0.5,0.1],[0.9,0.18]]}]);
+        let expected=compile(&empty,&tagged,None).unwrap()["doc"]["parts"][0]["profileLocks"].clone();
+        tagged["construction"]["views"][1]["profiles"][0].as_object_mut().unwrap().remove("end");
+        assert_eq!(compile(&empty,&tagged,None).unwrap()["doc"]["parts"][0]["profileLocks"],expected);
+        let mut ambiguous=tagged.clone();
+        let profiles=ambiguous["construction"]["views"][1]["profiles"].as_array_mut().unwrap();
+        profiles.push(profiles[0].clone());
+        assert!(compile(&empty,&ambiguous,None).is_err());
+        let mut wrong_step=tagged.clone();
+        wrong_step["construction"]["views"][1]["profiles"][0]["shapeStep"]=json!(2);
+        assert!(end_profile(&wrong_step["construction"]["views"][1],&wrong_step["construction"]["views"][1]["edges"][0]).is_none());
+        tagged["construction"]["views"][1]["edges"][0]["end"]=json!("rear");
+        assert!(compile(&empty,&tagged,None).is_err());
+        tagged["construction"]["views"][1]["edges"][0]["end"]=json!("left");
+        assert!(compile(&empty,&tagged,None).is_err());
+        #[cfg(feature="native-step")]
+        {
+            let mut locked=cmd.clone();
+            locked["construction"]["views"][1]["profiles"]=json!([{
+                "kind":"inclined","plane":"YZ","side":"min","samples":[[0.1,0.02],[0.5,0.1],[0.9,0.18]]
+            }]);
+            let mut doc=compile(&empty,&locked,None).unwrap()["doc"].clone();
+            assert_eq!(doc["parts"][0]["profileLocks"][0]["photo"],2);
+            assert!(build_body(&doc).await.get("profileError").is_none());
+            let proposal=|d:&V| json!({"doc":d});
+            let verify=crate::api::cad::project_build::verify;
+            let good=verify(&proposal(&doc)).await.unwrap();
+            let mut covered=doc.clone();
+            let mut fill=covered["sketches"][0].clone();
+            fill["id"]=json!(Uuid::new_v4());
+            fill["strokes"]=json!([{"kind":"rect","a":[0,0],"b":[14,40],"sides":6,"sweep":90,"width":1}]);
+            covered["parts"][0]["features"].as_array_mut().unwrap().push(
+                json!({"kind":"fuse","sketch":fill["id"],"value":5}));
+            covered["sketches"].as_array_mut().unwrap().push(fill);
+            assert!(build_body(&covered).await["profileWarnings"][0].as_str().unwrap().contains("YZ"));
+            let worse=verify(&proposal(&covered)).await.unwrap();
+            assert!(!worse.preserves(&good));
+            assert!(good.preserves(&worse));
+            // New photo plans make the signed silhouette mandatory. The
+            // same final fuse must now fail, even with an intact sketch.
+            let profile=&mut locked["construction"]["views"][1]["profiles"][0];
+            profile["shapeStep"]=json!(2);
+            assert!(compile(&empty,&locked,None).is_err());
+            locked["construction"]["views"][1]["profiles"][0]["shapeStep"]=json!(1);
+            let planned=compile(&empty,&locked,None).unwrap()["doc"].clone();
+            let locks=&planned["parts"][0]["profileLocks"];
+            assert_eq!(locks[0]["essential"],true);
+            assert_eq!(locks[0]["shapeStep"],1);
+            assert!(verify(&proposal(&planned)).await.is_ok());
+            covered["parts"][0]["profileLocks"]=locks.clone();
+            let err_meta=build_body(&covered).await;
+            assert!(err_meta["profileError"].as_str().unwrap().contains("YZ"));
+            assert_eq!(err_meta["profileErrorStep"],1);
+            assert_eq!(err_meta["profileErrorLock"],0);
+            assert!(err_meta["profileErrorMm"].as_f64().unwrap()>0.);
+            assert!(verify(&proposal(&covered)).await.is_err());
+            doc["sketches"][0]["strokes"][0]["b"][0]=json!(0);
+            doc["sketches"][0]["strokes"][1]["a"][0]=json!(0);
+            assert!(!verify(&proposal(&doc)).await.unwrap().preserves(&good));
+        }
         cmd["parameters"]["Offset"] = json!(0);
         assert!(format!("{:#}", compile(&empty, &cmd, None).unwrap_err())
             .contains("Profile is vertical"));
@@ -641,7 +879,7 @@ mod tests {
         let empty = json!({"name":"QA","parts":[]});
         let mut cmd = json!({"op":"program",
             "construction":{"body":"Tray","integral":["Rib"],"separate":["Insert"],
-                "fits":[{"part":"Insert","host":"Tray","kind":"through","feature":4,"depth":6}],
+                "fits":[{"part":"Insert","host":"Tray","kind":"through","feature":4,"depth":"=B"}],
                 "uncertain":["Pitch"],"sequence":["Hollow","Fuse rib","Drill","Fit"]},
             "parameters":{"W":320,"D":400,"H":160,"T":5,"B":6,"X":105,"Y":300,"R":11},
             "sketches":[
@@ -664,6 +902,15 @@ mod tests {
             .to_string()
             .contains("receiving cut"));
         let doc = &compile(&empty, &cmd, None).unwrap()["doc"];
+        let mut latch=cmd.clone();
+        latch["construction"]["fits"][0]=json!({"part":"Insert","host":"Tray","kind":"latch","feature":4,
+            "depth":"=B","clearance":"=T/10","slideAxis":"Z","travel":"=-B"});
+        let built=compile(&empty,&latch,None).unwrap();
+        let changed=compile(&built["doc"],&json!({"op":"program","parameters":{"B":7,"T":6}}),None).unwrap();
+        assert_eq!(changed["doc"]["parts"][1]["fits"][0]["travel"],-7);
+        assert_eq!(changed["doc"]["parts"][1]["fits"][0]["clearance"],0.6);
+        latch["construction"]["fits"][0]["slideAxis"]=json!("Q");
+        assert!(compile(&empty,&latch,None).is_err());
         let fs = &doc["parts"][0]["features"];
         assert_eq!(fs[1]["value"], -154);
         assert_eq!(fs[2]["kind"], "fuse");
@@ -679,6 +926,14 @@ mod tests {
         assert_eq!(edited["sketches"][3]["strokes"][0]["b"], json!([313, 393]));
         assert_eq!(edited["sketches"][1]["strokes"][0]["a"], json!([120, 210]));
         assert_eq!(edited["parts"][1]["xyz"], json!([120, 210, 0]));
+        assert_eq!(edited["parts"][1]["fits"][0]["depth"],8);
+        let mut shifted=fs.as_array().unwrap().clone();
+        shifted.insert(3,json!({"kind":"fillet","value":1}));
+        let edit=|steps:Vec<V>|compile(doc,&json!({"op":"program","parts":[{
+            "id":doc["parts"][0]["id"],"features":steps}]}),None);
+        assert_eq!(edit(shifted.clone()).unwrap()["doc"]["parts"][1]["fits"][0]["feature"],5);
+        shifted.push(fs[3].clone());
+        assert!(edit(shifted).is_err());
         assert_eq!(
             edited["parts"][1]["fits"][0]["host"],
             edited["parts"][0]["id"]
@@ -704,5 +959,53 @@ mod tests {
         cmd["parameters"]["T"] = json!(5);
         cmd["construction"]["integral"] = json!(["Insert"]);
         assert!(compile(&empty, &cmd, None).is_err());
+    }
+
+    #[cfg(feature = "native-step")]
+    #[tokio::test]
+    async fn profile_mismatch_reports_shape_step_and_recovers_after_cut_depth_fix() {
+        let empty = json!({"name":"QA","parts":[]});
+        // Hollow box with a side-wall U-slot cut only through the right wall (X=96..100).
+        // The unbroken left wall (X=0..4) hides the step on ZY max projection until the
+        // cut depth reaches through both walls (value=-100).
+        let cmd = json!({"op":"program",
+            "construction":{"body":"Housing","integral":[],"separate":[],"uncertain":[],"sequence":["Outer","Cavity","SideSlot"],
+                "views":[
+                    {"outline":"Front","hidden":[],"edges":[]},
+                    {"outline":"Side step","hidden":[],"edges":[],"profiles":[{
+                        "kind":"step","plane":"ZY","side":"max","shapeStep":3,
+                        "samples":[[0.15,1.0],[0.5,0.7],[0.85,1.0]]
+                    }]}
+                ]},
+            "sketches":[
+                {"key":"outer","plane":{"label":"XY","normal":[0,0,1],"origin":[0,0,0]},"strokes":[
+                    {"kind":"rect","a":[0,0],"b":[100,120]}]},
+                {"key":"cavity","plane":{"label":"XY","normal":[0,0,1],"origin":[0,0,62]},"strokes":[
+                    {"kind":"rect","a":[4,4],"b":[96,116]}]},
+                {"key":"slot","plane":{"label":"YZ","normal":[1,0,0],"origin":[100,0,0]},"strokes":[
+                    {"kind":"rect","a":[40,42],"b":[80,62]}]}
+            ],
+            "parts":[{"name":"Housing","features":[
+                {"kind":"extrude","sketch":"outer","value":60},
+                {"kind":"cut","sketch":"cavity","value":-58},
+                {"kind":"cut","sketch":"slot","support":"fixed","value":-10}
+            ]}]});
+        let mut doc = compile(&empty, &cmd, None).unwrap()["doc"].clone();
+        assert_eq!(doc["parts"][0]["profileLocks"][0]["shapeStep"], 3);
+        assert_eq!(doc["parts"][0]["profileLocks"][0]["essential"], true);
+        let failed = build_body(&doc).await;
+        let msg = failed["profileError"].as_str().unwrap();
+        assert!(msg.contains("ZY max") && msg.contains("Mất hoặc đảo chiều đặc trưng"), "{failed}");
+        assert_eq!(failed["profileErrorStep"], 3);
+        assert_eq!(failed["profileErrorLock"], 0);
+        let mm = failed["profileErrorMm"].as_f64().unwrap();
+        assert!((mm - 18.0).abs() < 1.0, "expected ~18 mm deviation, got {mm}");
+        // Scoped repair patches only step 3 depth so both opposite walls are cut.
+        doc["parts"][0]["features"][2]["value"] = json!(-100);
+        let fixed = build_body(&doc).await;
+        assert!(fixed.get("profileError").is_none(), "{fixed}");
+        assert!(fixed.get("profileErrorStep").is_none(), "{fixed}");
+        assert_eq!(fixed["profileWarnings"], json!([]));
+        assert!(crate::api::cad::project_build::verify(&json!({"doc": doc})).await.is_ok());
     }
 }

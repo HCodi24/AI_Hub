@@ -282,6 +282,27 @@ export class ModelViewer {
     return {plane,outline:Array.from(edges.values()).slice(0,2048)};
   }
 
+  showMissingRegions(regions:import("./mscad").MissingRegion[]) {
+    // Bounds are in assembly coordinates. Keep them out of picking and model dimensions.
+    for(const edge of [true,false]){
+      const lines:number[]=[];
+      for(const region of regions){
+        if(region.edge!==edge)continue;
+        const corners=region.corners;
+        for(let k=0;k<4;k++)lines.push(...corners[k],...corners[(k+1)%4]);
+      }
+      if(!lines.length)continue;
+      const geometry=new THREE.BufferGeometry();
+      geometry.setAttribute("position",new THREE.Float32BufferAttribute(lines,3));
+      const outline=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({
+        color:edge?0xff2038:0xff9400,depthTest:false,depthWrite:false,
+      }));
+      outline.renderOrder=910;
+      this.group.add(outline);
+    }
+    this.invalidate();
+  }
+
   showSketches(sketches: Sketch[],color=0x1677ef) {
     const sketchOnly = this.box.isEmpty();
     for (const sketch of sketches) {

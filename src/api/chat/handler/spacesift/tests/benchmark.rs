@@ -334,10 +334,28 @@ async fn mscad_4h() {
             );
             assert_eq!(frames[0]["issues"][0]["code"], "DETACHED_PART");
         }
+        let elapsed_ms:u64=frames.iter().filter_map(|f|f["elapsed_ms"].as_u64()).sum();
+        let tokens:Option<u64>=frames.iter().map(|f|f["tokens"]["total_tokens"].as_u64()).sum();
+        let final_frame=frames.iter().rev().find(|f|f["geometry"].is_object());
+        let valid=final_frame.is_some_and(|f|f["issues"]==json!([]));
+        // The scripted tray is a control, not a ground truth for the photographs.
+        let error_mm=final_frame.and_then(|f|{
+            let size=f["geometry"]["size_mm"].as_array()?;
+            let target=if model.is_none(){json!([240,300,120])}else{
+                if !f["command"]["expect"]["part"].is_null(){return None}
+                f["command"]["expect"]["size"].clone()
+            };
+            if size.len()!=3 {return None}
+            (0..3).map(|i|Some((size[i].as_f64()?-target[i].as_f64()?).abs())).collect::<Option<Vec<_>>>()
+        });
+        let metrics=json!({"assembly_valid":valid,"absolute_error_mm":error_mm,"review_rounds":frames.len().saturating_sub(1),
+            "elapsed_ms":elapsed_ms,"tokens":tokens});
         report["runs"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"arm":arm,"accepted":accepted,"frames":frames}));
+            .push(json!({"arm":arm,"accepted":accepted,"frames":frames,"metrics":metrics}));
+        let runs=report["runs"].as_array().unwrap();
+        report["assembly_pass_rate"]=json!(runs.iter().filter(|r|r["metrics"]["assembly_valid"]==true).count() as f64/runs.len() as f64);
         fs::write(
             out.join("report.json"),
             serde_json::to_vec_pretty(&report).unwrap(),

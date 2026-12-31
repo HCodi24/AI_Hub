@@ -95,7 +95,7 @@ fn selected<'a>(doc: &serde_json::Value, request: &'a str) -> Vec<&'a str> {
             .split('|')
             .any(|term| text.contains(&format!(" {term} ")))
     };
-    let multi=parts.len()>1||parts.iter().any(|p|p["mount"]["parent"].is_string())
+    let multi=doc["assembly"].is_object()||parts.len()>1||parts.iter().any(|p|p["mount"]["parent"].is_string())
         ||matches("lap rap|cum|nhieu chi tiet|dong tam|dong phang|khoang cach giua|chuyen dong|ban le|co cau|giang|chan ban|khung|ghe|ban lam viec|ban an|ban go|tu go|assembly|desk|chair|table|hinge|joint|relative to")
         ||text.split_whitespace().zip(text.split_whitespace().skip(1)).any(|(a,b)|a.parse::<u32>().is_ok_and(|n|n>1)&&matches!(b,"chan"|"tam"|"thanh"|"part"|"chi"|"khoi"|"bu"|"vit"|"tru"|"ong"));
     let standard=matches("bu long|bulong|oc vit|vit|dai oc|long den|vong dem|vong bi|bac dan|o bi|chot dinh vi|nhom dinh hinh|bolt|screw|washer|bearing|nut|fastener")
@@ -303,6 +303,8 @@ mod tests {
     }
     #[test]
     fn cad_topics_and_defaults() {
+        let fit = serde_json::json!({"assembly":{"code":"INVALID_FIT"}});
+        assert!(selected(&fit,"Repair CAD step 1 (INVALID_FIT)").contains(&"cad-assemblies"));
         let mut assembly = serde_json::json!({"parts":[{"id":"a","name":"Đế"},{"id":"b","name":"Vòng bi"}],"selected":"a"});
         assert!(!selected(&assembly,"Đổi chiều cao").contains(&"cad-standard-parts"));
         assembly["inspect"] = serde_json::json!(["b"]);

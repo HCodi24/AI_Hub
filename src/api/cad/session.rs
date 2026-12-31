@@ -324,6 +324,19 @@ impl Session {
             Action::Stage { mut proposal, run } => {
                 self.check_run(run)?;
                 validate(&proposal.doc)?;
+                let prior=self.pending.as_ref().map_or(&self.history.current, |p| &p.doc);
+                if run.is_some() && prior.get("dimensionTarget").is_some() &&
+                    prior["dimensionTarget"]!=proposal.doc["dimensionTarget"] {
+                    return Err(BAD);
+                }
+                for body in prior["parts"].as_array().ok_or(BAD)? {
+                    if let Some(locks)=body.get("profileLocks") {
+                        if !proposal.doc["parts"].as_array().ok_or(BAD)?.iter()
+                            .any(|p|p["id"]==body["id"] && p.get("profileLocks")==Some(locks)){
+                            return Err(BAD);
+                        }
+                    }
+                }
                 if let Some(old) = self.pending.as_ref().filter(|p| p.token == proposal.token && p.expected.is_some()) {
                     proposal.expected = old.expected;
                     proposal.expected_part = old.expected_part;
@@ -380,12 +393,16 @@ impl Session {
                 self.face = None;
                 self.applied = true;
             }
-            Action::Change { doc, selected } => {
+            Action::Change { mut doc, selected } => {
                 validate(&doc)?;
                 if selected.is_some_and(|id| !contains(&doc, id)) {
                     return Err(BAD);
                 }
-                self.edit_history(|history| { history.commit(doc); Ok(()) })?;
+                self.edit_history(|history| {
+                    compiler::rebind(&history.current,&mut doc).map_err(|_|BAD)?;
+                    history.commit(doc);
+                    Ok(())
+                })?;
                 self.selected = selected;
                 self.face = None;
                 if self.pending.is_none() {
@@ -556,6 +573,28 @@ fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
                             if got != usize::from(*count) {
                                 return Ok(json!({"error":format!("Cần đúng {count} mục construction.views theo thứ tự ảnh gốc, đã nhận {got}.")}));
                             }
+                            for (index,view) in command["construction"]["views"].as_array().unwrap().iter().enumerate() {
+                                let measured=view["profiles"].as_array().is_some_and(|a|!a.is_empty());
+                                if view["profiles"].as_array().is_some_and(|a|a.iter().any(|p|!p["shapeStep"].is_u64())) {
+                                    return Ok(json!({"error":format!("Ảnh {} cần shapeStep cho từng biên dạng, tính từ bước 1 của thân chính hoặc 0 cho khối cơ bản.",index+1)}));
+                                }
+                                if view["profiles"].as_array().is_some_and(|a|a.iter().any(|p|
+                                    p["plane"]=="YZ" && matches!(p["kind"].as_str(),Some("inclined"|"taper")) && p.get("end").is_none()
+                                    && !view["edges"].as_array().is_some_and(|edges|edges.iter().any(|e|
+                                        compiler::end_profile(view,e)==Some(p))))) {
+                                    return Ok(json!({"error":format!("Ảnh {} cần end cho mặt nghiêng YZ. Xác định phía cửa từ ảnh gốc. Mặt trước dùng front/min, mặt sau dùng rear/max.",index+1)}));
+                                }
+                                let missing_slope=view["edges"].as_array().is_some_and(|a|a.iter().any(|e|{
+                                    let plane=e["plane"].as_str().unwrap_or_default();
+                                    let reverse:String=plane.chars().rev().collect();
+                                    e["kind"]=="inclined" && !view["profiles"].as_array().is_some_and(|profiles|
+                                        profiles.iter().any(|p| (p["plane"]==plane || p["plane"]==reverse)
+                                            && matches!(p["kind"].as_str(),Some("inclined"|"taper"))))
+                                }));
+                                if missing_slope || (!measured && !view["perspective"].is_string()) {
+                                    return Ok(json!({"error":format!("Ảnh {} cần mốc profiles cho đường bao đã xác nhận. Nếu không đo được, ghi lý do trong perspective và không khai báo cạnh nghiêng chưa chắc chắn.",index+1)}));
+                                }
+                            }
                             break;
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -685,9 +724,11 @@ pub(crate) async fn handle(
                 next["expected"] = old["expected"].clone();
                 next["expectedPart"] = old["expectedPart"].clone();
             }
-            let error = super::project_build::verify(&next).await?;
-            if error > 0. && !old["expected"].is_null() && error > super::project_build::verify(&old).await? {
-                return Err(BAD);
+            let quality = super::project_build::verify(&next).await?;
+            match super::project_build::verify(&old).await {
+                Ok(base) if !quality.preserves(&base) => return Err(BAD),
+                Err(status) if status!=BAD => return Err(status),
+                _=>{}
             }
         }
     }

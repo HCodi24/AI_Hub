@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/button/button";
-import { buildWithRepair, partSchema, type Feature, type Part, type Project, type SketchRepair, type Solid } from "@/lib/cad/mscad";
+import { buildWithRepair, partSchema, validEdgeGroups, type Feature, type Part, type Project, type SketchRepair, type Solid } from "@/lib/cad/mscad";
 import styles from "./primitive-dialog.module.css";
 
 const names = {
@@ -80,8 +80,12 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
     }
     if(through) feature.value=-list[0].value;
     if(op==="fillet" || op==="chamfer"){
-      const edges=fields.getAll("edges") as Feature["edges"];
-      if(edges?.length)feature.edges=edges;
+      const groups=String(fields.get("groups")??"").trim().toLowerCase();
+      const edges=fields.getAll("edges").map(String);
+      if(!remove && groups && edges.length)return setError("Chọn mặt bằng ô đánh dấu hoặc nhập nhóm cạnh.");
+      if(groups || edges.length)feature.edges=groups?[groups]:edges;
+      if(!remove && feature.edges && (fields.has("vertical") || !validEdgeGroups(feature.edges)))
+        return setError("Mỗi nhóm cần một hoặc hai mặt khác trục. Bỏ chọn chế độ cạnh đứng.");
     }
     if(op==="fillet" && fields.has("vertical")) feature.vertical=true;
     if(!remove && pair && feature.sketch===feature.second) return setError("Chọn hai Sketch khác nhau.");
@@ -146,6 +150,9 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
             <p>Chọn một mặt biên hoặc hai mặt giao nhau. Để trống để chọn tất cả cạnh.</p>
             {(["xmin","xmax","ymin","ymax","zmin","zmax"] as const).map(edge=>
               <label key={edge}><input type="checkbox" name="edges" value={edge} defaultChecked={old?.edges?.includes(edge)}/>{edge}</label>)}
+            <label>Nhóm cạnh<input name="groups" placeholder="xmin+ymax|xmax+ymax" maxLength={179}
+              defaultValue={old?.edges?.[0] && old.edges[0].length>4?old.edges[0]:""}/></label>
+            <p>Dùng + để chọn giao hai mặt và | để tách các nhóm. Bỏ chọn các ô mặt khi nhập nhóm.</p>
           </>}
           {op==="fillet" && <label><input type="checkbox" name="vertical" defaultChecked={old?.vertical}/>Chỉ bo cạnh đứng song song Z</label>}
           <p>{through?"Chiều sâu tự cập nhật theo khối đùn gốc.":op==="fillet"?"Không kết hợp cạnh đứng với mặt biên.":hints[op]} {linked && support!=="fixed" && "Sketch phải song song với mặt đùn. Liên kết chỉ áp dụng cho lệnh này."} {profile && "Mỗi tiết diện dùng một biên kín. Nét phụ được bỏ qua."}</p>
