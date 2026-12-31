@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useRef } from "react";
 import { systemApi } from "@/apis/system.api";
 import styles from "./window-controls.module.css";
@@ -38,9 +39,9 @@ export function WindowControls() {
   return <>
     <div className={styles.drag} data-tauri-drag-region onDoubleClick={() => win.toggleMaximize()} />
     <div className={styles.controls} data-glass="window-controls">
-      <button type="button" className={styles.min} data-action="min" aria-label="Minimize" onClick={() => win.minimize()}><MinimizeIcon /></button>
-      <button type="button" className={styles.max} data-action="max" aria-label="Maximize" onClick={() => { cancelHover(); win.toggleMaximize(); }} onMouseEnter={hoverMaximize} onMouseLeave={cancelHover}><MaximizeIcon /></button>
-      <button type="button" className={styles.close} data-action="close" aria-label="Close" onClick={() => win.close()}><CloseIcon /></button>
+      <Button variant="plain" type="button" className={styles.min} data-action="min" aria-label="Minimize" onClick={() => win.minimize()}><MinimizeIcon /></Button>
+      <Button variant="plain" type="button" className={styles.max} data-action="max" aria-label="Maximize" onClick={() => { cancelHover(); win.toggleMaximize(); }} onMouseEnter={hoverMaximize} onMouseLeave={cancelHover}><MaximizeIcon /></Button>
+      <Button variant="plain" type="button" className={styles.close} data-action="close" aria-label="Close" onClick={() => win.close()}><CloseIcon /></Button>
     </div>
   </>;
 }

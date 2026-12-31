@@ -70,7 +70,7 @@ function SourceCard({ items, selected, statuses, pending, tagOf, emailOf, summar
       const message = summary?.text ?? (status?.ok ? (email ? `${t.providers.account.signedIn} · ${email}` : t.providers.account.signedIn) : t.providers.account.notSignedIn);
       const dotState = summary?.state ?? (status?.ok ? "ok" : "unknown");
       return <li key={provider.id} className={styles.addonRow}>
-        <button type="button" className={styles.sourceRow} aria-current={provider.id === selected ? "true" : undefined}
+        <Button variant="plain" type="button" className={styles.sourceRow} aria-current={provider.id === selected ? "true" : undefined}
           onClick={() => onSelect(provider.id)}>
           <span className={styles.addonIcon} aria-hidden="true"><SourceLogo kind={provider.kind} /></span>
           <span className={styles.addonText}>
@@ -78,7 +78,7 @@ function SourceCard({ items, selected, statuses, pending, tagOf, emailOf, summar
             <small title={status?.message}><span className={styles.dot} data-state={dotState} aria-hidden="true" />
               <span>{message}</span></small>
           </span>
-        </button>
+        </Button>
         {actionOf && <span className={styles.addonControls}>{actionOf(provider)}</span>}
       </li>; })}
     {children}
@@ -90,13 +90,13 @@ function PlaceholderRow({ kind, name, disabled, onSignIn, onOpen }: {
   kind: string; name: string; disabled: boolean; onSignIn: () => void; onOpen: () => void;
 }) {
   return <li className={styles.addonRow}>
-    <button type="button" className={styles.sourceRow} disabled={disabled} onClick={onOpen}>
+    <Button variant="plain" type="button" className={styles.sourceRow} disabled={disabled} onClick={onOpen}>
       <span className={styles.addonIcon} aria-hidden="true"><SourceLogo kind={kind} /></span>
       <span className={styles.addonText}>
         <span className={styles.addonName}><strong>{name}</strong></span>
         <small><span className={styles.dot} data-state="unknown" aria-hidden="true" /><span>{t.providers.account.notSignedIn}</span></small>
       </span>
-    </button>
+    </Button>
     <span className={styles.addonControls}>
       <LoginOutButton connected={false} checking={false} disabled={disabled} onClick={onSignIn} />
       <Button size="sm" variant="ghost" className={styles.iconButton} disabled={disabled} aria-label={t.providers.detail(name)}
@@ -372,7 +372,7 @@ export function ProvidersTab() {
     const kindLabel = current ? t.providers.kinds[current.kind as keyof typeof t.providers.kinds] || current.kind : "";
     return <div className={`${styles.providers} ${styles.sourceDetailPage}`}>
       <nav className={styles.breadcrumb} aria-label={t.providers.list}>
-        <button type="button" className={styles.breadcrumbLink} onClick={() => select(pageTab, null)}>{t.tabs.providers}</button>
+        <Button variant="plain" type="button" className={styles.breadcrumbLink} onClick={() => select(pageTab, null)}>{t.tabs.providers}</Button>
         <ChevronRight size={18} aria-hidden="true" />
         <span className={styles.breadcrumbCurrent} aria-current="page">{current ? providerDisplayLabel(current.name) : t.providers.add}</span>
       </nav>

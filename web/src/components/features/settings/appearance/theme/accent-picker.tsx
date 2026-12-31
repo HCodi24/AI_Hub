@@ -1,3 +1,5 @@
+import { Button } from "@/components/button/button";
+import { Input } from "@/components/input/input";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { settingsText as t } from "@/text/settings";
@@ -102,7 +104,7 @@ export function AccentPicker({
     : t.appearance.accentCustom;
 
   return <div className={styles.wrap}>
-    <button
+    <Button variant="plain"
       ref={triggerRef}
       id={id}
       type="button"
@@ -114,7 +116,7 @@ export function AccentPicker({
       <span className={styles.dot} style={{ background: activeColor }} aria-hidden="true" />
       <span className={styles.triggerLabel}>{triggerLabel}</span>
       <ChevronDown size={14} className={styles.chevron} data-open={open || undefined} aria-hidden="true" />
-    </button>
+    </Button>
     {open && pos && <div
       ref={menuRef}
       className={styles.menu}
@@ -125,7 +127,7 @@ export function AccentPicker({
       {ACCENT_OPTIONS.map(option => {
         const selected = normalizedValue === option.id;
         const dotColor = option.color ?? defaultColor;
-        return <button
+        return <Button variant="plain"
           key={option.id}
           type="button"
           role="option"
@@ -141,9 +143,9 @@ export function AccentPicker({
           <span className={styles.optionDot} style={{ background: dotColor }} aria-hidden="true" />
           <span className={styles.optionLabel}>{option.label}</span>
           {selected && <Check size={16} className={styles.check} aria-hidden="true" />}
-        </button>;
+        </Button>;
       })}
-      <button
+      <Button variant="plain"
         type="button"
         role="option"
         aria-selected={isCustom}
@@ -153,11 +155,11 @@ export function AccentPicker({
       >
         <span className={styles.optionLabel}>{t.appearance.accentCustom}</span>
         {isCustom && <Check size={16} className={styles.check} aria-hidden="true" />}
-      </button>
+      </Button>
       {customExpanded && <div className={styles.customRow}>
         <label className={styles.swatchWrap} title={t.appearance.accentCustom}>
           <span className={styles.optionDot} style={{ background: activeColor }} aria-hidden="true" />
-          <input
+          <Input
             type="color"
             className={styles.nativeColor}
             aria-label={t.appearance.accentCustom}
@@ -168,7 +170,7 @@ export function AccentPicker({
             }}
           />
         </label>
-        <input
+        <Input
           type="text"
           className={styles.hexInput}
           value={customDraft}

@@ -1,3 +1,4 @@
+import { Input, Textarea } from "@/components/input/input";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Loader2, PlugZap, Search, Trash2 } from "lucide-react";
@@ -150,7 +151,7 @@ export function ProviderForm({ provider, onSaved, onDeleted, onTested,
   function modelToggle(name: string, listId: string) {
     const open = !closedGroups.includes(listId);
     const action = open ? t.providers.modelsCollapse : t.providers.modelsExpand;
-    return <button type="button" className={styles.modelFold} aria-expanded={open} aria-controls={listId}
+    return <Button variant="plain" type="button" className={styles.modelFold} aria-expanded={open} aria-controls={listId}
       aria-label={`${action}: ${name}`} title={action}
       onClick={() => {
         const next = open ? [...closedGroups, listId] : closedGroups.filter(id => id !== listId);
@@ -158,34 +159,34 @@ export function ProviderForm({ provider, onSaved, onDeleted, onTested,
         try { if (modelGroupsKey) localStorage.setItem(modelGroupsKey, JSON.stringify(next)); } catch {}
       }}>
       <ChevronDown size={18} aria-hidden="true" className={styles.modelChevron} />
-    </button>;
+    </Button>;
   }
   return <form ref={formRef} className={styles.form} onSubmit={event => { event.preventDefault(); void act("save", async () => {
     const id = await createOrFlush();
     if (id) setNote(t.providers.savedProvider);
   }); }}>
     {provider?.web_login && connection}
-    {!fixedCli && <label>{t.providers.name}<input required value={form.name} onChange={event => set("name", event.target.value)} /></label>}
+    {!fixedCli && <label>{t.providers.name}<Input required value={form.name} onChange={event => set("name", event.target.value)} /></label>}
     {!fixedCli && <label>{t.providers.kind}<Dropdown value={form.kind} disabled={Boolean(provider)} onChange={event => set("kind", event.target.value)}>
       {kinds.map(kind => <option key={kind} value={kind}>{t.providers.kinds[kind as keyof typeof t.providers.kinds] || kind}</option>)}</Dropdown></label>}
     {!isCli(form.kind) && <>
-      <label>{t.providers.baseUrl}<input value={form.base_url} spellCheck={false} onChange={event => set("base_url", event.target.value)} /></label>
-      <label>{t.providers.apiKey}<input type="password" autoComplete="off" value={apiKey}
+      <label>{t.providers.baseUrl}<Input value={form.base_url} spellCheck={false} onChange={event => set("base_url", event.target.value)} /></label>
+      <label>{t.providers.apiKey}<Input type="password" autoComplete="off" value={apiKey}
         placeholder={provider?.api_key ? t.providers.apiKeyKept : ""} onChange={event => {
           apiKeyRef.current = event.target.value; apiKeyRevision.current += 1;
           setApiKey(event.target.value); change(current => current);
         }} /></label>
     </>}
     {isCli(form.kind) && <label>{t.providers.executable}
-      <span className={styles.inline}><input value={form.executable} spellCheck={false} placeholder={t.providers.executableHint}
+      <span className={styles.inline}><Input value={form.executable} spellCheck={false} placeholder={t.providers.executableHint}
         onChange={event => set("executable", event.target.value)} />
       <Button disabled={Boolean(busy)} onClick={() => void act("discover", async () => {
         const found = await settingsApi.discoverCli(cliName);
         if (found.length === 1 && found[0]) { await pick(found[0]); } else setCandidates(found);
       })}><Search size={16} aria-hidden="true" />{busy === "discover" ? t.providers.discovering : t.providers.discover}</Button></span></label>}
     {candidates && (candidates.length ? <div className={styles.candidates}><strong>{t.providers.pickInstall}</strong>
-      {candidates.map(candidate => <button type="button" key={candidate.path} onClick={() => void pick(candidate)}>
-        {candidate.path} · {candidate.version} · {candidate.source}</button>)}</div>
+      {candidates.map(candidate => <Button variant="plain" type="button" key={candidate.path} onClick={() => void pick(candidate)}>
+        {candidate.path} · {candidate.version} · {candidate.source}</Button>)}</div>
       : <p className={styles.note}>{t.providers.notFound(installHint)} <Button size="sm" onClick={() => void navigator.clipboard.writeText(installHint)}>{t.providers.copy}</Button></p>)}
     {listedModels ? <div className={styles.modelBlock}>
       <span>{t.providers.modelsListed}</span>
@@ -212,7 +213,7 @@ export function ProviderForm({ provider, onSaved, onDeleted, onTested,
         </section>;
       })
         : <p className={styles.modelEmpty}>{canLoadModels ? t.providers.modelsEmpty : t.providers.modelsNone}</p>}</div></div>
-      : <label>{t.providers.models}<textarea rows={4} spellCheck={false} value={modelsText} onChange={event => {
+      : <label>{t.providers.models}<Textarea rows={4} spellCheck={false} value={modelsText} onChange={event => {
         setModelsText(event.target.value);
         set("models", event.target.value.split(/\r?\n/).map(model => model.trim()).filter(Boolean));
       }} /></label>}

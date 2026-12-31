@@ -1,3 +1,5 @@
+import { Card } from "@/components/surface/surface";
+import { Button } from "@/components/button/button";
 import { FileText, Folder, X } from "lucide-react";
 import { CAD_FILE_META, CadFaceIcon, CadFileIcon, CadMeasureIcon, cadFileKind, isCadFileKind, type CadFileKind } from "@/components/icons/cad-file-icon";
 import { PdfIcon } from "@/components/icons/pdf-icon";
@@ -44,7 +46,7 @@ export function AttachmentCard({ name, kind, subtitle: customSubtitle, onOpen, r
                 ? <CadFileIcon kind={cad} size={28} aria-hidden="true" />
                 : <FileText size={30} strokeWidth={1.6} aria-hidden="true" />;
   const interactive = Boolean(onOpen);
-  return <div
+  return <Card
     className={styles.card}
     data-clickable={interactive ? "true" : undefined}
     role={interactive ? "button" : undefined}
@@ -61,6 +63,6 @@ export function AttachmentCard({ name, kind, subtitle: customSubtitle, onOpen, r
   >
     <span className={styles.icon} data-kind={badgeKind}>{icon}</span>
     <div className={styles.label}><strong>{label}</strong><span title={subtitle}>{subtitle}</span></div>
-    {remove && <button className={styles.remove} type="button" disabled={disabled} aria-label={removeLabel ?? `${chatText.removeFile}: ${label}`} onClick={(event) => { event.stopPropagation(); remove(); }}><X size={14} aria-hidden="true" /></button>}
-  </div>;
+    {remove && <Button variant="plain" className={styles.remove} type="button" disabled={disabled} aria-label={removeLabel ?? `${chatText.removeFile}: ${label}`} onClick={(event) => { event.stopPropagation(); remove(); }}><X size={14} aria-hidden="true" /></Button>}
+  </Card>;
 }

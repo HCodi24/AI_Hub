@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, Trash2 } from "lucide-react";
@@ -118,7 +119,7 @@ export function AddonLink({ onOutput }: { onOutput: (text: string) => void }) {
     <form className={styles.repoForm} onSubmit={event => { event.preventDefault(); void inspect(); }}>
       <label htmlFor={repositoryId}>{labels.repository}</label>
       <div className={styles.repoFormRow}>
-        <input
+        <Input
           id={repositoryId}
           value={link}
           onChange={event => editLink(event.target.value)}
@@ -139,7 +140,7 @@ export function AddonLink({ onOutput }: { onOutput: (text: string) => void }) {
       <h4>{labels.pickPlugins}</h4>
       <div className={styles.actions} role="group" aria-label={labels.pickTarget}>
         {markets.map(target => <label key={target} className={styles.check}>
-          <input type="checkbox" checked={targets.includes(target)} disabled={installing} onChange={() => toggle(targets, target, setTargets)} />
+          <Input type="checkbox" checked={targets.includes(target)} disabled={installing} onChange={() => toggle(targets, target, setTargets)} />
           {t.extensions[target]}
         </label>)}
       </div>
@@ -147,7 +148,7 @@ export function AddonLink({ onOutput }: { onOutput: (text: string) => void }) {
         {[...chosen].map(name => {
           const description = markets.map(target => found[target]?.plugins.find(plugin => plugin.name === name)?.description).find(Boolean);
           return <li key={name}><label className={styles.check}>
-            <input type="checkbox" checked={plugins.includes(name)} disabled={installing} onChange={() => toggle(plugins, name, setPlugins)} />
+            <Input type="checkbox" checked={plugins.includes(name)} disabled={installing} onChange={() => toggle(plugins, name, setPlugins)} />
             <strong>{name}</strong>{description && <small title={description}>{description}</small>}
           </label></li>;
         })}
@@ -162,7 +163,7 @@ export function AddonLink({ onOutput }: { onOutput: (text: string) => void }) {
       <div role="radiogroup" aria-label={labels.skillChoice}>
         <ul className={styles.rows}>
           {found.skills.map(item => <li key={item.id}><label className={styles.check}>
-            <input type="radio" name={skillGroup} checked={skillId === item.id} disabled={installing}
+            <Input type="radio" name={skillGroup} checked={skillId === item.id} disabled={installing}
               onChange={() => { setSkillId(item.id); setReplacement(null); }} />
             <strong>{item.name}</strong><small>{item.path}</small>
           </label></li>)}

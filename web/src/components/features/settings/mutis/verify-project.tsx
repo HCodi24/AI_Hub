@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { verifyApi } from "@/apis/verify.api";
@@ -40,7 +41,7 @@ function VerifyProjectFolder({ folder }: { folder: string }) {
     {data && (data.detected.length
       ? <p className={styles.note}>{t.mutis.verifyDetected}: {data.detected.map(item => <code key={item.command}>{item.command} </code>)}</p>
       : <p className={styles.note}>{t.mutis.verifyNone}</p>)}
-    <label>{t.mutis.verifyProjectCommand}<input value={draft} placeholder={t.mutis.verifyProjectHint} spellCheck={false} disabled={busy || !data}
+    <label>{t.mutis.verifyProjectCommand}<Input value={draft} placeholder={t.mutis.verifyProjectHint} spellCheck={false} disabled={busy || !data}
       onChange={event => autosave.schedule(event.target.value)} /></label>
     <div className={styles.actions}>
       <Button type="button" disabled={busy || !data || draft.trim() === (data.saved ?? "")} onClick={() => void save(draft, t.mutis.verifyProjectSaved)}>{t.save}</Button>

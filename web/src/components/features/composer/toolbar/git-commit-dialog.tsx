@@ -1,3 +1,4 @@
+import { Input, Textarea } from "@/components/input/input";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Copy, GitCommitHorizontal, RefreshCw } from "lucide-react";
@@ -318,7 +319,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
     : (historyQuery.isFetching || commitFilesQuery.isFetching);
 
   const refreshButton = (
-    <button
+    <Button variant="plain"
       type="button"
       className={styles.refreshBtn}
       disabled={submitting !== null || isRefreshing}
@@ -327,7 +328,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
       onClick={() => void refreshCurrentTab()}
     >
       <RefreshCw size={13} className={isRefreshing ? styles.spin : undefined} aria-hidden="true" />
-    </button>
+    </Button>
   );
 
   function renderDiffBody() {
@@ -388,7 +389,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
           : chatText.gitBranch.commitDialog.historyHeading(commits.length)}
       >
         <div className={styles.modeTabs} role="tablist">
-          <button
+          <Button variant="plain"
             type="button"
             role="tab"
             className={styles.modeTab}
@@ -398,8 +399,8 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
           >
             <span>{chatText.gitBranch.commitDialog.changesTab}</span>
             {!statusQuery.isPending && <span className={styles.tabCount}>{files.length}</span>}
-          </button>
-          <button
+          </Button>
+          <Button variant="plain"
             type="button"
             role="tab"
             className={styles.modeTab}
@@ -408,7 +409,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
             onClick={() => setTab("history")}
           >
             <span>{chatText.gitBranch.commitDialog.historyTab}</span>
-          </button>
+          </Button>
         </div>
 
         {tab === "changes" ? <>
@@ -417,7 +418,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
               className={styles.selectAllLabel}
               title={allSelected ? chatText.gitBranch.commitDialog.clearAll : chatText.gitBranch.commitDialog.selectAll}
             >
-              <input
+              <Input
                 type="checkbox"
                 className={styles.checkbox}
                 checked={allSelected}
@@ -455,7 +456,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                 const active = file.path === activeFile;
                 const statusTitle = chatText.gitBranch.commitDialog.statusLabels[file.status];
                 return <li key={file.path} className={styles.fileRow} data-active={active ? "true" : undefined}>
-                  <input
+                  <Input
                     type="checkbox"
                     className={styles.checkbox}
                     checked={checked}
@@ -463,7 +464,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                     aria-label={file.path}
                     onChange={() => toggleFile(file.path)}
                   />
-                  <button
+                  <Button variant="plain"
                     type="button"
                     className={styles.fileBtn}
                     title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
@@ -477,7 +478,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                       <span className={styles.fileName}>{name}</span>
                     </span>
                     <StatusSquare status={file.status} title={statusTitle} />
-                  </button>
+                  </Button>
                 </li>;
               })}
             </ul>
@@ -507,7 +508,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                 const active = commit.hash === activeCommit?.hash;
                 const relTime = formatCommitRelative(commit.timestamp, historyQuery.dataUpdatedAt);
                 return <li key={commit.hash} className={styles.historyItem}>
-                  <button
+                  <Button variant="plain"
                     type="button"
                     className={styles.historyBtn}
                     data-active={active ? "true" : undefined}
@@ -524,7 +525,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                       </span>
                       <code className={styles.historyHash}>{commit.shortHash}</code>
                     </span>
-                  </button>
+                  </Button>
                 </li>;
               })}
             </ul>
@@ -566,7 +567,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
             <div className={styles.commitMeta}>
               <div className={styles.commitMetaTop}>
                 <strong className={styles.commitSubject}>{activeCommit.subject || activeCommit.shortHash}</strong>
-                <button
+                <Button variant="plain"
                   type="button"
                   className={styles.hashCopyBtn}
                   title={chatText.gitBranch.commitDialog.copyHash}
@@ -574,7 +575,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                 >
                   <code>{activeCommit.shortHash}</code>
                   <Copy size={12} aria-hidden="true" />
-                </button>
+                </Button>
               </div>
               <div className={styles.commitMetaSub}>
                 <span>{activeCommit.author}</span>
@@ -608,7 +609,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                   const active = file.path === activeHistoryFile;
                   const statusTitle = chatText.gitBranch.commitDialog.statusLabels[file.status];
                   return <li key={file.path} className={styles.fileRow} data-active={active ? "true" : undefined}>
-                    <button
+                    <Button variant="plain"
                       type="button"
                       className={styles.fileBtn}
                       title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
@@ -622,7 +623,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
                         <span className={styles.fileName}>{name}</span>
                       </span>
                       <StatusSquare status={file.status} title={statusTitle} />
-                    </button>
+                    </Button>
                   </li>;
                 })}
               </ul>
@@ -648,7 +649,7 @@ export function GitCommitDialog({ repoPath, repoName, initialTab = "changes", on
 
     {tab === "changes" && <div className={styles.footer}>
       {actionError && <div className={styles.error} role="alert">{actionError}</div>}
-      <textarea
+      <Textarea
         className={styles.messageInput}
         value={message}
         disabled={submitting !== null || files.length === 0}

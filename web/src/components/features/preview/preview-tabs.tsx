@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/button/button";
 import { useId, useRef, type KeyboardEvent } from "react";
 import { Box, FolderOpen, Globe, Plus, X } from "lucide-react";
 import { CadFileIcon, cadFileKind } from "@/components/icons/cad-file-icon";
@@ -61,7 +62,7 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
 
   return (
     <div data-glass="preview-chrome" role="tablist" className={styles.tabs}>
-      <button
+      <Button variant="plain"
         ref={(el) => { tabRefs.current[0] = el; }}
         type="button"
         role="tab"
@@ -73,7 +74,7 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
       >
         <Globe size={15} className={styles.tabIcon} aria-hidden="true" />
         <span className={styles.tabName}>{t.pageTab}</span>
-      </button>
+      </Button>
       {files.map((file, i) => {
         const index = i + 1;
         const selected = active === file.path;
@@ -100,7 +101,7 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
           >
             {fileIcon}
             <span className={styles.tabName}>{label}</span>
-            <button
+            <Button variant="plain"
               type="button"
               className={styles.tabClose}
               aria-label={t.closeFile}
@@ -111,11 +112,11 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
               }}
             >
               <X size={14} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         );
       })}
-        <button
+        <Button variant="plain"
           type="button"
           className={styles.openModelBtn}
           aria-label="Mở mô hình hoặc cụm STEP"
@@ -130,14 +131,14 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
           }}
         >
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        </Button>
         <div id={menuId} ref={menu} popover="auto" className={styles.openMenu}>
-          <button type="button" onClick={() => { menu.current?.hidePopover(); onProject(); }}>
+          <Button variant="plain" type="button" onClick={() => { menu.current?.hidePopover(); onProject(); }}>
             {appLogo}MSCAD
-          </button>
-          <button type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(); }}>
+          </Button>
+          <Button variant="plain" type="button" onClick={() => { menu.current?.hidePopover(); onOpenModel(); }}>
             <Box size={16} />{t.model.openModel}
-          </button>
+          </Button>
         </div>
     </div>
   );

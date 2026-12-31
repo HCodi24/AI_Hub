@@ -1,5 +1,6 @@
 'use client';
 
+import { Button } from "@/components/button/button";
 import { useEffect, useRef } from 'react';
 import {
   companionMenuText,
@@ -82,17 +83,17 @@ export function CompanionMenu({ onClose }: CompanionMenuProps) {
     >
       <div className={styles.header}>
         <span className={styles.title}>{companionMenuText.title}</span>
-        <button
+        <Button variant="plain"
           type="button"
           className={styles.close}
           aria-label={companionMenuText.close}
           onClick={() => onCloseRef.current()}
         >
           <span aria-hidden="true">×</span>
-        </button>
+        </Button>
       </div>
 
-      <button
+      <Button variant="plain"
         ref={firstItemRef}
         type="button"
         role="menuitemcheckbox"
@@ -104,9 +105,9 @@ export function CompanionMenu({ onClose }: CompanionMenuProps) {
         <span className={styles.check} aria-hidden="true">
           ✓
         </span>
-      </button>
+      </Button>
 
-      <button
+      <Button variant="plain"
         type="button"
         role="menuitemcheckbox"
         aria-checked={gaze}
@@ -117,13 +118,13 @@ export function CompanionMenu({ onClose }: CompanionMenuProps) {
         <span className={styles.check} aria-hidden="true">
           ✓
         </span>
-      </button>
+      </Button>
 
       <div className={styles.section} role="group" aria-label={companionMenuText.personality}>
         <span className={styles.sectionLabel}>{companionMenuText.personality}</span>
         <div className={styles.personalities}>
           {companionPersonalities.map((item) => (
-            <button
+            <Button variant="plain"
               key={item}
               type="button"
               role="menuitemradio"
@@ -132,7 +133,7 @@ export function CompanionMenu({ onClose }: CompanionMenuProps) {
               onClick={() => setPersonality(item)}
             >
               {companionSettingsText.personalityLabels[item]}
-            </button>
+            </Button>
           ))}
         </div>
       </div>

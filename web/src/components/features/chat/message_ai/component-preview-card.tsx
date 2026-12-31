@@ -1,3 +1,4 @@
+import { Card } from "@/components/surface/surface";
 import { useState } from "react";
 import { componentPreviewApi } from "@/apis/component-preview.api";
 import { Button } from "@/components/button/button";
@@ -27,7 +28,7 @@ export function ComponentPreviewCard({ entry, root, folder, chatId }: { entry: s
     }
   };
   return (
-    <div className={styles.card}>
+    <Card className={styles.card}>
       <div className={styles.row}>
         <span className={styles.title}>{t.componentTitle}</span>
         <Button variant="primary" size="sm" disabled={status.kind === "building" || !folder} onClick={() => void open()}>
@@ -37,6 +38,6 @@ export function ComponentPreviewCard({ entry, root, folder, chatId }: { entry: s
       {!folder ? <p className={styles.note}>{t.componentNoFolder}</p> : null}
       {status.kind === "done" ? <p className={styles.note}>{t.componentDone(status.ms)}</p> : null}
       {status.kind === "error" ? <pre role="alert" className={styles.error}>{status.message}</pre> : null}
-    </div>
+    </Card>
   );
 }

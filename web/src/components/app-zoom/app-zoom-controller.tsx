@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import {
@@ -196,7 +197,7 @@ export function AppZoomController() {
         }
       }}
     >
-      <button
+      <Button variant="plain"
         type="button"
         className={styles.iconBtn}
         aria-label={t.zoomOut}
@@ -205,9 +206,9 @@ export function AppZoomController() {
         onClick={() => commitZoom(stepAppZoom(zoomRef.current, -1), true)}
       >
         <Minus size={14} aria-hidden="true" />
-      </button>
+      </Button>
       <span className={styles.value}>{percent}%</span>
-      <button
+      <Button variant="plain"
         type="button"
         className={styles.iconBtn}
         aria-label={t.zoomIn}
@@ -216,18 +217,18 @@ export function AppZoomController() {
         onClick={() => commitZoom(stepAppZoom(zoomRef.current, 1), true)}
       >
         <Plus size={14} aria-hidden="true" />
-      </button>
+      </Button>
       {!isDefault && (
         <>
           <span className={styles.divider} aria-hidden="true" />
-          <button
+          <Button variant="plain"
             type="button"
             className={styles.resetBtn}
             title={t.resetTitle}
             onClick={() => commitZoom(DEFAULT_APP_ZOOM, true)}
           >
             {t.reset}
-          </button>
+          </Button>
         </>
       )}
     </div>

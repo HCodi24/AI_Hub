@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useState } from "react";
 import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
@@ -7,7 +8,7 @@ import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad,
 import { http } from "@/lib/http";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
-import { LiveBuildToggle, useLiveBuild } from "./live-build";
+import { useLiveBuild } from "./live-build";
 import { ProjectStream } from "@/lib/cad/geometry-cache";
 import { buildProject, projectSchema, type History, type Part, type Solid } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
@@ -38,7 +39,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
   cache:{current:Map<string,Solid>};
 }){
   const {send,stop}=useChat();
-  const [request,setRequest]=useState(draft?.request??"");
+  const request=draft?.request??"";
   const [error,setError]=useState("");
   const [recoverToken,setRecoverToken]=useState<string>();
   const [job,setJob]=useState<AbortController>();
@@ -65,6 +66,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     return ()=>clearTimeout(timer);
   },[draft,initialReview]);
   async function propose(parameters?:Record<string,number>,incoming?:typeof draft){
+    if(!incoming && !parameters)return;
     const controller=new AbortController();
     let replyToken=incoming?.token??crypto.randomUUID();
     const store=previewStoreFor(storeId);
@@ -273,7 +275,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       replyToken=drawn;
     }
     try{
-      const command=incoming?incoming.command:parameters?{op:"program",parameters}:await ask("");
+      const command=incoming?incoming.command:{op:"program",parameters};
       const key=replyToken;
       let result=await review(command,automatic);
       check();
@@ -367,32 +369,23 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     if(draft && file?.cadDraft===draft)updateCadFile(storeId,path,{cadDraft:undefined});
     applied();
   }
-  const notice=!!draft && history.current.parts.length>0;
-  return <section className={styles.editPanel} aria-label="AI CAD">
+  const notice=!!draft;
+  return <section className={styles.editPanel} aria-label={notice?"Kết quả dựng hình":"Tham số dự án"}>
     {!notice && <div className={styles.row}>
-      <strong>AI CAD · {selected?.name??"Chi tiết mới"}</strong>
+      <strong>Tham số dự án</strong>
       <Button size="sm" onClick={dismiss}>Đóng</Button>
     </div>}
-    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:!notice && <div className={styles.ai}>
-      <LiveBuildToggle/>
-      <label htmlFor="cad-request">Tạo mô hình hoặc chỉnh sửa dự án</label>
-      <textarea id="cad-request" value={request} maxLength={2000} rows={4}
-        placeholder="Tạo ghế 450 × 480 × 850 mm, mặt ngồi cao 450 mm, tựa lưng 5 nan."
-        onChange={e=>setRequest(e.target.value)}/>
-      <small>Bản dựng thành công sẽ tự lưu. AI dừng sửa nếu lỗi không giảm. Lượt xem ảnh được tính riêng.</small>
-      <Button disabled={!request.trim()} onClick={()=>propose()}>Gửi AI và vẽ</Button>
-      {Object.keys(history.current.parameters??{}).length>0&&<form onSubmit={e=>{
+    {stale?<p role="alert">Dự án đã đổi. Tắt tab, mở lại rồi thử lại.</p>:!notice &&
+      <form className={styles.parameters} onSubmit={e=>{
         e.preventDefault();
         const entries=Array.from(new FormData(e.currentTarget),([k,v])=>[k,Number(v)]);
         void propose(Object.fromEntries(entries));
       }}>
-        <strong>Tham số dự án</strong>
         {Object.entries(history.current.parameters??{}).map(([k,v])=><label key={k} className={styles.row}>
-          {k}<input name={k} type="number" required step="any" defaultValue={v}/>
+          {k}<Input name={k} type="number" required step="any" defaultValue={v}/>
         </label>)}
-        <button type="submit">Đổi tham số</button>
+        <Button variant="plain" type="submit">Đổi tham số</Button>
       </form>}
-    </div>}
     {error && !waitingForEdit && <p role="alert">{error}</p>}
     {error && !stale && !busy && recovery && <Button onClick={()=>propose(undefined,{
       request:recovery.request,token:recovery.token,command:null,restored:recovery

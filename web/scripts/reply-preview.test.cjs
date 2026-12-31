@@ -63,11 +63,17 @@ test("reopening an incomplete CAD proposal restores the draft without scheduling
   assert.deepEqual(calls,["open","cancel"]);
 });
 
+const controls={
+  "@/components/button/button":{Button:"button"},
+  "@/components/select/select":{Dropdown:"select"},
+  "@/components/input/input":{Input:"input",Textarea:"textarea"},
+  "@/components/surface/surface":{Toolbar:"div",DialogSurface:"dialog",Card:"div"},
+};
 function load(file,imports){
   const source=fs.readFileSync(path.join(__dirname,"../src/components/features",file),"utf8");
   const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
   const exports={};
-  new Function("exports","require",js.outputText)(exports,name=>imports[name]??{});
+  new Function("exports","require",js.outputText)(exports,name=>imports[name]??controls[name]??{});
   return exports;
 }
 
@@ -392,6 +398,9 @@ test("the loading viewport keeps view controls and blocks export with either liv
   const {ProjectStream}=require("../src/lib/cad/geometry-cache.ts");
   let live=false;
   const {ModelPane}=load("preview/model-pane.tsx",{
+    "@/components/select/select":load("../select/select.tsx",{
+      "react/jsx-runtime":require("react/jsx-runtime"),"./select.module.css":{default:{dropdown:"rounded-menu"}}
+    }),
     react,"react/jsx-runtime":require("react/jsx-runtime"),"lucide-react":require("lucide-react"),
     zustand:require("zustand"),"zustand/middleware":require("zustand/middleware"),
     "./model-workspace":{ModelWorkspace:react.createContext(null)},
@@ -411,6 +420,7 @@ test("the loading viewport keeps view controls and blocks export with either liv
   for(const html of [opening,off,on]){
     assert.match(html,/Vừa khung/);
     assert.match(html,/Chế độ hiển thị/);
+    assert.match(html,/<select[^>]*class="rounded-menu"[^>]*>.*Original.*CAD.*Studio<\/option>/);
     assert.match(html,/disabled=""[^>]*aria-label="Xuất STEP"/);
     assert.match(html,/class="viewport /);
   }
@@ -432,7 +442,7 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
     append(model,signal,file){events.push(file);}
     dispose(){events.push("dispose");}
   }
-  const {ModelPane}=load("preview/model-pane.tsx",{
+  const {ModelPane,useAppearance}=load("preview/model-pane.tsx",{
     react:{...hooks.react,useRef:current=>refs[index++]??={current},useMemo:f=>f(),useContext:()=>null,useId:()=>"id",
       useEffect(fn,deps){
         if(deps?.some(dep=>dep instanceof cache.ProjectStream))loadProject=fn;
@@ -469,9 +479,17 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
   let selectedId;
   function viewport(){
     hooks.reset();index=0;
-    return ModelPane({path:"mscad:test",project:original,onPartSelect:id=>{selectedId=id;}}).props.children[0].props.children;
+    return ModelPane({path:"mscad:test",project:original,historyTools:"history",cadTools:"commands",onPartSelect:id=>{selectedId=id;}}).props.children[0].props.children;
   }
   const screen=viewport(),canvas=screen.find(n=>n?.props?.onPointerUp);
+  const bar=screen.find(n=>n?.props?.["data-cad"]).props.children;
+  assert.ok(bar[0].props.children.includes("history"));
+  assert.equal(bar[1],"commands");
+  assert.equal(bar[2].props.cad,true);
+  const modes=[];
+  useAppearance.setState=({mode})=>modes.push(mode);
+  for(const value of ["CAD","Studio","Original"])bar[2].props.mode.props.onChange({target:{value}});
+  assert.deepEqual(modes,["CAD","Studio","Original"]);
   const event={isPrimary:true,button:0,clientX:15,clientY:20,pointerId:1,currentTarget:{focus(){}}};
   canvas.props.onPointerDown(event);
   canvas.props.onPointerUp(event);
@@ -520,7 +538,9 @@ test("opening eight parts uses the final 3D workspace before the first solid and
     const children=ProjectPane({path,history,storeId,hidden:false}).props.children;
     const view=children.find(node=>node?.type===ModelPane);
     assert.ok(view,"the 3D viewport must already be mounted");
-    assert.equal(children[0].props["aria-label"],"Công cụ MSCAD");
+    assert.equal(view.props.cadTools.props["aria-label"],"Công cụ MSCAD");
+    assert.equal(view.props.historyTools.props["aria-label"],"Lịch sử và lưu bản vẽ");
+    assert.ok(!children.includes(view.props.cadTools));
     assert.equal(view.props.actions,undefined,"the tree no longer hosts the toolbar");
     return view.props;
   }
@@ -608,9 +628,9 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
     }},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),
     "@/components/button/button":{Button:"button"},"@/components/spinner/spinner":{Spinner:() => null},
-    "../chat/use-chat":{useChat:()=>({})},"../preview/model-pane":{ModelPane:({project})=>{
+    "../chat/use-chat":{useChat:()=>({})},"../preview/model-pane":{ModelPane:({project,historyTools,cadTools})=>{
       views.push(project);
-      return react.createElement("canvas",{"aria-label":project?.items[0]?.part.name??"Trống"});
+      return react.createElement(react.Fragment,null,historyTools,cadTools,react.createElement("canvas",{"aria-label":project?.items[0]?.part.name??"Trống"}));
     }}};
   imports["./live-build"]=load("cad-editor/live-build.tsx",{...imports,zustand:require("zustand")});
   imports["./ai-cad-pane"]=load("cad-editor/ai-cad-pane.tsx",imports);
@@ -666,11 +686,13 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
       if(match)return match;
     }
   }
-  button(pane({history:next}),"Bản vẽ").props.onClick();
+  const modelTools=history=>pane({history}).props.children.find(n=>n?.props?.cadTools).props.cadTools;
+  button(modelTools(next),"Thêm công cụ").props.onClick();
+  button(modelTools(next),"Bản vẽ").props.onClick();
   function sheet(){
     sheetHooks.reset();
     const children=pane({history:next}).props.children;
-    assert.ok(!children[0],"no second toolbar above the sheet");
+    assert.ok(!children.some(n=>n?.props?.cadTools),"no 3D toolbar above the sheet");
     return TechnicalSheet(children.find(child=>child?.type===TechnicalSheet).props);
   }
   const paper=()=>renderToStaticMarkup(sheet());
@@ -688,10 +710,12 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   assert.match(render({history:next}),/Tạo khối.*canvas aria-label="Hộp đèn"/);
   const blank={...history,current:{name:"Mới",parts:[]}};
   await build(blank);
-  const toolbar=()=>pane({history:blank}).props.children[0];
+  const toolbar=()=>modelTools(blank);
   const controls=()=>renderToStaticMarkup(toolbar());
   const open=label=>button(toolbar(),label).props.onClick();
-  for(const label of ["Sketch","Tạo khối","Lắp ráp","Bản vẽ","AI CAD","Thêm công cụ"])assert.ok(controls().includes(label));
+  for(const label of ["Sketch","Tạo khối","Lắp ráp","Thêm công cụ"])assert.ok(controls().includes(label));
+  assert.doesNotMatch(controls(),/AI CAD|cad-request/);
+  assert.doesNotMatch(controls(),/Bản vẽ/);
   assert.doesNotMatch(controls(),/\+ Sketch|\+ Chi tiết|<summary/);
   open("Sketch");
   assert.match(controls(),/Mặt phẳng.*Dời mặt phẳng.*\+ Sketch/);
@@ -700,7 +724,13 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   assert.doesNotMatch(controls(),/\+ Sketch|Xóa chi tiết/);
   assert.match(render({history:next}),/Dựng 3D.*Hộp đèn.*Xóa chi tiết/);
   open("Thêm công cụ");
-  assert.match(controls(),/Lắp ráp.*Bản vẽ.*AI CAD.*Xem từng chi tiết/);
+  assert.match(controls(),/Lắp ráp.*Bản vẽ.*Xem từng chi tiết/);
+  assert.doesNotMatch(controls(),/AI CAD|Tham số dự án/);
+  const parametric={...blank,current:{...blank.current,parameters:{width:42}}};
+  button(modelTools(parametric),"Tham số dự án").props.onClick();
+  const parameters=render({history:parametric});
+  assert.match(parameters,/Tham số dự án.*name="width".*Đổi tham số/);
+  assert.doesNotMatch(parameters,/textarea|Gửi AI và vẽ/);
   toolbar().props.onKeyDown({key:"Escape",stopPropagation(){}});
   assert.doesNotMatch(controls(),/aria-expanded="true"|Xem từng chi tiết/);
   const empty=render({history:blank,draft});
@@ -711,18 +741,18 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   const viewport=()=>workspace().find(node=>node?.type===imports["../preview/model-pane"].ModelPane).props;
   const ai=workspace().find(node=>node?.type===imports["./ai-cad-pane"].AiCadPane);
   const original=viewport().project;
-  assert.ok(workspace()[0]);
+  assert.ok(viewport().cadTools);
   const live=new imports["@/lib/cad/geometry-cache"].ProjectStream(2);
   live.append({part:history.current.parts[0]});
   ai.props.onPreview(live);
   assert.equal(viewport().project,live);
-  assert.ok(!workspace()[0],"live preview must not expose editing commands");
+  assert.ok(!viewport().cadTools && !viewport().historyTools,"live preview must not expose editing commands");
   assert.equal(viewport().thumbnail,undefined);
   assert.equal(viewport().exportBlocked,true);
   assert.match(render({history:blank,draft}),/canvas aria-label="Thân đèn"/);
   ai.props.onPreview(undefined);
   assert.equal(viewport().project,original);
-  assert.ok(workspace()[0]);
+  assert.ok(viewport().cadTools && viewport().historyTools);
   lib.clearChatPreview(storeId);
 });
 

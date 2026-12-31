@@ -1,3 +1,5 @@
+import { Input } from "@/components/input/input";
+import { Button } from "@/components/button/button";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ImagePlus, RotateCcw } from "lucide-react";
 import { notify } from "@/components/toast/toast";
@@ -93,18 +95,18 @@ export function BackgroundControl() {
   }
 
   return <div data-glass="background-control" className={styles.control}>
-    <input ref={inputRef} type="file" accept="image/*" hidden onChange={event => void onPick(event)} />
+    <Input ref={inputRef} type="file" accept="image/*" hidden onChange={event => void onPick(event)} />
     <div className={styles.preview}>
       {/* eslint-disable-next-line @next/next/no-img-element -- local static/data-URL wallpaper preview */}
       <img src={customBg ?? DEFAULT_BG_URL} alt={t.appearance.background} />
     </div>
     <div className={styles.actions}>
-      <button type="button" disabled={busy} onClick={() => inputRef.current?.click()}>
+      <Button variant="plain" type="button" disabled={busy} onClick={() => inputRef.current?.click()}>
         <ImagePlus size={16} aria-hidden="true" /><span>{t.appearance.changeBackground}</span>
-      </button>
-      <button type="button" disabled={busy || !customBg} onClick={reset}>
+      </Button>
+      <Button variant="plain" type="button" disabled={busy || !customBg} onClick={reset}>
         <RotateCcw size={16} aria-hidden="true" /><span>{t.appearance.resetBackground}</span>
-      </button>
+      </Button>
     </div>
   </div>;
 }

@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import Head from "next/head";
 import { MessageSquare } from "lucide-react";
@@ -129,7 +130,7 @@ export function ChatScreen() {
         <ChatHeader />
         {config.isPending && <Spinner />}
         {queryError && <div role="alert" className={styles.error}>{queryError.message}
-          <button onClick={() => { void config.refetch(); void chats.refetch(); }}>{chatText.retry}</button></div>}
+          <Button variant="plain" onClick={() => { void config.refetch(); void chats.refetch(); }}>{chatText.retry}</Button></div>}
         {state.error && <div role="alert" className={styles.error}>{state.error}</div>}
         <div ref={frameRef} className={styles.chatFrame} data-pet-size={petSize}>
           <div className={styles.workspace} inert={workspace.mode === "model" || workspace.mode === "collapsed"} data-dashboard={dashboardEnabled ? "on" : undefined}>

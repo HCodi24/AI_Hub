@@ -1,3 +1,4 @@
+import { Input, Textarea } from "@/components/input/input";
 import { useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
@@ -171,13 +172,13 @@ export function MutisTab({ taskBoardEnabled, onTaskBoardEnabledChange }: { taskB
         <fieldset className={styles.group}><legend>{t.mutis.switches}</legend>
       {SWITCHES.map(item => <div key={item.key} className={styles.switch}>
         <label className={styles.check}><Switch checked={draft[item.key]} onChange={event => edit({ [item.key]: event.target.checked }, true)} /><span>{t.mutis[item.key]}</span></label>
-        {item.numbers?.map(number => <label key={number.key}>{t.mutis[number.key]}<input type="number" min={number.min} max={number.max}
+        {item.numbers?.map(number => <label key={number.key}>{t.mutis[number.key]}<Input type="number" min={number.min} max={number.max}
           value={draft[number.key]} disabled={!draft[item.key]} onChange={event => edit({ [number.key]: Number(event.target.value) })} /></label>)}
       </div>)}
-      <label>{t.mutis.verify_command}<input value={draft.verify_command} placeholder={t.mutis.verify_commandHint} spellCheck={false}
+      <label>{t.mutis.verify_command}<Input value={draft.verify_command} placeholder={t.mutis.verify_commandHint} spellCheck={false}
         onChange={event => edit({ verify_command: event.target.value })} /></label>
       <VerifyProject />
-      <label>{t.mutis.verify_ignore}<textarea rows={2} spellCheck={false} value={draft.verify_ignore.join("\n")}
+      <label>{t.mutis.verify_ignore}<Textarea rows={2} spellCheck={false} value={draft.verify_ignore.join("\n")}
         onChange={event => edit({ verify_ignore: event.target.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean) })} /></label>
       <div className={styles.grid}>
         <label>{t.mutis.reviewer}<Dropdown value={draft.reviewer_provider_id} onChange={event => edit({ reviewer_provider_id: event.target.value, reviewer_model: modelsOf(providers, event.target.value)[0] || "" }, true)}>
@@ -192,15 +193,15 @@ export function MutisTab({ taskBoardEnabled, onTaskBoardEnabledChange }: { taskB
       </div>
     </fieldset>
     <fieldset className={styles.group}><legend>{t.mutis.debate}</legend><div className={styles.grid}>
-      <label>{t.mutis.debate_rounds}<input type="number" min={1} max={3} value={draft.debate_rounds} onChange={event => edit({ debate_rounds: Number(event.target.value) })} /></label>
-      <label>{t.mutis.debate_judge_model}<input value={draft.debate_judge_model} placeholder={t.mutis.debateJudgeHint} onChange={event => edit({ debate_judge_model: event.target.value })} /></label>
+      <label>{t.mutis.debate_rounds}<Input type="number" min={1} max={3} value={draft.debate_rounds} onChange={event => edit({ debate_rounds: Number(event.target.value) })} /></label>
+      <label>{t.mutis.debate_judge_model}<Input value={draft.debate_judge_model} placeholder={t.mutis.debateJudgeHint} onChange={event => edit({ debate_judge_model: event.target.value })} /></label>
     </div></fieldset>
     <fieldset className={styles.group}><legend>{t.mutis.rulesByRole}</legend>
       <p>{t.mutis.rulesHint}</p>
-      <label>{t.mutis.lead_rules}<textarea rows={4} value={draft.lead_rules} onChange={event => edit({ lead_rules: event.target.value })} /></label>
+      <label>{t.mutis.lead_rules}<Textarea rows={4} value={draft.lead_rules} onChange={event => edit({ lead_rules: event.target.value })} /></label>
       <label className={styles.check}><Switch checked={draft.lead_app_rules} onChange={event => edit({ lead_app_rules: event.target.checked }, true)} /><span>{t.mutis.lead_app_rules}</span></label>
-      <label>{t.mutis.worker_rules}<textarea rows={5} value={draft.worker_rules} onChange={event => edit({ worker_rules: event.target.value })} /></label>
-      <label>{t.mutis.checker_rules}<textarea rows={4} value={draft.checker_rules} onChange={event => edit({ checker_rules: event.target.value })} /></label>
+      <label>{t.mutis.worker_rules}<Textarea rows={5} value={draft.worker_rules} onChange={event => edit({ worker_rules: event.target.value })} /></label>
+      <label>{t.mutis.checker_rules}<Textarea rows={4} value={draft.checker_rules} onChange={event => edit({ checker_rules: event.target.value })} /></label>
       <label className={styles.check}><Switch checked={draft.checker_app_rules} onChange={event => edit({ checker_app_rules: event.target.checked }, true)} /><span>{t.mutis.checker_app_rules}</span></label>
     </fieldset>
     <div className={styles.actions}><Button type="submit" variant="primary" disabled={busy}>{t.save}</Button></div>

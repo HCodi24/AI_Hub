@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Blocks, Boxes, Hammer, Keyboard, LayoutGrid, Palette, PawPrint, Puzzle, SlidersHorizontal, Users } from "lucide-react";
@@ -65,8 +66,8 @@ export function SettingsDialog({ initialTab = "providers", folder, close, dashbo
     <div className={styles.layout}>
       <ScrollArea ref={tabsRef} as="nav" data-glass="settings-tabs" className={styles.tabs} aria-label={t.title}>
         <span ref={tabIndicatorRef} data-glass="settings-tab-indicator" aria-hidden="true" />
-        {visibleTabs.map(({ id, icon: Icon }) => <button key={id} id={`settings-tab-${id}`} aria-current={tab === id ? "page" : undefined}
-          aria-controls="settings-panel" onClick={() => setTab(id)}><Icon size={20} aria-hidden="true" />{t.tabs[id]}</button>)}
+        {visibleTabs.map(({ id, icon: Icon }) => <Button variant="plain" key={id} id={`settings-tab-${id}`} aria-current={tab === id ? "page" : undefined}
+          aria-controls="settings-panel" onClick={() => setTab(id)}><Icon size={20} aria-hidden="true" />{t.tabs[id]}</Button>)}
       </ScrollArea>
       <ScrollArea as="section" id="settings-panel" aria-labelledby={`settings-tab-${tab}`} className={styles.panel} key={tab}>
         {tab !== "addons" && tab !== "providers" && tab !== "pets" && <h3 className={styles.panelTitle}>{t.tabs[tab]}</h3>}

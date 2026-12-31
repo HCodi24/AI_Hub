@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, ChevronDown, RotateCcw } from "lucide-react";
 import { useChatStore } from "@/components/features/chat/chat-store";
@@ -183,7 +184,7 @@ export function ChatToolbar({ config, afterPermission }: { config?: Config; afte
           <SourceMenu providers={config?.providers || []} mutisEnabled={!!mutis.data?.enabled} mutisName={mutisName} value={settings.provider_id} title={name} disabled={streaming}
             open={sourceMenuOpen} setOpen={(open) => { setSourceMenuOpen(open); setModelMenuOpen(false); }} anchor={panel} menuRef={sourceMenu} onPick={changeProvider} />
           <strong>{isMutis ? mutisName : effortLabel(displayedEffort)}</strong>
-          {!isMutis && <button type="button" className={styles.resetEffort} disabled={streaming || ((isAntigravity || !!catalogEffort) && !efforts.length)} aria-label={`${chatText.effort}: ${effortLabel(resetEffort)}`} title={`${chatText.effort}: ${effortLabel(resetEffort)}`} onClick={() => pickEffort(resetEffort)}><RotateCcw size={18} /></button>}
+          {!isMutis && <Button variant="plain" type="button" className={styles.resetEffort} disabled={streaming || ((isAntigravity || !!catalogEffort) && !efforts.length)} aria-label={`${chatText.effort}: ${effortLabel(resetEffort)}`} title={`${chatText.effort}: ${effortLabel(resetEffort)}`} onClick={() => pickEffort(resetEffort)}><RotateCcw size={18} /></Button>}
         </div>
         {isMutis && mutisProviders.length > 0 && <p>{mutisProviders.map(entry => providerDisplayLabel(entry.name)).join(" · ")}</p>}
         {!isMutis && efforts.length > 1 && <div className={styles.effortSlider}>

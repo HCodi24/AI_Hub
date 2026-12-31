@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, LogIn } from "lucide-react";
@@ -53,7 +54,7 @@ export function ClaudeLogin({ providerId, onDone, disabled = false, onPending, r
     {message && <p role="alert">{message}</p>}</>;
   return <div className={styles.confirm} role="group" aria-label={t.providers.login}>
     <a href={session.url} target="_blank" rel="noreferrer">{t.providers.loginOpen} <ExternalLink size={14} aria-hidden="true" /></a>
-    <label>{t.providers.loginCode}<input value={code} autoComplete="off" spellCheck={false} onChange={event => setCode(event.target.value)} /></label>
+    <label>{t.providers.loginCode}<Input value={code} autoComplete="off" spellCheck={false} onChange={event => setCode(event.target.value)} /></label>
     <Button variant="primary" disabled={busy || !code.trim()} onClick={() => void run(async () => {
       const result = await settingsApi.loginCode(providerId, session.session_id, code.trim());
       setMessage(result.message); setTail(result.output_tail);

@@ -1,4 +1,4 @@
-.card { position: relative; display: inline-flex; align-items: center; gap: 10px; width: 180px; max-width: 100%; min-height: 72px; padding: 8px 36px 8px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--color-surface-raised); box-shadow: var(--shadow-edge); }
+.card { position: relative; display: inline-flex; align-items: center; gap: 10px; width: 180px; max-width: 100%; min-height: 72px; padding: 8px 36px 8px 10px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--color-surface-raised); box-shadow: var(--shadow-edge); }
 .card[data-clickable="true"] { cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out); }
 .card[data-clickable="true"]:hover { border-color: var(--accent); }
 .card[data-clickable="true"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

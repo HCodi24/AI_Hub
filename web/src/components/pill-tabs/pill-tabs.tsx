@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import styles from "./pill-tabs.module.css";
@@ -26,11 +27,11 @@ export function PillTabs<T extends string>({ tabs, value, onChange, idPrefix, la
     document.getElementById(`${idPrefix}-tab-${id}`)?.focus();
   }
   return <div className={cn(styles.tabs, className)} role="tablist" aria-label={label}>
-    {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`${idPrefix}-tab-${tab.id}`} aria-controls={controls ?? `${idPrefix}-panel-${tab.id}`}
+    {tabs.map(tab => <Button variant="plain" key={tab.id} type="button" role="tab" id={`${idPrefix}-tab-${tab.id}`} aria-controls={controls ?? `${idPrefix}-panel-${tab.id}`}
       aria-selected={tab.id === value} tabIndex={tab.id === value ? 0 : -1} className={styles.tab}
       onClick={() => onChange(tab.id)} onKeyDown={onKey}>
       <span>{tab.label}</span>
       {tab.count !== undefined && <span className={styles.count}>{tab.count}</span>}
-    </button>)}
+    </Button>)}
   </div>;
 }

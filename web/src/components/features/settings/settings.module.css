@@ -176,7 +176,7 @@
 .addonTabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-6); }
 .addMenu { position: relative; }
 .addMenu > button svg { margin-left: 2px; }
-.addMenuList { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 220px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 24%); }
+.addMenuList { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 220px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--border); border-radius: var(--menu-radius); background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 24%); }
 .addMenuList button { justify-content: flex-start; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text); font-size: var(--font-13); text-align: left; }
 .addMenuList button:hover, .addMenuList button:focus-visible { background: var(--color-muted); outline: none; }
 .addonCard { list-style: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow-edge); }

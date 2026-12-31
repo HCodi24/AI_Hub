@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/button/button";
 import { devApi } from "@/apis/dev.api";
@@ -32,7 +33,7 @@ export function DesktopBuild() {
   }
   return <div className={styles.form}>
     <fieldset className={styles.group}><legend>{t.buildTools}</legend>
-      <label>{t.signingPassword} <input type="password" autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} /></label>
+      <label>{t.signingPassword} <Input type="password" autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} /></label>
       <div className={styles.actions}>
         <Button type="button" disabled={busy} onClick={() => void run("build")}>{t.desktopBuild}</Button>
         <Button type="button" disabled={busy} onClick={() => void run("check")}>{t.desktopCheck}</Button>

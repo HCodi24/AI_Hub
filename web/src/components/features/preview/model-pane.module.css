@@ -365,7 +365,7 @@
   gap: 2px;
   padding: 3px;
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 999px;
+  border-radius: var(--toolbar-radius);
   background: color-mix(in srgb, var(--surface) 84%, transparent);
   backdrop-filter: blur(10px);
   box-shadow: var(--shadow-edge);
@@ -373,6 +373,48 @@
 }
 
 .pillGroup > * { flex: none; }
+.floatingBar[data-cad] {
+  grid-template-columns: minmax(0,1fr) max-content minmax(0,1fr);
+  position: relative;
+  z-index: 3;
+}
+.floatingBar[data-cad] > .pillGroup { justify-self: start; max-width: 100%; }
+.floatingBar[data-cad] [data-collapse="views"] { display: none; }
+.floatingBar[data-cad] .pillGroup {
+  padding: 2px;
+  border-color: color-mix(in srgb, var(--border) 68%, transparent);
+}
+.floatingBar[data-cad] .pillGroup :is(button,select) {
+  height: 28px;
+  min-height: 28px;
+  font-size: var(--font-12);
+  font-weight: 450;
+}
+.floatingBar[data-cad] .pillGroup button {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  border-radius: 999px;
+}
+.floatingBar[data-cad] .pillGroup button svg { width: 15px; height: 15px; }
+.floatingBar[data-cad] .pillGroup .chipBtn > span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+@container (max-width: 1100px) {
+  .floatingBar[data-cad] { grid-template-columns: max-content max-content minmax(0,1fr); }
+}
+@container (max-width: 550px) {
+  .floatingBar[data-cad] { grid-template-columns: minmax(0,1fr) auto; }
+  .floatingBar[data-cad] > [role="group"]:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+  }
+}
 .pillGroup .reloadBtn > span { display: none; }
 
 .toolSpace { display: flex; justify-content: flex-end; min-width: 0; }
@@ -382,7 +424,7 @@
   width: min(196px, calc(100vw - 8px));
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--menu-radius);
   box-shadow: var(--shadow-edge);
   background: var(--surface);
   color: var(--text);
@@ -596,7 +638,6 @@
   cursor: pointer;
 }
 .displaySelect:hover { background: var(--accent-soft); }
-.displaySelect option { background: var(--surface); color: var(--text); }
 
 .canvasHost {
   position: absolute;

@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import styles from "./horizon-theme-toggle.module.css";
 
 interface HorizonThemeToggleProps {
@@ -14,7 +15,7 @@ export function HorizonThemeToggle({
   className = "",
 }: HorizonThemeToggleProps) {
   return (
-    <button
+    <Button variant="plain"
       type="button"
       role="switch"
       aria-checked={isDark}
@@ -60,6 +61,6 @@ export function HorizonThemeToggle({
         <circle cx="15" cy="13" r="1.6" fill="#8CE0FA" opacity="0.85" />
         <circle cx="17" cy="4.5" r="1.1" fill="#FFFFFF" opacity="0.7" />
       </svg>
-    </button>
+    </Button>
   );
 }

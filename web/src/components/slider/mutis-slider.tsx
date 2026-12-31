@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import type { CSSProperties, InputHTMLAttributes } from "react";
 import styles from "./mutis-slider.module.css";
 
@@ -28,7 +29,7 @@ export function MutisSlider({
       {showTooltip && <div className={styles.tooltip} style={{ left: tooltipLeft }} aria-hidden="true">
         {formatValue(value)}
       </div>}
-      <input {...rest} type="range" min={min} max={max} step={step} value={value}
+      <Input {...rest} type="range" min={min} max={max} step={step} value={value}
         className={`${styles.range} ${styles[variant]}`} style={inputStyle}
         onChange={event => onChange(Number(event.target.value))} />
     </div>

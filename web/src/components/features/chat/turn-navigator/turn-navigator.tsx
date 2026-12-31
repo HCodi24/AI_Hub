@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../chat-store";
@@ -59,7 +60,7 @@ export function TurnNavigator({ activeIndex, onSelect }: {
     <div className={styles.track}>
       {turns.map(({ index: messageIndex, label }) => {
         const marked = marks.has(messageIndex);
-        return <button key={messageIndex} type="button" className={styles.marker}
+        return <Button variant="plain" key={messageIndex} type="button" className={styles.marker}
           data-marked={marked ? "true" : undefined}
           aria-label={marked ? `Đã đánh dấu: ${label}` : label}
           aria-current={messageIndex === activeTurn ? "true" : undefined}

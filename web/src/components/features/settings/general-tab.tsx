@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { shortModelName } from "@/lib/model-display-label";
@@ -147,10 +148,10 @@ export function GeneralTab({ dashboardEnabled, onDashboardEnabledChange, ramMete
 
     <h4 className={styles.sectionHeading}>{t.general.sessionAndLimits}</h4>
     <fieldset className={styles.group}>
-      <label>{t.general.idle}<input type="number" min={0} max={1440} value={draft.idle} onChange={event => autosave.update(current => ({ ...current, idle: Number(event.target.value) }))} /></label>
-      <label>{t.general.approvalWait}<input type="number" min={10} max={3600} step={10} value={draft.approvalWait} onChange={event => autosave.update(current => ({ ...current, approvalWait: Number(event.target.value) }))} /></label>
-      <label>{t.general.threadBudget}<input type="number" min={0} max={2000000} step={10000} value={draft.threadBudget} onChange={event => autosave.update(current => ({ ...current, threadBudget: Number(event.target.value) }))} /></label>
-      <label>{t.general.apiThreadBudget}<input type="number" min={0} max={2000000} step={10000} value={draft.apiThreadBudget} onChange={event => autosave.update(current => ({ ...current, apiThreadBudget: Number(event.target.value) }))} /></label>
+      <label>{t.general.idle}<Input type="number" min={0} max={1440} value={draft.idle} onChange={event => autosave.update(current => ({ ...current, idle: Number(event.target.value) }))} /></label>
+      <label>{t.general.approvalWait}<Input type="number" min={10} max={3600} step={10} value={draft.approvalWait} onChange={event => autosave.update(current => ({ ...current, approvalWait: Number(event.target.value) }))} /></label>
+      <label>{t.general.threadBudget}<Input type="number" min={0} max={2000000} step={10000} value={draft.threadBudget} onChange={event => autosave.update(current => ({ ...current, threadBudget: Number(event.target.value) }))} /></label>
+      <label>{t.general.apiThreadBudget}<Input type="number" min={0} max={2000000} step={10000} value={draft.apiThreadBudget} onChange={event => autosave.update(current => ({ ...current, apiThreadBudget: Number(event.target.value) }))} /></label>
     </fieldset>
 
     <h4 className={styles.sectionHeading}>{t.general.memory}</h4>
@@ -161,9 +162,9 @@ export function GeneralTab({ dashboardEnabled, onDashboardEnabledChange, ramMete
           onChange={event => autosave.update(current => ({ ...current, memory: { ...current.memory, enabled: event.target.checked } }), true)} />
       </label>
       <div className={styles.grid}>
-        <label>{t.general.memoryScopes}<input type="number" min={1} max={10} value={draft.memory.max_scopes_in_prompt} disabled={!draft.memory.enabled}
+        <label>{t.general.memoryScopes}<Input type="number" min={1} max={10} value={draft.memory.max_scopes_in_prompt} disabled={!draft.memory.enabled}
           onChange={event => autosave.update(current => ({ ...current, memory: { ...current.memory, max_scopes_in_prompt: Number(event.target.value) } }))} /></label>
-        <label>{t.general.memoryChars}<input type="number" min={1000} max={20000} step={500} value={draft.memory.max_chars_per_scope} disabled={!draft.memory.enabled}
+        <label>{t.general.memoryChars}<Input type="number" min={1000} max={20000} step={500} value={draft.memory.max_chars_per_scope} disabled={!draft.memory.enabled}
           onChange={event => autosave.update(current => ({ ...current, memory: { ...current.memory, max_chars_per_scope: Number(event.target.value) } }))} /></label>
       </div>
     </fieldset>
@@ -175,7 +176,7 @@ export function GeneralTab({ dashboardEnabled, onDashboardEnabledChange, ramMete
         {priceModels.length === 0 && <p className={styles.note}>{t.general.pricesEmpty}</p>}
         {priceModels.map(model => <div key={model} className={styles.priceRow}>
           <span title={model}>{shortModelName(model)}</span>
-          {(["input", "output", "cache"] as const).map(field => <input key={field} type="number" inputMode="decimal" min={0} max={1000} step="any" placeholder={t.general.priceFields[field]}
+          {(["input", "output", "cache"] as const).map(field => <Input key={field} type="number" inputMode="decimal" min={0} max={1000} step="any" placeholder={t.general.priceFields[field]}
             aria-label={`${shortModelName(model)} · ${t.general.priceFields[field]}`} value={draft.prices[model]?.[field] ?? ""} onChange={event => setPrice(model, field, event.target.value)} />)}
         </div>)}
       </div>

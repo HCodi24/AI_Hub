@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2, Download, Loader2, MoreVertical, ListChecks, Info } from "lucide-react";
 import { chatApi } from "@/apis/chat.api";
@@ -325,7 +326,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   return <>
     {/* Outside the sidebar: a narrow window hides it, and the window buttons must stay. */}
     <WindowControls />
-    {drawer && <button className={styles.backdrop} aria-label={chatText.close} onClick={() => setDrawer(false)} />}
+    {drawer && <Button variant="plain" className={styles.backdrop} aria-label={chatText.close} onClick={() => setDrawer(false)} />}
     <aside ref={panel} data-glass="sidebar" className={cn(styles.sidebar, drawer && styles.open, collapsed && styles.collapsed)}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties} data-resizing={resizing || undefined}
       role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} aria-label={treeOpen ? chatText.projectTree : chatText.history}>
@@ -347,7 +348,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
             <div data-glass="preferences-panel" className={styles.preferencesPanel}>
               <div className={styles.identity}><img className={styles.avatar} src={LOGO_DARK} alt="" aria-hidden="true" /><div><strong>{chatText.brand}</strong><span>{chatText.local}</span></div></div>
               <div className={styles.preferencesMenu}>
-                <button className={styles.settings} onClick={() => { if (preferences.current) preferences.current.open = false; setDrawer(false); openSettings(); }}><Settings size={18} aria-hidden="true" /><span>{settingsText.open}</span></button>
+                <Button variant="plain" className={styles.settings} onClick={() => { if (preferences.current) preferences.current.open = false; setDrawer(false); openSettings(); }}><Settings size={18} aria-hidden="true" /><span>{settingsText.open}</span></Button>
                 <div className={styles.appearance}><span className={styles.appearanceLabel}><SunMoon size={18} aria-hidden="true" /><span>{chatText.appearance}</span></span><ThemeControl compact /></div>
               </div>
             </div>
@@ -359,12 +360,12 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           {!treeOpen && <IconButton className={styles.brandAction} aria-label={chatText.searchChats} aria-expanded={searching} aria-controls="sidebar-search" onClick={() => { setSearching(!searching); setQuery(""); }}><Search size={17} /></IconButton>}
           <div className={styles.close}><IconButton className={styles.brandAction} aria-label={chatText.close} onClick={() => setDrawer(false)}><X size={18} /></IconButton></div>
         </div>
-        <button className={styles.newChat} onClick={() => { reset(); companionReact("newChat"); }}><PenSquare size={16} aria-hidden="true" /><span>{chatText.newChat}</span></button>
+        <Button variant="plain" className={styles.newChat} onClick={() => { reset(); companionReact("newChat"); }}><PenSquare size={16} aria-hidden="true" /><span>{chatText.newChat}</span></Button>
         {treeOpen ? <section id="sidebar-files" tabIndex={-1} className={styles.files} aria-label={chatText.projectTree}>
           {settingsFolder ? <FolderTree key={settingsFolder} folder={settingsFolder} />
             : <><h2>{chatText.projectTree}</h2><p>{chatText.treeNoFolder}</p></>}
         </section> : <>
-        {searching && <input ref={search} id="sidebar-search" className={styles.search} type="search" aria-label={chatText.searchChats} placeholder={chatText.searchChats} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); panel.current?.querySelector<HTMLButtonElement>('[aria-controls="sidebar-search"]')?.focus(); } }} />}
+        {searching && <Input ref={search} id="sidebar-search" className={styles.search} type="search" aria-label={chatText.searchChats} placeholder={chatText.searchChats} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); panel.current?.querySelector<HTMLButtonElement>('[aria-controls="sidebar-search"]')?.focus(); } }} />}
         <h2>{chatText.recents}</h2>
         {selecting && <div className={styles.selectBar} role="group" aria-label={chatText.select}>
           <div className={styles.selectGrid}>
@@ -384,11 +385,11 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
             const open = Boolean(query.trim()) || !closed.has(folder);
             return <section key={folder} data-group className={styles.group}>
               <div data-glass="sidebar-group-head" className={styles.groupRow}>
-                <button className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
+                <Button variant="plain" className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
                   onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
                   <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
                   {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                </button>
+                </Button>
                 {folder && <>
                   <IconButton className={styles.groupNewChat} aria-label={chatText.newChatInFolder} title={chatText.newChatInFolder}
                     disabled={deleting || selecting} onClick={() => { reset(); configure({ folder }); companionReact("newChat"); setDrawer(false); }}>
@@ -417,12 +418,12 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
                     const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
                     setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
                   }}>
-                    {selecting && <input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={isRunning || deleting}
+                    {selecting && <Input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={isRunning || deleting}
                       aria-label={title} onChange={() => toggleSelected(chat.id)} />}
-                    <button className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined}
+                    <Button variant="plain" className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined}
                       aria-label={chatStatus ? `${title}, ${chatStatus}` : undefined}
                       title={chatStatus ? `${title}\n${chatStatus}` : title}
-                      onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{title}</span></button>
+                      onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{title}</span></Button>
                     {chatStatus && <div className={styles.chatStatus} aria-hidden="true">
                       <span className={styles.chatStatusDot} data-state={dotState} />
                     </div>}

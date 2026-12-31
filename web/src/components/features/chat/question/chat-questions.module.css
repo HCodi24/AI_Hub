@@ -1,4 +1,4 @@
-.card { margin-top: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); background: var(--bg); min-width: 0; box-shadow: var(--shadow-edge); }
+.card { margin-top: var(--space-4); border: 1px solid var(--border); border-radius: var(--card-radius); padding: var(--space-4); background: var(--bg); min-width: 0; box-shadow: var(--shadow-edge); }
 .header { display: grid; gap: var(--space-1); margin-bottom: var(--space-4); }
 .header > span, .description, .footer > span { color: var(--muted); font-size: var(--font-small); line-height: 1.5; }
 .progress { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--font-small); }

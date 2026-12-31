@@ -1,3 +1,4 @@
+import { Input, Textarea } from "@/components/input/input";
 import { useId, useState } from "react";
 import { ChevronUp, Plus, Trash2 } from "lucide-react";
 import { settingsApi } from "@/apis/settings.api";
@@ -61,10 +62,10 @@ export function McpSection({ matches = () => true }: { matches?: (text: string) 
     </div>
     <div id={formId} hidden={!showForm}>
       <form className={styles.form} onSubmit={event => { event.preventDefault(); void add({ name: form.name.trim(), command: form.command.trim(), args: lines(form.args), env: toEnv(form.env), enabled: true }); }}>
-        <label>{t.mcp.name}<input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required /></label>
-        <label>{t.mcp.command}<input value={form.command} onChange={event => setForm({ ...form, command: event.target.value })} required /></label>
-        <label>{t.mcp.args}<textarea rows={2} value={form.args} onChange={event => setForm({ ...form, args: event.target.value })} /></label>
-        <label>{t.mcp.env}<textarea rows={2} value={form.env} onChange={event => setForm({ ...form, env: event.target.value })} /></label>
+        <label>{t.mcp.name}<Input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required /></label>
+        <label>{t.mcp.command}<Input value={form.command} onChange={event => setForm({ ...form, command: event.target.value })} required /></label>
+        <label>{t.mcp.args}<Textarea rows={2} value={form.args} onChange={event => setForm({ ...form, args: event.target.value })} /></label>
+        <label>{t.mcp.env}<Textarea rows={2} value={form.env} onChange={event => setForm({ ...form, env: event.target.value })} /></label>
         <Button type="submit" variant="primary">{t.save}</Button>
       </form>
     </div>

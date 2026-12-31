@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useRef, useState } from "react";
 import { Download, Folder } from "lucide-react";
 import { Dropdown } from "@/components/select/select";
@@ -136,7 +137,7 @@ export function StepExportDialog({ groups, visible, initialName, close }: Props)
       <fieldset className={styles.fields} disabled={!!status}>
         <label>Tên tệp
           <span className={styles.filename}>
-            <input ref={input} value={name} maxLength={150} placeholder="Tên bản vẽ"
+            <Input ref={input} value={name} maxLength={150} placeholder="Tên bản vẽ"
               onChange={e => { setName(e.target.value); setError(""); }} />
             {!/\.ste?p$/i.test(name.trim()) && <span aria-hidden="true">.step</span>}
           </span>
@@ -164,7 +165,7 @@ export function StepExportDialog({ groups, visible, initialName, close }: Props)
             <div className={styles.groups}>
               {selected.map(group => <label key={group.file}>
                 <span title={group.partName || group.file}>{group.partName || group.file}</span>
-                <input placeholder="Tên nhóm" maxLength={80} value={labels[group.file] ?? ""}
+                <Input placeholder="Tên nhóm" maxLength={80} value={labels[group.file] ?? ""}
                   onChange={e => setLabels({ ...labels, [group.file]: e.target.value })} />
               </label>)}
             </div>

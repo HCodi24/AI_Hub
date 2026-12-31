@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Box, FlaskConical, Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
 import { z } from "zod";
@@ -392,13 +393,13 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
       <div className={styles.page} hidden={active !== null}>
         <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
           <div className={styles.address}>
-            <input aria-label={t.url} value={draft} placeholder={t.placeholder} title={draft || t.urlExamples} onChange={event => setDraft(event.target.value)} spellCheck={false} />
+            <Input aria-label={t.url} value={draft} placeholder={t.placeholder} title={draft || t.urlExamples} onChange={event => setDraft(event.target.value)} spellCheck={false} />
             <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={16} /></IconButton>
           </div>
           <div className={styles.barControls}>
             <div className={styles.zoom} role="group" aria-label={t.zoomReset}>
               <IconButton type="button" size="sm" className={styles.zoomBtn} aria-label={t.zoomOut} title={t.zoomOut} disabled={zoom <= ZOOM_STEPS[0]} onClick={() => zoomBy(-1)}><Minus size={14} /></IconButton>
-              <button type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+              <Button variant="plain" type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</Button>
               <IconButton type="button" size="sm" className={styles.zoomBtn} aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={14} /></IconButton>
             </div>
             {webTest && <IconButton type="button" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
@@ -412,8 +413,8 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
             <span title={demoFiles.dirs.map(dir => dir.path).join("\n")}>
               {t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}
             </span>
-            <button type="button" className={styles.demoBtn} disabled={removeDemo.isPending}
-              onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</button>
+            <Button variant="plain" type="button" className={styles.demoBtn} disabled={removeDemo.isPending}
+              onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</Button>
           </div>}
         </div>
         {testing && testFrame?.url && <div data-glass="preview-chrome" className={styles.server} role="status">{t.testing(testFrame.url)}</div>}

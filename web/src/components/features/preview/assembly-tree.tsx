@@ -1,3 +1,5 @@
+import { Input } from "@/components/input/input";
+import { Button } from "@/components/button/button";
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Eye, EyeOff, Folder, Move } from "lucide-react";
 import type { Project } from "@/lib/cad/mscad";
@@ -33,14 +35,14 @@ function GroupPosition({group,apply,close}:{group:Group;apply:GroupControls["app
   }}>
     <strong>Vị trí trong {group.parent??"bản vẽ"} (mm)</strong>
     {["X","Y","Z"].map((key,i)=><label key={key}>{key}
-      <input required name={key} defaultValue={group.xyz?.[i]??0} disabled={busy}/>
+      <Input required name={key} defaultValue={group.xyz?.[i]??0} disabled={busy}/>
     </label>)}
     {group.hinge && <label>Góc {group.hinge.axis} ({group.hinge.min}° … {group.hinge.max}°)
-      <input required name="angle" defaultValue={group.hinge.angle} disabled={busy}/>
+      <Input required name="angle" defaultValue={group.hinge.angle} disabled={busy}/>
     </label>}
     {error && <span role="alert">{error}</span>}
-    <div><button type="button" disabled={busy} onClick={close}>Hủy</button>
-      <button type="submit" disabled={busy}>{busy?"Đang dựng…":"Áp dụng"}</button></div>
+    <div><Button variant="plain" type="button" disabled={busy} onClick={close}>Hủy</Button>
+      <Button variant="plain" type="submit" disabled={busy}>{busy?"Đang dựng…":"Áp dụng"}</Button></div>
   </form>;
 }
 
@@ -74,17 +76,17 @@ export function SinglePartRow({ part, file, label, chosen, visible, toggle, sele
         <ChevronRight size={13} aria-hidden="true"/>
       </summary>
       {expanded && outline(part.partId)}
-    </details> : <button type="button" className={styles.singleFile} data-index={part.index} data-hidden={show}
+    </details> : <Button variant="plain" type="button" className={styles.singleFile} data-index={part.index} data-hidden={show}
       title={[file, part.branch, part.name].filter(Boolean).join(" › ")}
       aria-haspopup="menu" onContextMenu={menu} aria-pressed={chosen === part} onClick={() => select(part)}>
       <CadFileIcon kind="step" size={file ? 20 : 16} aria-hidden="true" />
       <span>{label}</span>
       {part.color && <i className={styles.partColor} style={{ background: part.color }} aria-hidden="true" />}
-    </button>}
-    <button type="button" className={styles.groupToggle} title={action} aria-label={action}
+    </Button>}
+    <Button variant="plain" type="button" className={styles.groupToggle} title={action} aria-label={action}
       onClick={() => toggle([part], show)}>
       {show ? <EyeOff size={15} /> : <Eye size={15} />}
-    </button>
+    </Button>
   </div>;
 }
 
@@ -119,16 +121,16 @@ export function AssemblyTree({ parts, matches, project, groupControls, ...row }:
             {group && groupControls && selected && <GroupPosition group={group} apply={groupControls.apply} close={()=>setActive(undefined)}/>}
             {render(child)}
           </details>
-          {group && <button type="button" className={styles.moveGroup} title={"Di chuyển cụm "+group.id}
+          {group && <Button variant="plain" type="button" className={styles.moveGroup} title={"Di chuyển cụm "+group.id}
             aria-label={"Di chuyển cụm "+group.id} aria-pressed={selected} onClick={event=>{
               const details=event.currentTarget.previousElementSibling;
               if(details instanceof HTMLDetailsElement)details.open=true;
               setActive(selected?undefined:child.id);
-            }}><Move size={14}/></button>}
-          <button type="button" className={styles.groupToggle} title={action} aria-label={action}
+            }}><Move size={14}/></Button>}
+          <Button variant="plain" type="button" className={styles.groupToggle} title={action} aria-label={action}
             onClick={() => toggle(child.all, show)}>
             {show ? <EyeOff size={14} /> : <Eye size={14} />}
-          </button>
+          </Button>
         </div>;
       })}
       {node.leaves.filter(part => matching.has(part)).map(part => (

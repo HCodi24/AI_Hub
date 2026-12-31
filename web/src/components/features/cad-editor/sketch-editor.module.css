@@ -1,5 +1,7 @@
 .editor { display:flex; flex:1; flex-direction:column; min-height:0; overflow:auto; color:var(--text); background:var(--bg); }
-.editor svg { flex:1; min-height:160px; width:100%; cursor:crosshair; touch-action:none; overscroll-behavior:contain; }
+.editor > svg { flex:1; min-height:160px; width:100%; cursor:crosshair; touch-action:none; overscroll-behavior:contain; }
+.editor > .bar:first-child { margin:8px; border:1px solid var(--border); border-radius:18px; background:var(--surface); box-shadow:var(--shadow-edge); }
+.editor > .bar:first-child button { flex:none; white-space:nowrap; border-radius:999px; }
 .bar,.status { display:flex; gap:5px; flex-wrap:wrap; align-items:center; padding:7px 10px; border-block:1px solid var(--border); font-size:13px; }
 .bar:empty {display:none}
 .editor[aria-busy=true] { pointer-events:none; }

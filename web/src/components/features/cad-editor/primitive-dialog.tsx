@@ -1,3 +1,5 @@
+import { Input } from "@/components/input/input";
+import { DialogSurface } from "@/components/surface/surface";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { partSchema, type Part } from "@/lib/cad/mscad";
 import { Button } from "@/components/button/button";
@@ -39,29 +41,29 @@ export function PrimitiveDialog({ close, part, savePart }: {
 
   function dimension(name: string, label: string, value: number) {
     return <label key={name}>{label}
-      <input type="number" name={name} required min="0.001" max="1000000" step="any"
+      <Input type="number" name={name} required min="0.001" max="1000000" step="any"
         defaultValue={part?.shape && name in part.shape ? Number(Reflect.get(part.shape, name)) : value} />
       <span>mm</span>
     </label>;
   }
-  return <dialog ref={dialog} className={styles.dialog} aria-label={part ? "Sửa chi tiết" : "Tạo khối 3D"}
+  return <DialogSurface ref={dialog} className={styles.dialog} aria-label={part ? "Sửa chi tiết" : "Tạo khối 3D"}
     onCancel={event => { event.preventDefault(); close(); }}>
     <form onSubmit={submit}>
       <h2>{part ? "Sửa chi tiết" : "Tạo khối 3D"}</h2>
       <fieldset>
         <div>{(Object.keys(kinds) as Kind[]).map(k =>
-          <button key={k} type="button" aria-pressed={k === kind}
-            onClick={() => { setKind(k); setError(""); }}>{kinds[k]}</button>)}</div>
+          <Button variant="plain" key={k} type="button" aria-pressed={k === kind}
+            onClick={() => { setKind(k); setError(""); }}>{kinds[k]}</Button>)}</div>
         {kind === "box" ? <>{dimension("length", "Dài", 100)}{dimension("width", "Rộng", 50)}</> :
           dimension("radius", "Bán kính", 25)}
         {kind !== "sphere" && dimension("height", "Cao", 20)}
         <>
-          <label>Tên<input required name="name" maxLength={80} defaultValue={part?.name ?? "Chi tiết"} /></label>
-          <label>Thư mục<input name="folder" maxLength={80} defaultValue={part?.folder} /></label>
-          <label>Màu<input type="color" name="color" defaultValue={part?.color ?? "#6591c4"} /></label>
+          <label>Tên<Input required name="name" maxLength={80} defaultValue={part?.name ?? "Chi tiết"} /></label>
+          <label>Thư mục<Input name="folder" maxLength={80} defaultValue={part?.folder} /></label>
+          <label>Màu<Input type="color" name="color" defaultValue={part?.color ?? "#6591c4"} /></label>
           {["X","Y","Z"].map((axis,i) => <label key={axis}>{axis}
-            <input name={axis} type="number" min={-1e7} max={1e7} required step="any" defaultValue={part?.xyz[i] ?? 0} />mm</label>)}
-          <label>Xoay Z<input name="yaw" required type="number" step="any" defaultValue={(part?.yaw ?? 0)*180/Math.PI} />°</label>
+            <Input name={axis} type="number" min={-1e7} max={1e7} required step="any" defaultValue={part?.xyz[i] ?? 0} />mm</label>)}
+          <label>Xoay Z<Input name="yaw" required type="number" step="any" defaultValue={(part?.yaw ?? 0)*180/Math.PI} />°</label>
         </>
       </fieldset>
       <p>Tọa độ đặt khối theo hệ XYZ của dự án.</p>
@@ -71,5 +73,5 @@ export function PrimitiveDialog({ close, part, savePart }: {
         <Button type="submit">{part ? "Áp dụng" : "Tạo khối"}</Button>
       </footer>
     </form>
-  </dialog>;
+  </DialogSurface>;
 }

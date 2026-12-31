@@ -1,3 +1,5 @@
+import { DialogSurface } from "@/components/surface/surface";
+import { Button } from "@/components/button/button";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, X } from "lucide-react";
 import { markdownHtml } from "@/lib/markdown";
@@ -217,7 +219,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
   const committedWidth = baseSize ? baseSize.w * committedScale : undefined;
   const committedHeight = baseSize ? baseSize.h * committedScale : undefined;
 
-  return <dialog
+  return <DialogSurface
     ref={ref}
     className={styles.dialog}
     aria-label={title}
@@ -234,7 +236,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
           {multiple && <span className={styles.counter}>{safeIndex + 1} / {items.length}</span>}
         </div>
         <div className={styles.actions}>
-          {zoomed && <button
+          {zoomed && <Button variant="plain"
             type="button"
             className={styles.zoomBadge}
             aria-label={t.resetZoom}
@@ -242,7 +244,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
             onClick={resetView}
           >
             {Math.round(view.scale * 100)}%
-          </button>}
+          </Button>}
           {item.kind === "image" && item.externalUrl && <a
             className={styles.iconBtn}
             href={item.externalUrl}
@@ -253,7 +255,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
           >
             <ExternalLink size={18} aria-hidden="true" />
           </a>}
-          <button
+          <Button variant="plain"
             type="button"
             className={styles.iconBtn}
             aria-label={t.close}
@@ -261,7 +263,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
             onClick={onClose}
           >
             <X size={20} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
       </header>
       <div
@@ -275,7 +277,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
           if (event.target === event.currentTarget) onClose();
         }}
       >
-        {multiple && <button
+        {multiple && <Button variant="plain"
           type="button"
           className={`${styles.navBtn} ${styles.prevBtn}`}
           aria-label={t.previous}
@@ -283,7 +285,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
           onClick={() => step(-1)}
         >
           <ChevronLeft size={22} aria-hidden="true" />
-        </button>}
+        </Button>}
         <div
           ref={mediaRef}
           className={styles.media}
@@ -317,7 +319,7 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
               }}
             />}
         </div>
-        {multiple && <button
+        {multiple && <Button variant="plain"
           type="button"
           className={`${styles.navBtn} ${styles.nextBtn}`}
           aria-label={t.next}
@@ -325,8 +327,8 @@ export function ImageLightbox({ items, initialIndex, onClose }: { items: Lightbo
           onClick={() => step(1)}
         >
           <ChevronRight size={22} aria-hidden="true" />
-        </button>}
+        </Button>}
       </div>
     </div>
-  </dialog>;
+  </DialogSurface>;
 }

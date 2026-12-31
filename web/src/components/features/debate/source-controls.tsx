@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useId } from "react";
 import { z } from "zod";
 import { Dropdown } from "@/components/select/select";
@@ -35,12 +36,12 @@ export function SourceControls({ providers, mutisRoles, value, change, disabled,
         {currentModel && !models?.includes(currentModel) && <option value={currentModel}>{shortModelName(currentModel)}</option>}
         {models?.map(model => <option key={model} value={model}>{shortModelName(model)}</option>)}
       </Dropdown></label>
-      <label>{t.customModel}<input key={`${value.assignee}:${value.model}`} defaultValue={hasShortLabel ? "" : currentModel} disabled={disabled} placeholder={t.customModelPlaceholder} onBlur={event => {
+      <label>{t.customModel}<Input key={`${value.assignee}:${value.model}`} defaultValue={hasShortLabel ? "" : currentModel} disabled={disabled} placeholder={t.customModelPlaceholder} onBlur={event => {
         const next = event.target.value;
         if (next === currentModel || (!next && hasShortLabel)) return;
         change({ ...value, model: next });
       }} /></label>
-    </> : <label>{t.model}<input list={modelsId} key={`${value.assignee}:${value.model}`} defaultValue={currentModel} disabled={disabled} onBlur={event => { if (event.target.value !== value.model) change({ ...value, model: event.target.value }); }} /><datalist id={modelsId}>{models?.map(model => <option key={model} value={model} label={shortModelName(model)}>{shortModelName(model)}</option>)}</datalist></label>}
+    </> : <label>{t.model}<Input list={modelsId} key={`${value.assignee}:${value.model}`} defaultValue={currentModel} disabled={disabled} onBlur={event => { if (event.target.value !== value.model) change({ ...value, model: event.target.value }); }} /><datalist id={modelsId}>{models?.map(model => <option key={model} value={model} label={shortModelName(model)}>{shortModelName(model)}</option>)}</datalist></label>}
     <label>{t.effort}<Dropdown value={effortFor(value.model || "", value.effort, provider?.kind)} disabled={disabled} onChange={event => change({ ...value, effort: EffortSchema.parse(event.target.value) })}>{effortsFor(value.model || "", provider?.kind).map(e => <option key={e} value={e}>{chatText[e]}</option>)}</Dropdown></label>
     {showPermission && <label>{t.permission}<Dropdown value={value.permission || "write"} disabled={disabled} onChange={event => change({ ...value, permission: PermissionSchema.parse(event.target.value) })}>{PERMISSIONS.map(e => <option key={e} value={e} disabled={e === "full" && !provider?.kind.endsWith("_cli")}>{chatText[e]}</option>)}</Dropdown></label>}
     {showPermission && provider && !provider.kind.endsWith("_cli") && <small>{t.noCommands}</small>}

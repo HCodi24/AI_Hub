@@ -24,12 +24,12 @@ export function DebateActions({ debate }: { debate: Debate }) {
     {open && <div role="group" aria-label={t.executeWith}>
       <SourceControls providers={config.data?.providers || []} value={{ assignee: settings.provider_id, model: settings.model, effort: settings.effort, permission: settings.permission }}
         change={value => configure({ provider_id: value.assignee, model: value.model || "", effort: value.effort, permission: value.permission || "write" })} />
-      <button disabled={blocked || !config.data?.providers.some(p => p.id === settings.provider_id)} onClick={() => void act(async () => {
+      <Button variant="plain" disabled={blocked || !config.data?.providers.some(p => p.id === settings.provider_id)} onClick={() => void act(async () => {
         const full = await debatesApi.get(debate.id);
         const provider = config.data?.providers.find(item => item.id === settings.provider_id);
         configure({ folder: full.folder, dev_chat: false, file_tools: provider?.agent_capable ? settings.permission === "read" ? "read" : "write" : "none" });
         setOpen(false);
         await send(`${t.directInstruction}\n\n${full.plan_request}`, true);
-      })}>{t.execute}</button></div>}
+      })}>{t.execute}</Button></div>}
   </footer>;
 }

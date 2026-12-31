@@ -1,3 +1,5 @@
+import { Input } from "@/components/input/input";
+import { Button } from "@/components/button/button";
 import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { remap, solve, type Diagnostics } from "@/lib/cad/constraints";
 import { ConstraintBar } from "./sketch-constraints";
@@ -18,7 +20,7 @@ function fit(sketch:Sketch) {
   return {x:(left+right)/2,y:(bottom+top)/2,w:Math.max(1,(right-left)*1.3,(top-bottom)*2)};
 }
 function Field({label,value,set}: {label:string; value:number; set:(x:number)=>void}) {
-  return <label>{label}<input key={value} type="number" step="any" defaultValue={round(value)}
+  return <label>{label}<Input key={value} type="number" step="any" defaultValue={round(value)}
     onKeyDown={e=>{ if(e.key==="Enter") e.currentTarget.blur(); }}
     onBlur={e=>{
       const n=e.currentTarget.valueAsNumber;
@@ -26,7 +28,7 @@ function Field({label,value,set}: {label:string; value:number; set:(x:number)=>v
       if(Number.isFinite(n) && n!==round(value)) set(n);
     }}/></label>;
 }
-export function SketchEditor({sketch,save,exit}: {sketch:Sketch;save:(s:Sketch)=>void;exit:()=>void}) {
+export function SketchEditor({sketch,save,exit,actions}: {sketch:Sketch;save:(s:Sketch)=>void;exit:()=>void;actions?:React.ReactNode}) {
   const {strokes}=sketch;
   const pattern=useId();
   const [view,zoom]=useState(()=>fit(sketch));
@@ -131,12 +133,13 @@ export function SketchEditor({sketch,save,exit}: {sketch:Sketch;save:(s:Sketch)=
     if(e.key==="Delete" && current) update(strokes.filter((_,i)=>i!==selected),-1);
   }}>
     <div className={styles.bar}>
+      {actions}
       <strong>{sketch.name} · {sketch.plane.label}</strong>
-      {(Object.keys(tools) as Tool[]).map(k=><button key={k} aria-pressed={k===tool} onClick={()=>setTool(k)}>{tools[k]}</button>)}
-      <button aria-pressed={construction} onClick={()=>toggleAux(!construction)}>Nét phụ</button>
-      <button aria-pressed={snap} onClick={()=>toggleSnap(!snap)}>Bắt điểm</button>
-      <button onClick={()=>zoom(fit(sketch))}>Vừa khung</button>
-      <button className={styles.done} onClick={exit}>Xong</button>
+      {(Object.keys(tools) as Tool[]).map(k=><Button variant="plain" key={k} aria-pressed={k===tool} onClick={()=>setTool(k)}>{tools[k]}</Button>)}
+      <Button variant="plain" aria-pressed={construction} onClick={()=>toggleAux(!construction)}>Nét phụ</Button>
+      <Button variant="plain" aria-pressed={snap} onClick={()=>toggleSnap(!snap)}>Bắt điểm</Button>
+      <Button variant="plain" onClick={()=>zoom(fit(sketch))}>Vừa khung</Button>
+      <Button variant="plain" className={styles.done} onClick={exit}>Xong</Button>
     </div>
     <svg tabIndex={0} aria-label="Mặt phẳng vẽ" viewBox={[view.x-view.w/2,-view.y-view.w/3,view.w,view.w*2/3].join(" ")}
       onContextMenu={e=>e.preventDefault()}
@@ -195,12 +198,12 @@ export function SketchEditor({sketch,save,exit}: {sketch:Sketch;save:(s:Sketch)=
         {editable.kind==="slot" && <Field label="Rộng" value={editable.width} set={width=>replace({width})}/>}
         {editable.kind==="polygon" && <Field label="Cạnh" value={editable.sides} set={sides=>replace({sides})}/>}
         {editable.kind==="arc" && <Field label="Góc quét °" value={editable.sweep} set={sweep=>replace({sweep})}/>}
-        <button onClick={()=>replace({construction:!editable.construction})}>{editable.construction?"Thành nét chính":"Thành nét phụ"}</button>
-        <button onClick={()=>duplicate(mirror(editable,0))}>Đối xứng X</button>
-        <button onClick={()=>duplicate(mirror(editable,1))}>Đối xứng Y</button>
+        <Button variant="plain" onClick={()=>replace({construction:!editable.construction})}>{editable.construction?"Thành nét chính":"Thành nét phụ"}</Button>
+        <Button variant="plain" onClick={()=>duplicate(mirror(editable,0))}>Đối xứng X</Button>
+        <Button variant="plain" onClick={()=>duplicate(mirror(editable,1))}>Đối xứng Y</Button>
         <Field label="Cách" value={delta} set={setDelta}/>
-        <button onClick={()=>duplicate(offset(editable,delta))}>Offset</button>
-        <button onClick={()=>update(strokes.filter((_,i)=>i!==selected),-1)}>Xóa nét</button>
+        <Button variant="plain" onClick={()=>duplicate(offset(editable,delta))}>Offset</Button>
+        <Button variant="plain" onClick={()=>update(strokes.filter((_,i)=>i!==selected),-1)}>Xóa nét</Button>
       </>}
     </div>
     <div className={styles.status}>

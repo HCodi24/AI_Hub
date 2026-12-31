@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { configApi } from "@/apis/config.api";
@@ -76,7 +77,7 @@ export function ColorModeCards() {
   return <div className={styles.grid} role="radiogroup" aria-label={t.appearance.colorMode}>
     {MODES.map(item => {
       const active = mode === item.id;
-      return <button
+      return <Button variant="plain"
         key={item.id}
         type="button"
         role="radio"
@@ -94,7 +95,7 @@ export function ColorModeCards() {
           </span> : <MiniWindow tone={item.id} />}
         </span>
         <span className={styles.label}>{item.label}</span>
-      </button>;
+      </Button>;
     })}
   </div>;
 }

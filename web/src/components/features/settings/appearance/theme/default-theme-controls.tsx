@@ -1,5 +1,8 @@
+import { Input, Textarea } from "@/components/input/input";
+import { Button } from "@/components/button/button";
+import { Dropdown } from "@/components/select/select";
 import { useEffect, useId, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, Download, RotateCcw } from "lucide-react";
+import { Check, ChevronRight, Copy, Download, RotateCcw } from "lucide-react";
 import { notify } from "@/components/toast/toast";
 import { settingsText as t } from "@/text/settings";
 import {
@@ -57,7 +60,7 @@ function ColorHexPill({
   return <div className={styles.colorPill}>
     <label className={styles.swatchWrap} title={label}>
       <span className={styles.swatchDot} style={{ background: value }} aria-hidden="true" />
-      <input
+      <Input
         type="color"
         className={styles.nativeColor}
         aria-label={label}
@@ -68,7 +71,7 @@ function ColorHexPill({
         }}
       />
     </label>
-    <input
+    <Input
       id={id}
       type="text"
       className={styles.hexInput}
@@ -170,7 +173,7 @@ export function DefaultThemeControls() {
         <p className={styles.desc}>{a.presetDesc}</p>
       </div>
       <div className={styles.presetActions}>
-        <button
+        <Button variant="plain"
           type="button"
           className={styles.iconAction}
           aria-label={a.importTheme}
@@ -179,8 +182,8 @@ export function DefaultThemeControls() {
           onClick={() => setImportOpen(current => !current)}
         >
           <Download size={16} aria-hidden="true" />
-        </button>
-        <button
+        </Button>
+        <Button variant="plain"
           type="button"
           className={styles.iconAction}
           aria-label={a.copyTheme}
@@ -188,10 +191,10 @@ export function DefaultThemeControls() {
           onClick={() => void copyTheme()}
         >
           {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-        </button>
+        </Button>
         <div className={styles.selectPill}>
           <span className={styles.aaBadge} aria-hidden="true">Aa</span>
-          <select
+          <Dropdown
             id={presetId}
             className={styles.select}
             value={config.preset}
@@ -201,13 +204,12 @@ export function DefaultThemeControls() {
             }}
           >
             {THEME_PRESETS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-          <ChevronDown size={14} className={styles.chevron} aria-hidden="true" />
+          </Dropdown>
         </div>
       </div>
     </li>
     {importOpen && <li className={styles.importRow}>
-      <textarea
+      <Textarea
         className={styles.importInput}
         rows={3}
         value={importDraft}
@@ -216,8 +218,8 @@ export function DefaultThemeControls() {
         onChange={event => setImportDraft(event.target.value)}
       />
       <div className={styles.importButtons}>
-        <button type="button" className={styles.smallBtn} onClick={() => { setImportOpen(false); setImportDraft(""); }}>{t.cancel}</button>
-        <button type="button" className={styles.primarySmallBtn} onClick={applyImport}>{a.applyTheme}</button>
+        <Button variant="plain" type="button" className={styles.smallBtn} onClick={() => { setImportOpen(false); setImportDraft(""); }}>{t.cancel}</Button>
+        <Button variant="plain" type="button" className={styles.primarySmallBtn} onClick={applyImport}>{a.applyTheme}</Button>
       </div>
     </li>}
     <li className={styles.row}>
@@ -268,19 +270,18 @@ export function DefaultThemeControls() {
         <p className={styles.desc}>{a.fontDesc}</p>
       </div>
       <div className={styles.selectPill}>
-        <select
+        <Dropdown
           id={fontId}
           className={styles.select}
           value={config.font}
           onChange={event => update({ ...config, font: event.target.value })}
         >
           {UI_FONT_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-        <ChevronDown size={14} className={styles.chevron} aria-hidden="true" />
+        </Dropdown>
       </div>
     </li>
     <li className={styles.advancedItem}>
-      <button
+      <Button variant="plain"
         type="button"
         className={styles.advancedToggle}
         aria-expanded={advancedOpen}
@@ -288,7 +289,7 @@ export function DefaultThemeControls() {
       >
         <span>{a.advanced}</span>
         <ChevronRight size={15} className={styles.advancedArrow} data-open={advancedOpen || undefined} aria-hidden="true" />
-      </button>
+      </Button>
       {advancedOpen && <div className={styles.advancedPanel}>
         <div className={styles.subRow}>
           <div className={styles.meta}>
@@ -296,15 +297,14 @@ export function DefaultThemeControls() {
             <p className={styles.desc}>{a.fontSizeDesc}</p>
           </div>
           <div className={styles.selectPill}>
-            <select
+            <Dropdown
               id={sizeId}
               className={styles.select}
               value={config.fontSize}
               onChange={event => update({ ...config, fontSize: event.target.value as DefaultThemeConfig["fontSize"] })}
             >
               {FONT_SIZE_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-            <ChevronDown size={14} className={styles.chevron} aria-hidden="true" />
+            </Dropdown>
           </div>
         </div>
         <div className={styles.subRow}>
@@ -313,15 +313,14 @@ export function DefaultThemeControls() {
             <p className={styles.desc}>{a.codeFontDesc}</p>
           </div>
           <div className={styles.selectPill}>
-            <select
+            <Dropdown
               id={codeFontId}
               className={styles.select}
               value={config.codeFont}
               onChange={event => update({ ...config, codeFont: event.target.value })}
             >
               {CODE_FONT_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-            <ChevronDown size={14} className={styles.chevron} aria-hidden="true" />
+            </Dropdown>
           </div>
         </div>
         <div className={styles.subRow}>
@@ -329,7 +328,7 @@ export function DefaultThemeControls() {
             <span className={styles.title}>{a.resetTheme}</span>
             <p className={styles.desc}>{a.resetThemeDesc}</p>
           </div>
-          <button
+          <Button variant="plain"
             type="button"
             className={styles.resetBtn}
             onClick={() => {
@@ -339,7 +338,7 @@ export function DefaultThemeControls() {
           >
             <RotateCcw size={14} aria-hidden="true" />
             <span>{a.resetThemeButton}</span>
-          </button>
+          </Button>
         </div>
       </div>}
     </li>

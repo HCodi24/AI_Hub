@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import type { RefObject } from "react";
 import { Check, Hand, ShieldCheck, ShieldAlert, AlertTriangle } from "lucide-react";
 import { PERMISSIONS } from "@/constants/chat";
@@ -39,7 +40,7 @@ export function PermissionMenu({ value, disabled, cli, menuRef, onOpen, onPick, 
         </>}
       {PERMISSIONS.map(permission => {
         const OptionIcon = ICONS[permission];
-        return <button key={permission} type="button" aria-pressed={value === permission} data-full={permission === "full"}
+        return <Button variant="plain" key={permission} type="button" aria-pressed={value === permission} data-full={permission === "full"}
           data-permission={permission}
           disabled={disabled || Boolean(limit?.chatOnly) || (permission === "full" && !cli)} onClick={() => {
             onPick(permission);
@@ -48,7 +49,7 @@ export function PermissionMenu({ value, disabled, cli, menuRef, onOpen, onPick, 
           <OptionIcon size={16} aria-hidden="true" />
           <span><strong>{chatText[permission]}</strong><small>{chatText.permissionDescriptions[permission]}</small></span>
           {value === permission && <Check size={16} aria-hidden="true" />}
-        </button>;
+        </Button>;
       })}
     </div>
   </details>;

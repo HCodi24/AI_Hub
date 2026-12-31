@@ -6,7 +6,7 @@
 .picker { position: relative; }
 .trigger { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 0 var(--space-3); border-radius: 10px; font-size: var(--font-14); }
 .trigger span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu { position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: 280px; padding: 4px; text-align: left; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
+.menu { position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: 280px; padding: 4px; text-align: left; border: 1px solid var(--border); border-radius: var(--menu-radius); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
 .menu button { text-align: left; display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 38px; padding: 0 var(--space-3); border: 0; border-radius: 8px; background: transparent; font-size: var(--font-14); }
 .menu button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu button:hover { background: var(--color-muted); }

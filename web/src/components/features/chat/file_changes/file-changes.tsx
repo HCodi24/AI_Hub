@@ -1,3 +1,4 @@
+import { Card } from "@/components/surface/surface";
 import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ChevronRight, Undo2 } from "lucide-react";
 import { Button } from "@/components/button/button";
@@ -96,12 +97,12 @@ export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntr
       </div>
     </Dialog>}
     {files.length > 0
-      ? <div className={styles.card}>
-        <button type="button" className={styles.cardHeader} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
+      ? <Card className={styles.card}>
+        <Button variant="plain" type="button" className={styles.cardHeader} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
           <span className={styles.cardTitle}>{chatText.edited(files.length)}</span>
           <SummaryCounts {...totals} className={styles.cardTotals} />
           <ChevronRight size={16} aria-hidden="true" className={styles.chevron} />
-        </button>
+        </Button>
         <ul className={styles.fileList}>
           {fileGroups.map(([folder, group]) => <li key={folder} className={styles.group}>
             <div className={styles.groupFolder} title={folder}>
@@ -109,23 +110,23 @@ export function FileChanges({ files: recorded, diff, onUndo }: { files: FileEntr
             </div>
             <ul className={styles.fileList}>
               {group.map(({ file, name }, index) => <li key={`${index}:${file.path}`} className={styles.fileItem}>
-                <button type="button" className={styles.fileRow} aria-haspopup="dialog" aria-expanded={open} title={file.path} onClick={event => openFrom(event, file.path)}>
+                <Button variant="plain" type="button" className={styles.fileRow} aria-haspopup="dialog" aria-expanded={open} title={file.path} onClick={event => openFrom(event, file.path)}>
                   <StatusMarker status={file.status} />
                   <span className={styles.fileRowPath}>
                     <span className={styles.fileRowName}>{name}</span>
                   </span>
                   <SummaryCounts added={file.added} removed={file.removed} className={styles.fileRowCounts} />
-                </button>
+                </Button>
               </li>)}
             </ul>
           </li>)}
         </ul>
-      </div>
-      : diff.trim() !== "" && <button type="button" className={styles.summary} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
+      </Card>
+      : diff.trim() !== "" && <Button variant="plain" type="button" className={styles.summary} aria-haspopup="dialog" aria-expanded={open} title={chatText.openChanges} onClick={openFrom}>
         <span className={styles.summaryLabel}>{chatText.diff}</span>
         <SummaryCounts {...totals} className={styles.cardTotals} />
         <ChevronRight size={16} aria-hidden="true" className={styles.chevron} />
-      </button>}
+      </Button>}
     {panel && <DiffPanel files={files} diff={diff} sections={sections} onClose={close} returnFocus={panel.origin} targetPath={panel.path} />}
   </>;
 }

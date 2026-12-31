@@ -1,3 +1,5 @@
+import { Card } from "@/components/surface/surface";
+import { Input } from "@/components/input/input";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktopApi } from "@/apis/desktop.api";
@@ -174,14 +176,14 @@ export function DesktopGrantCard({
 
   if (parsed.kind === "invalid") {
     return (
-      <div ref={rootRef} data-glass="card" className={styles.card} role="region" aria-label={desktopText.title}>
+      <Card ref={rootRef} data-glass="card" className={styles.card} role="region" aria-label={desktopText.title}>
         <header className={styles.header}>
           <p className={styles.title}>{desktopText.title}</p>
         </header>
         <p className={`${styles.statusLine} ${styles.statusError}`} role="alert">
           {desktopText.states.error(chatText.invalidData)}
         </p>
-      </div>
+      </Card>
     );
   }
 
@@ -357,7 +359,7 @@ export function DesktopGrantCard({
           : styles.statusLine;
 
   return (
-    <div
+    <Card
       ref={rootRef}
       data-glass="card"
       className={styles.card}
@@ -377,7 +379,7 @@ export function DesktopGrantCard({
         <legend>{desktopText.scopeLabel}</legend>
         {hasApps && (
           <label className={styles.option} data-selected={choice === "apps"}>
-            <input
+            <Input
               type="radio"
               name={`${formId}-scope`}
               checked={choice === "apps"}
@@ -390,7 +392,7 @@ export function DesktopGrantCard({
           className={`${styles.option} ${styles.optionWarning}`}
           data-selected={choice === "desktop"}
         >
-          <input
+          <Input
             type="radio"
             name={`${formId}-scope`}
             checked={choice === "desktop"}
@@ -437,6 +439,6 @@ export function DesktopGrantCard({
           </Button>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

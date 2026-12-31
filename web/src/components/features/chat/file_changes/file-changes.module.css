@@ -4,7 +4,7 @@
 .added { color: var(--green); }
 .removed { color: var(--danger); }
 .chevron { flex-shrink: 0; }
-.card { display: flex; flex-direction: column; max-width: 100%; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); overflow: hidden; box-shadow: var(--shadow-edge); }
+.card { display: flex; flex-direction: column; max-width: 100%; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--surface); overflow: hidden; box-shadow: var(--shadow-edge); }
 .cardHeader { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 8px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--font-small); text-align: left; cursor: pointer; }
 .cardHeader:hover { background: var(--color-muted); }
 .cardTitle { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }

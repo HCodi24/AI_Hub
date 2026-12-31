@@ -34,9 +34,9 @@ function Node({ path, entry, depth }: { path: string; entry: Entry; depth: numbe
         : /\.docx?$/i.test(entry.name)
           ? <WordIcon size={16} style={{ color: "#2563eb" }} aria-hidden="true" />
           : <File size={16} aria-hidden="true" />;
-    return <button type="button" className={styles.row} style={pad} title={entry.name} onClick={() => previewStoreFor(useChatStore.getState().id).getState().openFile({ path: full, name: entry.name })}>
+    return <Button variant="plain" type="button" className={styles.row} style={pad} title={entry.name} onClick={() => previewStoreFor(useChatStore.getState().id).getState().openFile({ path: full, name: entry.name })}>
       <span className={styles.spacer} />{icon}<span className={styles.name}>{entry.name}</span>
-    </button>;
+    </Button>;
   }
   async function toggle() {
     if (loading) return;
@@ -49,8 +49,8 @@ function Node({ path, entry, depth }: { path: string; entry: Entry; depth: numbe
     finally { setLoading(false); }
   }
   return <div>
-    <button className={styles.row} style={pad} title={entry.name} aria-expanded={open} onClick={() => void toggle()}>
-      {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}<Folder size={16} aria-hidden="true" /><span className={styles.name}>{entry.name}</span></button>
+    <Button variant="plain" className={styles.row} style={pad} title={entry.name} aria-expanded={open} onClick={() => void toggle()}>
+      {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}<Folder size={16} aria-hidden="true" /><span className={styles.name}>{entry.name}</span></Button>
     {open && <div style={{ paddingLeft: (depth + 1) * 16 }}>
       {loading && <span role="status">{chatText.loading}</span>}
       {error && <div role="alert">{error} <Button size="sm" onClick={() => void toggle()}>{chatText.retry}</Button></div>}

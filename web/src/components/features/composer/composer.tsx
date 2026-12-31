@@ -1,3 +1,6 @@
+import { Button } from "@/components/button/button";
+import { Textarea } from "@/components/input/input";
+import { Toolbar } from "@/components/surface/surface";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { z } from "zod";
 import { X, FileEdit, MousePointerClick, Folder, MessageSquare, Minus } from "lucide-react";
@@ -432,13 +435,13 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     <label className="sr-only" htmlFor="chat-input">{chatText.placeholder}</label>
     {queue.length > 0 && <div className={styles.queue} aria-label={t.queued}>{queue.map((item, index) => <span key={`${index}-${item.text}`}>
       <span title={item.text}>{item.text}</span>
-      <button type="button" aria-label={`${t.removeQueued}: ${item.text}`} onClick={() => unqueue(index)}><X size={12} aria-hidden="true" /></button></span>)}</div>}
+      <Button variant="plain" type="button" aria-label={`${t.removeQueued}: ${item.text}`} onClick={() => unqueue(index)}><X size={12} aria-hidden="true" /></Button></span>)}</div>}
     {recalled.length > 0 && <div className={styles.recalled} aria-label={t.recalled}>{recalled.map((item, index) => <span key={item.label}>
       <FileEdit size={14} aria-hidden="true" /><span title={item.label}>{item.label}</span>
-      <button type="button" aria-label={`${t.removeMemory}: ${item.label}`} onClick={() => setRecalled(current => current.filter((_, i) => i !== index))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
+      <Button variant="plain" type="button" aria-label={`${t.removeMemory}: ${item.label}`} onClick={() => setRecalled(current => current.filter((_, i) => i !== index))}><X size={12} aria-hidden="true" /></Button></span>)}</div>}
     {webPreviewSelections.length > 0 && <div className={styles.recalled} aria-label={previewText.selectedElements}>{webPreviewSelections.map(item => <span key={item.id}>
       <MousePointerClick size={14} aria-hidden="true" /><span className={styles.previewSelector} title={item.label}>{item.label.split(" > ").pop()}</span>
-      <button type="button" aria-label={`${previewText.removeElement}: ${item.label}`} onClick={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}><X size={12} aria-hidden="true" /></button></span>)}</div>}
+      <Button variant="plain" type="button" aria-label={`${previewText.removeElement}: ${item.label}`} onClick={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}><X size={12} aria-hidden="true" /></Button></span>)}</div>}
     {(attachments.length > 0 || cadSelection || cadPreviewSelections.length > 0) && <div className={styles.tray} aria-label={chatText.attachedFiles}>
       {cadSelection && <AttachmentCard
         name={cadSelection.label}
@@ -480,16 +483,16 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "text" ? undefined : file.kind} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
       : file.kind === "svg"
       ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
-        <button type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open("SVG")} onClick={() => setPreviewId(file.id)}>
+        <Button variant="plain" type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open("SVG")} onClick={() => setPreviewId(file.id)}>
           <span className={styles.svgArt} dangerouslySetInnerHTML={{ __html: markdownHtml(file.content) }} />
-        </button>
-        <button type="button" className={styles.removeAttachment} disabled={uploading} aria-label={chatText.removeFile + ": SVG"} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></button>
+        </Button>
+        <Button variant="plain" type="button" className={styles.removeAttachment} disabled={uploading} aria-label={chatText.removeFile + ": SVG"} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></Button>
       </span>
       : <span key={file.id} className={styles.imagePreview} title={file.name} data-companion-dodge-only="true">
-        <button type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(file.name || chatText.attachments)} onClick={() => setPreviewId(file.id)}>
+        <Button variant="plain" type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(file.name || chatText.attachments)} onClick={() => setPreviewId(file.id)}>
           <img src={file.url} alt={file.name || chatText.attachments} />
-        </button>
-        <button type="button" className={styles.removeAttachment} disabled={uploading} aria-label={`${chatText.removeFile}: ${file.name}`} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></button>
+        </Button>
+        <Button variant="plain" type="button" className={styles.removeAttachment} disabled={uploading} aria-label={`${chatText.removeFile}: ${file.name}`} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></Button>
       </span>)}</div>}
     {menuOpen && <SkillSuggestions id={skillListId} names={suggestions} activeIndex={activeIndex} onSelect={selectSkill} />}
     <div data-glass="composer-box" className={styles.box}>
@@ -513,7 +516,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
           : <span key={index}>{part.text}</span>)}
         {value.endsWith("\n") && "\u200b"}
       </div>
-      <textarea id="chat-input" ref={input} value={value} rows={1} spellCheck={false}
+      <Textarea id="chat-input" ref={input} value={value} rows={1} spellCheck={false}
       placeholder={chatText.placeholder}
       aria-autocomplete="list" aria-controls={menuOpen ? skillListId : undefined}
       aria-activedescendant={menuOpen ? `${skillListId}-${activeIndex}` : undefined}
@@ -592,7 +595,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         onStop={() => void stop()}
       />
     </div>
-    <div data-glass="toolbar" className={styles.toolbar}>
+    <Toolbar data-glass="toolbar" className={styles.toolbar}>
       <ChatToolbar config={config} afterPermission={<>
         {folderEditable ? <ComposerFolderMenu folder={folder} chats={chats} />
           : folder && <span className={styles.folderChip} title={folderTitle} aria-label={folderTitle}>
@@ -612,7 +615,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
           <Minus size={17} />
         </IconButton>
       </>}
-    </div>
+    </Toolbar>
     {(uploading || dragging) && <p className={styles.fileHint} role="status">{uploading ? chatText.importingFiles : chatText.dropFiles}</p>}
   </form>{previewIndex >= 0 && <ImageLightbox items={previewItems} initialIndex={previewIndex} onClose={() => setPreviewId(null)} />}{memory && <MemoryPanel folder={folder} close={() => setMemory(false)}
     attach={(label, text) => setRecalled(current => [...current.filter(item => item.label !== label), { label, text }])} />}</>;

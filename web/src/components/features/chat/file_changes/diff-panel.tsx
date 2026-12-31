@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -176,7 +177,7 @@ export function DiffPanel({ files, diff, sections, onClose, returnFocus, targetP
       <div ref={panelRef} data-glass="diff-panel" className={styles.panel} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <header className={styles.header}>
           <h2 id={titleId}>{chatText.changesTitle}</h2>
-          <button type="button" className={styles.close} aria-label={chatText.closeChanges} onClick={onClose}><X size={18} aria-hidden="true" /></button>
+          <Button variant="plain" type="button" className={styles.close} aria-label={chatText.closeChanges} onClick={onClose}><X size={18} aria-hidden="true" /></Button>
         </header>
         <div className={styles.body}>
           {diff.trim() !== "" && sections.length === 0 && <pre className={styles.raw} aria-label={chatText.rawDiff}>{diff}</pre>}

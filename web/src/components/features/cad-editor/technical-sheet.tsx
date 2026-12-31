@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import {useMemo,useState,type ReactNode} from "react";
 import {Check,Maximize2,ZoomIn,ZoomOut} from "lucide-react";
 import {useAppearance} from "../preview/model-pane";
@@ -54,15 +55,15 @@ export function TechnicalSheet({doc,items,save,renderToolbar}:{
   const page=useMemo(()=>typeof result==="string"?null:pageFor(result,draft),[result,draft]);
   const title=(["title","author","code"] as const).map((key,i)=>
     <label className={styles.sheetField} key={key}>{["Tên bản vẽ","Người vẽ","Số bản vẽ"][i]}
-      <input maxLength={i===2?40:80} value={draft[key]} onChange={e=>set({...draft,[key]:e.target.value})}/>
+      <Input maxLength={i===2?40:80} value={draft[key]} onChange={e=>set({...draft,[key]:e.target.value})}/>
     </label>);
   const section=<>
-      <label className={styles.sheetField}>Mặt cắt Z (mm) <input type="number" step="any" value={z} onChange={e=>input(e.target.value)}/></label>
+      <label className={styles.sheetField}>Mặt cắt Z (mm) <Input type="number" step="any" value={z} onChange={e=>input(e.target.value)}/></label>
       <Button size="sm" disabled={!z||Math.abs(+z)>1e7} onClick={()=>set({...draft,cut:+z})}>Cắt</Button>
       {typeof result!=="string" && <Button size="sm" onClick={()=>{
         const cut=(result.min[2]+result.max[2])/2;input(String(cut));set({...draft,cut});
       }}>Cắt giữa</Button>}
-      <label className={styles.liveToggle}><input type="checkbox" checked={draft.dimensions} onChange={e=>set({...draft,dimensions:e.target.checked})}/>Kích thước bao</label>
+      <label className={styles.liveToggle}><Input type="checkbox" checked={draft.dimensions} onChange={e=>set({...draft,dimensions:e.target.checked})}/>Kích thước bao</label>
   </>;
   const output=<>
     <Button size="sm" variant="ghost" title="Lưu khung và mặt cắt" aria-label="Lưu khung và mặt cắt" onClick={()=>save(draft)}>

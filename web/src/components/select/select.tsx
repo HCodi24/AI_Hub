@@ -1,8 +1,10 @@
-import type { SelectHTMLAttributes } from "react";
+import type { ComponentPropsWithRef } from "react";
 import styles from "./select.module.css";
-export function Select({ label, children, ...props }: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
-  return <label className={styles.control}><span>{label}</span><select {...props}>{children}</select></label>;
+type DropdownProps = ComponentPropsWithRef<"select">;
+export function Select({ label, children, ...props }: DropdownProps & { label: string }) {
+  return <label className={styles.control}><span>{label}</span><Dropdown {...props}>{children}</Dropdown></label>;
 }
-export function Dropdown({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={[styles.dropdown, className].filter(Boolean).join(" ")} />;
+export function Dropdown({ className, ...props }: DropdownProps) {
+  const list = props.multiple || (props.size ?? 1) > 1;
+  return <select {...props} className={[!list && styles.dropdown, className].filter(Boolean).join(" ")} />;
 }

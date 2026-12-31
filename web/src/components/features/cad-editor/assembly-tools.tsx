@@ -1,3 +1,5 @@
+import { Input } from "@/components/input/input";
+import { Dropdown } from "@/components/select/select";
 import {useState,useEffect} from "react";
 import {Button} from "@/components/button/button";
 import {projectSchema,solidRequest,unpack,type Part,type Project} from "@/lib/cad/mscad";
@@ -70,12 +72,12 @@ export function AssemblyTools({doc,part,save,close}:{doc:Project;part?:Part;save
       <Button onClick={close}>Đóng</Button>
       <SaveNameButton label="BOM CSV" disabled={!part} initial={doc.name+"-BOM"} save={name=>bom(doc,name)}/>
       {part && <Button onClick={()=>insert(doc,part)}>Chèn bản sao</Button>}
-      <label>Chèn từ .mscad <input type="file" accept=".mscad" onChange={async e=>{
+      <label>Chèn từ .mscad <Input type="file" accept=".mscad" onChange={async e=>{
         const file=e.target.files?.[0];setSource(undefined);pick(0);
         if(file) try{setSource((await unpack(file)).current);}catch(err){report(String(err));}
       }}/></label>
-      {source && <><select aria-label="Part nguồn" value={index} onChange={e=>pick(+e.target.value)}>
-        {source.parts.map((p,i)=><option value={i} key={p.id}>{i+1} · {p.name}</option>)}</select>
+      {source && <><Dropdown aria-label="Part nguồn" value={index} onChange={e=>pick(+e.target.value)}>
+        {source.parts.map((p,i)=><option value={i} key={p.id}>{i+1} · {p.name}</option>)}</Dropdown>
         <Button disabled={!source.parts.length} onClick={()=>insert(source,source.parts[index])}>Chèn Part</Button></>}
     </div>
     {part && <form className={styles.row} onSubmit={e=>{
@@ -86,17 +88,17 @@ export function AssemblyTools({doc,part,save,close}:{doc:Project;part?:Part;save
         offset:vec("d"),rotation:vec("r"),value:Number(data.get("value"))}};
       save({...doc,parts:doc.parts.map(p=>p===part?next:p)},part.id);
     }}>
-      <label><input type="checkbox" disabled={kind!=="free"} checked={fixed} onChange={e=>lock(e.target.checked)}/>Cố định</label>
-      <select aria-label="Mate" value={kind} disabled={fixed} onChange={e=>setKind(e.target.value as typeof kind)}>
+      <label><Input type="checkbox" disabled={kind!=="free"} checked={fixed} onChange={e=>lock(e.target.checked)}/>Cố định</label>
+      <Dropdown aria-label="Mate" value={kind} disabled={fixed} onChange={e=>setKind(e.target.value as typeof kind)}>
         <option value="free">Tự do</option><option value="concentric">Đồng tâm Z</option>
         <option value="plane">Đồng phẳng XY</option><option value="distance">Khoảng cách Z</option><option value="angle">Góc quanh X</option>
-      </select>
-      {kind!=="free" && <select name="parent" required aria-label="Chi tiết chuẩn" defaultValue={m?.parent}>
-        {doc.parts.map((p,i)=>p!==part && <option key={p.id} value={p.id}>{i+1} · {p.name}</option>)}</select>}
-      {["distance","angle"].includes(kind) && <label>{kind==="distance"?"mm":"°"}<input name="value" type="number" required step="any" min={-1e7} max={1e7} defaultValue={m?.value??0}/></label>}
+      </Dropdown>
+      {kind!=="free" && <Dropdown name="parent" required aria-label="Chi tiết chuẩn" defaultValue={m?.parent}>
+        {doc.parts.map((p,i)=>p!==part && <option key={p.id} value={p.id}>{i+1} · {p.name}</option>)}</Dropdown>}
+      {["distance","angle"].includes(kind) && <label>{kind==="distance"?"mm":"°"}<Input name="value" type="number" required step="any" min={-1e7} max={1e7} defaultValue={m?.value??0}/></label>}
       {["d","r"].map(k=>["X","Y","Z"].map((a,i)=>{
         const driven=k==="d"?kind==="concentric"?i<2:(kind==="plane"||kind==="distance")&&i===2:kind!=="free"&&(i<2||kind==="angle");
-        return !driven && <label key={k+i}>{a}{k==="r"?"°":" mm"} <input type="number" step="any" required min={-1e7} max={1e7}
+        return !driven && <label key={k+i}>{a}{k==="r"?"°":" mm"} <Input type="number" step="any" required min={-1e7} max={1e7}
           name={k+i} readOnly={fixed} defaultValue={k==="d"?m?.offset[i]??origin?.[i]??0:m?.rotation[i]??(i===2&&part.shape?part.yaw*180/Math.PI:0)}/></label>;
       }))}
       <Button type="submit" disabled={busy}>Áp dụng</Button>

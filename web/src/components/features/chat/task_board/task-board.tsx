@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useId, useState } from "react";
 import { ArrowRightCircle, CheckCircle2, ChevronDown, ChevronUp, Circle, Loader2, MinusCircle, XCircle } from "lucide-react";
 import type { TaskRow } from "@/schema/chat.schema";
@@ -65,7 +66,7 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
       {task.attempt > 1 && !NO_ATTEMPT.has(task.state) && <>{" · "}{t.attempt(task.attempt)}</>}
       {modelDetails && <span className="sr-only">{" · "}{modelDetails}</span>}
       {reason && (
-        <button
+        <Button variant="plain"
           type="button"
           className={styles.reasonToggle}
           aria-expanded={open}
@@ -76,7 +77,7 @@ function TaskItem({ task, perch }: { task: TaskRow; perch?: boolean }) {
           onClick={() => setOpen(previous => !previous)}
         >
           <ReasonChevron size={14} aria-hidden="true" />
-        </button>
+        </Button>
       )}
     </small>
     {reason && open && <p id={id} className={styles.reason}>{reason}</p>}
@@ -96,11 +97,11 @@ export function TaskBoardView({ tasks }: { tasks: TaskRow[] }) {
   const Chevron = collapsed ? ChevronDown : ChevronUp;
   const perchTask = tasks.find(task => BUSY.has(task.state));
   return <section data-glass="overlay" data-companion-ignore="true" className={styles.board} aria-label={t.title} aria-live="polite">
-    <button type="button" className={styles.toggle} aria-expanded={!collapsed} title={collapsed ? t.expand : t.collapse} onClick={() => setCollapsed(!collapsed)}>
+    <Button variant="plain" type="button" className={styles.toggle} aria-expanded={!collapsed} title={collapsed ? t.expand : t.collapse} onClick={() => setCollapsed(!collapsed)}>
       <strong className={styles.title}>{t.title}</strong>
       {collapsed && <small>{t.progress(tasks.filter(task => task.state === "done").length, tasks.length)}</small>}
       <Chevron size={16} aria-hidden="true" />
-    </button>
+    </Button>
     {!collapsed && <ul>{tasks.map(task => <TaskItem key={task.title} task={task} perch={task === perchTask} />)}</ul>}
   </section>;
 }

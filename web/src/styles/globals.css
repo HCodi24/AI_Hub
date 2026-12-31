@@ -19,7 +19,7 @@ body { background: var(--bg); color: var(--text); font: var(--font-body)/1.5 var
 button, input, select, textarea { font: inherit; color: inherit; }
 button, a, select, summary { -webkit-tap-highlight-color: transparent; touch-action: manipulation; cursor: pointer; }
 button, a, summary { transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-normal) var(--ease-out); }
-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 36px; padding: var(--space-2) var(--space-3); }
+button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--control-height); padding: var(--space-2) var(--space-3); }
 button:disabled { cursor: default; opacity: .5; }
 button:active:enabled, a:active { opacity: .75; }
 button:hover:enabled, summary:hover { background: var(--color-muted); }
@@ -27,9 +27,12 @@ a { color: var(--link); text-underline-offset: 3px; }
 a:hover { opacity: .8; }
 /* No blue focus ring anywhere (user choice); !important also beats the per-component focus rules. */
 :focus, :focus-visible, :focus-within { outline: none !important; }
-button, input, select, textarea { border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); }
+button, input, select, textarea { border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); }
+:where([data-ui="card"]) { border-radius: var(--card-radius); }
+:where([data-ui="dialog"]) { border-radius: var(--dialog-radius); }
+:where([data-ui="toolbar"]) { border-radius: var(--toolbar-radius); }
 input:not([type=checkbox], [type=radio]), select, textarea { box-shadow: var(--shadow-edge); }
-input, select { padding: var(--space-2) var(--space-3); min-height: 36px; min-width: 0; max-width: 100%; }
+input, select { padding: var(--space-2) var(--space-3); min-height: var(--control-height); min-width: 0; max-width: 100%; }
 textarea { padding: var(--space-3); }
 input[type=checkbox] { min-height: auto; accent-color: var(--accent); cursor: pointer; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }

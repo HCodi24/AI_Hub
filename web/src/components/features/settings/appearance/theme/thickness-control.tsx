@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { MutisSlider } from "@/components/slider/mutis-slider";
@@ -70,7 +71,7 @@ export function ThicknessControl({ id }: { id: string }) {
       />
       <div className={styles.ticks}>
         {PRESETS.map(preset => (
-          <button
+          <Button variant="plain"
             key={preset.value}
             type="button"
             className={styles.tick}
@@ -78,12 +79,12 @@ export function ThicknessControl({ id }: { id: string }) {
             onClick={() => update(preset.value)}
           >
             {preset.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>
     <output className={styles.value} htmlFor={id}>{value.toFixed(2)}×</output>
-    <button
+    <Button variant="plain"
       type="button"
       className={styles.reset}
       disabled={Math.abs(value - DEFAULT_THICKNESS) < 0.01}
@@ -92,6 +93,6 @@ export function ThicknessControl({ id }: { id: string }) {
       onClick={() => update(DEFAULT_THICKNESS)}
     >
       <RotateCcw size={14} aria-hidden="true" />
-    </button>
+    </Button>
   </div>;
 }

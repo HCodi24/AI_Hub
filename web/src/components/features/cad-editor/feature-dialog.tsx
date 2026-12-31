@@ -1,3 +1,6 @@
+import { DialogSurface } from "@/components/surface/surface";
+import { Dropdown } from "@/components/select/select";
+import { Textarea, Input } from "@/components/input/input";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/button/button";
 import { buildWithRepair, partSchema, validEdgeGroups, type Feature, type Part, type Project, type SketchRepair, type Solid } from "@/lib/cad/mscad";
@@ -109,11 +112,11 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
     } finally {job.current=null;setBusy(false);}
   }
   const sketchId=old?.sketch??preferred??sketches[0]?.id;
-  return <dialog className={styles.dialog} ref={dialog} aria-label="Dựng hình 3D" onCancel={close}>
+  return <DialogSurface className={styles.dialog} ref={dialog} aria-label="Dựng hình 3D" onCancel={close}>
     <form onSubmit={submit}>
       <h2>Dựng hình 3D</h2>
       <fieldset disabled={busy}>
-        <label>Thao tác<select value={mode} onChange={e=>{
+        <label>Thao tác<Dropdown value={mode} onChange={e=>{
           const next=e.target.value;
           setMode(next);setError("");
           setSupport(list[Number(next)]?.support??"fixed");
@@ -122,53 +125,53 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
           {!full && <option value="new">Tạo chi tiết mới</option>}
           {selected && <option value="append">Thêm lệnh · {selected.name}</option>}
           {list.map((f,i)=><option key={i} value={i}>Sửa {i+1} · {names[f.kind]}</option>)}
-        </select></label>
-        <label>Lệnh<select value={op} onChange={e=>{setOp(e.target.value as Op);setSupport("fixed");setError("");}}>
+        </Dropdown></label>
+        <label>Lệnh<Dropdown value={op} onChange={e=>{setOp(e.target.value as Op);setSupport("fixed");setError("");}}>
           {(first?starts:modifies).map(k=><option key={k} value={k}>{names[k]}</option>)}
-        </select></label>
+        </Dropdown></label>
         <section key={mode+op}>
-          {profile && <label>Tiết diện<select name="sketch" required defaultValue={sketchId}>
+          {profile && <label>Tiết diện<Dropdown name="sketch" required defaultValue={sketchId}>
             {sketches.map(s=><option key={s.id} value={s.id}>{s.name} · {s.plane.label}</option>)}
-          </select></label>}
-          {pair && <label>{op==="loft"?"Tiết diện 2":"Đường dẫn"}<select name="second" required defaultValue={old?.second??sketches.find(s=>s.id!==sketchId)?.id}>
+          </Dropdown></label>}
+          {pair && <label>{op==="loft"?"Tiết diện 2":"Đường dẫn"}<Dropdown name="second" required defaultValue={old?.second??sketches.find(s=>s.id!==sketchId)?.id}>
             {sketches.map(s=><option key={s.id} value={s.id}>{s.name} · {s.plane.label}</option>)}
-          </select></label>}
-          {showAxis && <label>{op==="mirror"?"Mặt phẳng":"Trục"}<select name="axis" defaultValue={old?.axis??(op==="shell"?2:0)}>
+          </Dropdown></label>}
+          {showAxis && <label>{op==="mirror"?"Mặt phẳng":"Trục"}<Dropdown name="axis" defaultValue={old?.axis??(op==="shell"?2:0)}>
             {axisNames.map((n,i)=><option key={n} value={i}>{n}</option>)}
-          </select></label>}
-          {linked && <label>Liên kết<select value={support} onChange={e=>setSupport(e.target.value as typeof support)}>
+          </Dropdown></label>}
+          {linked && <label>Liên kết<Dropdown value={support} onChange={e=>setSupport(e.target.value as typeof support)}>
             <option value="fixed">Mặt phẳng Sketch cố định</option>
             <option value="end">Bám mặt cuối Extrude001</option>
             {op==="cut" && <option value="through">Cắt xuyên chiều đùn Extrude001</option>}
-          </select></label>}
-          {op==="curvedrod" && <label>X Y Z R<textarea name="points" required rows={5} maxLength={2048}
+          </Dropdown></label>}
+          {op==="curvedrod" && <label>X Y Z R<Textarea name="points" required rows={5} maxLength={2048}
             defaultValue={old?.points?.map(p=>p.join(" ")).join("\n")}/></label>}
-          {!through && op!=="curvedrod" && !pair && op!=="mirror" && <label>{valueLabel}<input name="value" type="number" step="any" required min={op==="revolve"?-360:signed?-1e6:0.001}
+          {!through && op!=="curvedrod" && !pair && op!=="mirror" && <label>{valueLabel}<Input name="value" type="number" step="any" required min={op==="revolve"?-360:signed?-1e6:0.001}
             max={op==="revolve"?360:1e6} defaultValue={old?.kind===op?old.value:defaults(op)}/>{op==="revolve"?"°":"mm"}</label>}
-          {op==="pattern" && <label>Số lượng<input type="number" name="count" required min={2} max={64} defaultValue={old?.count??3}/></label>}
+          {op==="pattern" && <label>Số lượng<Input type="number" name="count" required min={2} max={64} defaultValue={old?.count??3}/></label>}
           {(op==="fillet" || op==="chamfer") && <>
             <p>Chọn một mặt biên hoặc hai mặt giao nhau. Để trống để chọn tất cả cạnh.</p>
             {(["xmin","xmax","ymin","ymax","zmin","zmax"] as const).map(edge=>
-              <label key={edge}><input type="checkbox" name="edges" value={edge} defaultChecked={old?.edges?.includes(edge)}/>{edge}</label>)}
-            <label>Nhóm cạnh<input name="groups" placeholder="xmin+ymax|xmax+ymax" maxLength={179}
+              <label key={edge}><Input type="checkbox" name="edges" value={edge} defaultChecked={old?.edges?.includes(edge)}/>{edge}</label>)}
+            <label>Nhóm cạnh<Input name="groups" placeholder="xmin+ymax|xmax+ymax" maxLength={179}
               defaultValue={old?.edges?.[0] && old.edges[0].length>4?old.edges[0]:""}/></label>
             <p>Dùng + để chọn giao hai mặt và | để tách các nhóm. Bỏ chọn các ô mặt khi nhập nhóm.</p>
           </>}
-          {op==="fillet" && <label><input type="checkbox" name="vertical" defaultChecked={old?.vertical}/>Chỉ bo cạnh đứng song song Z</label>}
+          {op==="fillet" && <label><Input type="checkbox" name="vertical" defaultChecked={old?.vertical}/>Chỉ bo cạnh đứng song song Z</label>}
           <p>{through?"Chiều sâu tự cập nhật theo khối đùn gốc.":op==="fillet"?"Không kết hợp cạnh đứng với mặt biên.":hints[op]} {linked && support!=="fixed" && "Sketch phải song song với mặt đùn. Liên kết chỉ áp dụng cho lệnh này."} {profile && "Mỗi tiết diện dùng một biên kín. Nét phụ được bỏ qua."}</p>
         </section>
         <section key={String(newPart)}>
-          <label>Tên<input name="name" required maxLength={80} defaultValue={newPart?"Khối mới":selected?.name}/></label>
-          <label>Thư mục<input name="folder" maxLength={80} defaultValue={newPart?"":selected?.folder}/></label>
-          <label>Màu<input name="color" type="color" defaultValue={newPart?"#6591c4":selected?.color}/></label>
+          <label>Tên<Input name="name" required maxLength={80} defaultValue={newPart?"Khối mới":selected?.name}/></label>
+          <label>Thư mục<Input name="folder" maxLength={80} defaultValue={newPart?"":selected?.folder}/></label>
+          <label>Màu<Input name="color" type="color" defaultValue={newPart?"#6591c4":selected?.color}/></label>
         </section>
       </fieldset>
       {error && <p role="alert">{error}</p>}
       <footer>
-        {old && !first && <button type="submit" value="remove" formNoValidate disabled={busy}>Gỡ lệnh</button>}
+        {old && !first && <Button variant="plain" type="submit" value="remove" formNoValidate disabled={busy}>Gỡ lệnh</Button>}
         <Button type="button" onClick={()=>{job.current?.abort();close();}}>Hủy</Button>
         <Button type="submit" disabled={busy || (profile&&!sketches.length)}>{busy?"Đang dựng…":"Áp dụng"}</Button>
       </footer>
     </form>
-  </dialog>;
+  </DialogSurface>;
 }

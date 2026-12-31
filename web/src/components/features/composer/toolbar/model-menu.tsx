@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronRight } from "lucide-react";
@@ -53,10 +54,10 @@ export function ModelMenu({ models, value, label, disabled, open, setOpen, ancho
   }
   function close() { setOpen(false); trigger.current?.focus(); }
   return <div ref={root}>
-    <button ref={trigger} type="button" className={styles.trigger} disabled={disabled} aria-haspopup="menu"
+    <Button variant="plain" ref={trigger} type="button" className={styles.trigger} disabled={disabled} aria-haspopup="menu"
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
       <span>{formatModelLabel(label)}</span><ChevronRight size={14} aria-hidden="true" />
-    </button>
+    </Button>
     {open && typeof document !== "undefined" && createPortal(
       <div ref={setMenuNode} id={id} data-glass="overlay" className={styles.menu} style={position} role="menu" aria-label={chatText.selectModel}
         onKeyDown={event => {
@@ -71,10 +72,10 @@ export function ModelMenu({ models, value, label, disabled, open, setOpen, ancho
           buttons[next]?.focus();
         }}>
         <div className={styles.heading}>{chatText.selectModel}</div>
-        {models.map(model => <button key={model} type="button" role="menuitemradio" aria-checked={model === value} disabled={disabled}
+        {models.map(model => <Button variant="plain" key={model} type="button" role="menuitemradio" aria-checked={model === value} disabled={disabled}
           onClick={() => { onPick(model); close(); }}>
           <span>{formatModelLabel(model)}</span>{model === value && <Check size={18} aria-hidden="true" />}
-        </button>)}
+        </Button>)}
         {!models.length && <div className={styles.heading}>{chatText.noModels}</div>}
       </div>,
       document.body,

@@ -1,3 +1,5 @@
+import { Card } from "@/components/surface/surface";
+import { Input, Textarea } from "@/components/input/input";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/button/button";
 import { notify } from "@/components/toast/toast";
@@ -46,7 +48,7 @@ export function ChatQuestions({ questions, send, active, chatId }: {
     finally { pending.current = false; setSending(false); }
   }
 
-  return <form data-glass="card" className={styles.card} onSubmit={event => {
+  return <Card as="form" data-glass="card" className={styles.card} onSubmit={event => {
     if (step < lastStep) {
       event.preventDefault();
       setStep(step + 1);
@@ -58,7 +60,7 @@ export function ChatQuestions({ questions, send, active, chatId }: {
       <span>{active ? "AI chờ câu trả lời của bạn để tiếp tục." : "Xem câu trả lời trong các tin nhắn bên dưới."}</span>
       {multiple && <div className={styles.progress}>
         <span aria-live="polite" aria-atomic="true">Câu {step + 1}/{questions.length}</span>
-        {questions.map((q, index) => <button key={q.id} type="button" className={styles.dot}
+        {questions.map((q, index) => <Button variant="plain" key={q.id} type="button" className={styles.dot}
           aria-label={`Câu ${index + 1}`} aria-current={step === index ? "step" : undefined}
           data-answered={answers[q.id] ? true : undefined} onClick={() => setStep(index)} />)}
       </div>}
@@ -66,7 +68,7 @@ export function ChatQuestions({ questions, send, active, chatId }: {
     {questions.slice(step, step + 1).map(q => <fieldset key={q.id} className={styles.question} disabled={!active || busy}>
       <legend>{multiple ? `${step + 1}. ` : ""}{q.question}</legend>
       {q.options.map((option, index) => <label key={option.label} className={styles.option} data-selected={selected[q.id] === index}>
-        <input type="radio" name={`${formId}-${q.id}`} checked={selected[q.id] === index}
+        <Input type="radio" name={`${formId}-${q.id}`} checked={selected[q.id] === index}
           onChange={() => {
             setSelected(values => ({ ...values, [q.id]: index }));
             if (step < lastStep) setStep(step + 1);
@@ -76,12 +78,12 @@ export function ChatQuestions({ questions, send, active, chatId }: {
       </label>)}
       {(active || (multiple && (selected[q.id] === -1 || (!q.options.length && Boolean(answers[q.id]))))) && <>
         {q.options.length > 0 && <label className={styles.option} data-selected={selected[q.id] === -1}>
-          <input type="radio" name={`${formId}-${q.id}`} checked={selected[q.id] === -1}
+          <Input type="radio" name={`${formId}-${q.id}`} checked={selected[q.id] === -1}
             onChange={() => setSelected(values => ({ ...values, [q.id]: -1 }))} /><span>Ý kiến khác</span>
         </label>}
         {(!q.options.length || selected[q.id] === -1) && <label className={styles.custom}>
           <span>Câu trả lời của bạn</span>
-          <textarea rows={3} maxLength={4000} value={typeof custom[q.id] === "string" ? custom[q.id] : ""}
+          <Textarea rows={3} maxLength={4000} value={typeof custom[q.id] === "string" ? custom[q.id] : ""}
             onChange={event => setCustom(values => ({ ...values, [q.id]: event.target.value }))} />
         </label>}
       </>}
@@ -94,5 +96,5 @@ export function ChatQuestions({ questions, send, active, chatId }: {
       {active && <span role="status">{status}</span>}
       {active && step === lastStep && <Button type="submit" variant="primary" disabled={!complete || busy}>Gửi câu trả lời</Button>}
     </footer>}
-  </form>;
+  </Card>;
 }

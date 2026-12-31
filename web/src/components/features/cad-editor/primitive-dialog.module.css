@@ -16,7 +16,7 @@
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--dialog-radius);
   box-shadow: 0 14px 52px #0002;
 }
 .dialog::backdrop { background: #10182055; }

@@ -1,3 +1,4 @@
+import { Card } from "@/components/surface/surface";
 import { useEffect, useId, useState } from "react";
 import { BackgroundControl } from "@/components/features/settings/appearance/theme/background-control";
 import { ColorModeCards } from "@/components/features/settings/appearance/theme/color-mode-cards";
@@ -24,7 +25,7 @@ export function AppearanceTab() {
 
   return <div className={styles.wrap}>
     <p className={styles.lead}>{t.appearance.lead}</p>
-    <ul className={styles.card} aria-label={t.tabs.appearance}>
+    <Card as="ul" className={styles.card} aria-label={t.tabs.appearance}>
       <li className={styles.row}>
         <div className={styles.meta}>
           <span className={styles.rowTitle}>{t.appearance.style}</span>
@@ -49,6 +50,6 @@ export function AppearanceTab() {
         <ThicknessControl id={thicknessId} />
       </li>}
       {isGlass && <li className={styles.backgroundRow}><span>{t.appearance.background}</span><BackgroundControl /></li>}
-    </ul>
+    </Card>
   </div>;
 }

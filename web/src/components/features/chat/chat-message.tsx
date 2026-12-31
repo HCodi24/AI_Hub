@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, MousePointerClick, RotateCcw, X } from "lucide-react";
 import type { ChatMessage as Message, StreamData } from "@/schema/chat.schema";
@@ -124,8 +125,8 @@ function CopyMessageButton(props: { text: string; images: { src: string; name: s
     }}>
     {button}
     {open && <div className={styles.copyOptions}>
-      <button type="button" onClick={() => void copy(true)}>{chatText.copyAll(props.images.length)}</button>
-      <button type="button" onClick={() => void copy(false)}>{chatText.copyText}</button>
+      <Button variant="plain" type="button" onClick={() => void copy(true)}>{chatText.copyAll(props.images.length)}</Button>
+      <Button variant="plain" type="button" onClick={() => void copy(false)}>{chatText.copyText}</Button>
     </div>}
   </div>;
 }
@@ -188,7 +189,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
                       : <CadFileIcon kind={cadItem.kind} size={18} aria-hidden="true" />
                   : <MousePointerClick size={16} aria-hidden="true" />}
               <span>{item.label.split(" > ").pop()}</span>
-              {modelPath && <button
+              {modelPath && <Button variant="plain"
                 type="button"
                 className={styles.selectionOpenBtn}
                 onClick={(event) => {
@@ -196,7 +197,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
                   event.stopPropagation();
                   openLocalFile(modelPath);
                 }}
-              >{previewText.model.openInPreview}</button>}
+              >{previewText.model.openInPreview}</Button>}
               <ChevronRight className={styles.selectionArrow} size={16} aria-hidden="true" />
             </summary>
             <div className={styles.selectionContent}><p>{item.label}</p><MarkdownView source={item.text} onOpenFile={openLocalFile} imageBase={`folder=${encodeURIComponent(folder)}&chat=${encodeURIComponent(chatId)}`} /></div>
@@ -217,7 +218,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
         return docKind
           ? <a key={attachment.id} href={url} download={name}><AttachmentCard name={name} kind={docKind} /></a>
           : <div key={attachment.id} className={styles.imageCard}>
-            <button type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(attachment.name || chatText.attachments)} onClick={() => setPreviewImageId(attachment.id)}><img className={styles.thumb} alt={attachment.name || chatText.attachments} src={url} /></button>
+            <Button variant="plain" type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(attachment.name || chatText.attachments)} onClick={() => setPreviewImageId(attachment.id)}><img className={styles.thumb} alt={attachment.name || chatText.attachments} src={url} /></Button>
             <div className={styles.imageCopy}><CopyMessageButton image={url} name={attachment.name || String(index + 1)} /></div>
           </div>;
       })}

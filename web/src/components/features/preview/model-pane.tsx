@@ -1,10 +1,13 @@
 "use client";
 
+import { Input } from "@/components/input/input";
+import { Toolbar } from "@/components/surface/surface";
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Compass, Fullscreen, Minimize, MoreHorizontal } from "lucide-react";
 import { ModelWorkspace } from "./model-workspace";
 import { ContextMenu } from "@/components/sidebar/context-menu";
+import { Dropdown } from "@/components/select/select";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { AlertTriangle, Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
@@ -113,7 +116,8 @@ function directionName([x, y, z]: ViewDirection) {
   return [z && (z > 0 ? "Trước" : "Sau"), x && (x > 0 ? "Phải" : "Trái"), y && (y > 0 ? "Trên" : "Dưới")].filter(Boolean).join(" · ");
 }
 
-function DisplayTools({ mode, background, detail, measure, section, reload, fullscreen }: {
+function DisplayTools({ mode, background, detail, measure, section, reload, fullscreen, cad }: {
+  cad?: boolean;
   mode: ReactNode; background: ReactNode; detail: ReactNode; measure: ReactNode;
   section: ReactNode; reload: ReactNode; fullscreen: ReactNode;
 }) {
@@ -131,7 +135,7 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
   }, []);
 
   // Measure only the space left after the view controls have collapsed.
-  const compact = width < 470;
+  const compact = cad || width < 470;
   const hideMode = width < 350;
   const hideDetail = width < 240;
   const hideSection = width < 180;
@@ -145,7 +149,7 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
       {!hideMeasure && measure}
       {!hideSection && section}
       {!hideMeasure && <span className={styles.divider} aria-hidden="true" />}
-      {compact ? <IconButton className={styles.reloadBtn} aria-label="Thêm công cụ" popoverTarget={menuId}
+      {compact ? <IconButton className={styles.reloadBtn} aria-label={cad ? "Tùy chọn hiển thị" : "Thêm công cụ"} popoverTarget={menuId}
         onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect();
           if (menu.current) {
@@ -168,7 +172,9 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
   </div>;
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, historyTools }: {
+  cadTools?: ReactNode;
+  historyTools?: ReactNode;
   groupControls?:GroupControls;
   focusIssue?:{id:string};
   previewing?: boolean;
@@ -727,7 +733,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       <div className={`${styles.stage} ${styles.backdrop}`} data-background={background}>
         {(loadingProject || (state.status === "ready" && (groups.length > 0 || warningCount > 0))) && (
           <aside className={styles.tree} aria-label={project!==undefined?"Chi tiết MSCAD":"Cấu trúc cụm STEP"}>
-            <button type="button" disabled={loadingProject} aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
+            <Button variant="plain" type="button" disabled={loadingProject} aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               aria-label={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               onClick={() => {
                 setTreeOpen(!treeOpen);
@@ -736,15 +742,15 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               <PanelLeft size={16} />
               {treeOpen && <>Chi tiết · {fallback?`${project!.items.length-1} + 1 tạm`:state.status==="ready"?state.parts:project?.total??"…"}</>}
               {groups.some(g => !g.parts.length) && <span className={styles.warning} title="Có file lỗi">!</span>}
-            </button>
-            {!emptyProject && <button type="button" className={styles.exportStep} disabled={loadingProject || exportBlocked} onClick={() => setExportOpen(true)}
+            </Button>
+            {!emptyProject && <Button variant="plain" type="button" className={styles.exportStep} disabled={loadingProject || exportBlocked} onClick={() => setExportOpen(true)}
               aria-label="Xuất STEP" title={exportBlocked?"Hoàn tất bản nháp trước khi xuất STEP":"Xuất STEP"}>
               <Download size={16} />
               {treeOpen && "Xuất STEP"}
-            </button>}
+            </Button>}
             {!loadingProject && warningCount > 0 && (
               <>
-                <button
+                <Button variant="plain"
                   type="button"
                   ref={warningBtnRef}
                   className={styles.warningBtn}
@@ -763,7 +769,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                   ) : (
                     <span className={styles.warningBadge} aria-hidden="true">{warningCount}</span>
                   )}
-                </button>
+                </Button>
                 <div
                   id={warningMenuId}
                   ref={warningMenuRef}
@@ -778,7 +784,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                       <AlertTriangle size={14} aria-hidden="true" />
                       Cảnh báo tham chiếu ({warningCount})
                     </span>
-                    <button
+                    <Button variant="plain"
                       type="button"
                       className={styles.warningClose}
                       aria-label="Đóng cảnh báo"
@@ -786,7 +792,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                       onClick={() => warningMenuRef.current?.hidePopover()}
                     >
                       <X size={14} />
-                    </button>
+                    </Button>
                   </div>
                   <p className={styles.warningNote}>Không chặn lưu hoặc xuất STEP.</p>
                   <ul className={styles.warningList}>
@@ -799,25 +805,25 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               initialName={project ? projectName || "Bản vẽ" : localModelDisplayName(path)}
               close={() => setExportOpen(false)} />}
             {treeOpen && !loadingProject && !emptyProject && <div className={styles.tools}>
-              <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+              <Input type="search" value={query} onChange={e => setQuery(e.target.value)}
                 aria-label="Tìm cụm, file hoặc chi tiết" placeholder="Tìm cụm hoặc chi tiết…" />
               <div className={styles.actions}>
-                <button type="button" title="Hiện tất cả" aria-label="Hiện tất cả" onClick={() => toggleParts(parts, true)}><Eye size={16}/></button>
-                <button type="button" title="Ẩn tất cả" aria-label="Ẩn tất cả" onClick={() => toggleParts(parts, false)}><EyeOff size={16}/></button>
-                <button type="button" disabled={!chosen && !solo} aria-pressed={!!solo}
+                <Button variant="plain" type="button" title="Hiện tất cả" aria-label="Hiện tất cả" onClick={() => toggleParts(parts, true)}><Eye size={16}/></Button>
+                <Button variant="plain" type="button" title="Ẩn tất cả" aria-label="Ẩn tất cả" onClick={() => toggleParts(parts, false)}><EyeOff size={16}/></Button>
+                <Button variant="plain" type="button" disabled={!chosen && !solo} aria-pressed={!!solo}
                   onClick={() => setIsolated(solo ? null : chosen?.id ?? null)}>
                   <Focus size={15}/>{solo ? "Khôi phục" : "Cô lập"}
-                </button>
-                <button type="button" disabled={!chosen} title="Phóng tới chi tiết" aria-label="Phóng tới chi tiết"
+                </Button>
+                <Button variant="plain" type="button" disabled={!chosen} title="Phóng tới chi tiết" aria-label="Phóng tới chi tiết"
                   onClick={() => {
                     if (!chosen) return;
                     viewerRef.current?.zoomToPart(chosen.index);
                     if (hostRef.current && hostRef.current.clientWidth < 620) setTreeOpen(false);
-                  }}><ZoomIn size={16}/></button>
+                  }}><ZoomIn size={16}/></Button>
               </div>
               {project && (outline || parts.some(p => p.ancestors.length)) && <div className={styles.branchActions}>
-                <button type="button" onClick={() => setBranchesOpen(true)}>Mở tất cả</button>
-                <button type="button" onClick={() => setBranchesOpen(false)}>Thu gọn tất cả</button>
+                <Button variant="plain" type="button" onClick={() => setBranchesOpen(true)}>Mở tất cả</Button>
+                <Button variant="plain" type="button" onClick={() => setBranchesOpen(false)}>Thu gọn tất cả</Button>
               </div>}
             </div>}
             <div className={styles.cards} ref={cardsRef} hidden={!treeOpen}>
@@ -843,10 +849,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                       <AssemblyTree openMenu={openMenu} parts={items} matches={matches} chosen={chosen} visible={visible} toggle={toggleParts}
                         select={selectPart} />
                     </details>
-                    {!!items.length && <button type="button" className={styles.groupToggle} title={action}
+                    {!!items.length && <Button variant="plain" type="button" className={styles.groupToggle} title={action}
                       aria-label={action} onClick={() => toggleParts(items, show)}>
                       {show ? <EyeOff size={15}/> : <Eye size={15}/>}
-                    </button>}
+                    </Button>}
                   </div>
                 );
               })}
@@ -888,20 +894,20 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
             <div className={styles.viewPalette}>
               <div>
                 <strong>Hướng nhìn</strong>
-                <button type="button" className={styles.chipBtn} title="Đóng (Esc)" aria-label="Đóng (Esc)" onClick={() => closeOrientation()}><X size={16} /></button>
+                <Button variant="plain" type="button" className={styles.chipBtn} title="Đóng (Esc)" aria-label="Đóng (Esc)" onClick={() => closeOrientation()}><X size={16} /></Button>
               </div>
               <div>
                 {quickDirections.map(direction => (
-                  <button type="button" key={direction.join()} className={styles.chipBtn} onPointerEnter={() => setPreviewDirection(direction)}
-                    onFocus={() => setPreviewDirection(direction)} onClick={() => closeOrientation(direction)}>{directionName(direction)}</button>
+                  <Button variant="plain" type="button" key={direction.join()} className={styles.chipBtn} onPointerEnter={() => setPreviewDirection(direction)}
+                    onFocus={() => setPreviewDirection(direction)} onClick={() => closeOrientation(direction)}>{directionName(direction)}</Button>
                 ))}
-                <button type="button" className={styles.chipBtn} onPointerEnter={() => setPreviewDirection([1, 1, 1])}
-                  onFocus={() => setPreviewDirection([1, 1, 1])} onClick={() => closeOrientation([1, 1, 1])}>Đẳng trục</button>
+                <Button variant="plain" type="button" className={styles.chipBtn} onPointerEnter={() => setPreviewDirection([1, 1, 1])}
+                  onFocus={() => setPreviewDirection([1, 1, 1])} onClick={() => closeOrientation([1, 1, 1])}>Đẳng trục</Button>
               </div>
-              <select aria-label="Tất cả hướng nhìn" defaultValue="" onChange={event => closeOrientation(orientation.faces[Number(event.target.value)].direction)}>
+              <Dropdown aria-label="Tất cả hướng nhìn" defaultValue="" onChange={event => closeOrientation(orientation.faces[Number(event.target.value)].direction)}>
                 <option disabled value="">Tất cả 26 hướng</option>
                 {orientation.faces.map(({ direction }, index) => <option key={index} value={index}>{directionName(direction)}</option>)}
-              </select>
+              </Dropdown>
             </div>
           </div>
         )}
@@ -919,45 +925,47 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
             items={[{ id: "send-to-chat", label: t.model.sendToChat, icon: <Send size={15} />, onSelect: sendToChat }]} />
         )}
 
-        <div className={styles.floatingBar}>
+        <Toolbar className={styles.floatingBar} data-cad={!!cadTools || undefined}>
           <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.fit}>
             {onBack && <>
-              <button type="button" className={styles.chipBtn} title="Về danh sách MSCAD" aria-label="Về danh sách MSCAD" onClick={onBack}>
+              <Button variant="plain" type="button" className={styles.chipBtn} title="Về danh sách MSCAD" aria-label="Về danh sách MSCAD" onClick={onBack}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- the small app mark, as in the sidebar */}
                 <img src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />
-              </button>
+              </Button>
               <span className={styles.divider} data-collapse="fit" aria-hidden="true" />
             </>}
-            <button type="button" className={styles.chipBtn} data-collapse={onBack ? "fit" : undefined} title={t.model.fit} onClick={() => setView("iso")}>
+            {historyTools}
+            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse={onBack ? "fit" : undefined} title={t.model.fit} onClick={() => setView("iso")}>
               <Maximize2 size={13} aria-hidden="true" />
               <span>{t.model.fit}</span>
-            </button>
+            </Button>
             <span className={styles.divider} data-collapse="compass" aria-hidden="true" />
-            <button type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("top")}>{t.model.top}</button>
-            <button type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("front")}>{t.model.front}</button>
-            <button type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("right")}>{t.model.right}</button>
-            <button type="button" className={styles.chipBtn} data-collapse="compass" title="Hướng nhìn (Space)" aria-label="Hướng nhìn (Space)"
-              disabled={state.status !== "ready"} onClick={openOrientation}><Compass size={15} /></button>
+            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("top")}>{t.model.top}</Button>
+            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("front")}>{t.model.front}</Button>
+            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("right")}>{t.model.right}</Button>
+            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="compass" title="Hướng nhìn (Space)" aria-label="Hướng nhìn (Space)"
+              disabled={state.status !== "ready"} onClick={openOrientation}><Compass size={15} /></Button>
           </div>
 
-          <DisplayTools
+          {cadTools}
+          <DisplayTools cad={!!cadTools}
             mode={
-              <select className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
+              <Dropdown className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
                 onChange={event => useAppearance.setState({ mode: event.target.value as DisplayMode })}>
                 <option>Original</option>
                 <option>CAD</option>
                 <option>Studio</option>
-              </select>}
+              </Dropdown>}
             background={
-              <select className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
+              <Dropdown className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
                 onChange={event => useAppearance.setState({ background: event.target.value })}>
                 <option value="auto">Nền tự động</option>
                 <option value="light">Nền sáng</option>
                 <option value="dark">Nền tối</option>
                 <option value="gradient">Nền chuyển sắc</option>
-              </select>}
+              </Dropdown>}
             detail={<>
-              <button
+              <Button variant="plain"
                 type="button"
                 className={styles.chipBtn}
                 aria-pressed={edges}
@@ -966,15 +974,15 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               >
                 <Box size={13} aria-hidden="true" />
                 <span>{t.model.edges}</span>
-              </button>
-              <button type="button" className={styles.chipBtn} aria-pressed={keepSharp}
+              </Button>
+              <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={keepSharp}
                 aria-label={t.model.keepSharpTitle} title={t.model.keepSharpTitle} onClick={toggleSharp}>
                 <ScanEye size={14} aria-hidden="true" />
                 <span>{t.model.keepSharp}</span>
-              </button>
+              </Button>
             </>}
             measure={
-              <button
+              <Button variant="plain"
                 type="button"
                 className={styles.chipBtn}
                 aria-pressed={measureMode}
@@ -987,18 +995,18 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               >
                 <Ruler size={13} aria-hidden="true" />
                 <span>{t.model.measure}</span>
-              </button>}
+              </Button>}
             section={(state.status === "ready" || loadingProject) && <>
-              <button type="button" disabled={loadingProject || emptyProject} className={styles.chipBtn} aria-pressed={tool === "section"}
+              <Button variant="plain" type="button" disabled={loadingProject || emptyProject} className={styles.chipBtn} aria-pressed={tool === "section"}
                 title="Mặt cắt hiển thị" onClick={() => changeTool(tool === "section" ? null : "section")}>
                 <Scissors size={13} /> <span>Cắt</span>
-              </button>
-              {(state.status==="ready"?state.parts>1:(project?.total??0)>1) && <button type="button" disabled={loadingProject} className={styles.chipBtn} aria-pressed={tool === "explode"}
+              </Button>
+              {(state.status==="ready"?state.parts>1:(project?.total??0)>1) && <Button variant="plain" type="button" disabled={loadingProject} className={styles.chipBtn} aria-pressed={tool === "explode"}
                 title="Tách cụm để xem" onClick={() => changeTool(tool === "explode" ? null : "explode")}>
                 <Layers size={13} /> <span>Tách</span>
-              </button>}
+              </Button>}
             </>}
-            reload={<button
+            reload={<Button variant="plain"
               type="button"
               className={`${styles.chipBtn} ${styles.reloadBtn}`}
               aria-label={t.model.reload}
@@ -1006,29 +1014,29 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               onClick={() => setReloadKey((k) => k + 1)}
             >
               <RotateCw size={14} aria-hidden="true" /><span>Tải lại</span>
-            </button>}
+            </Button>}
             fullscreen={workspace && <IconButton type="button" size="sm" className={styles.reloadBtn}
               aria-label={screenLabel} title={screenLabel}
               onClick={() => workspace.setMode(expanded ? "split" : "model")}>
               {expanded ? <Minimize size={16} /> : <Fullscreen size={16} />}
             </IconButton>}
           />
-        </div>
+        </Toolbar>
         {tool && state.status === "ready" && (
           <div data-glass="preview-chrome" className={styles.viewTools} role="group" aria-label={tool === "section" ? "Mặt cắt" : "Tách cụm"}>
             {tool === "section" ? <>
               {(["x", "y", "z"] as const).map(a => (
-                <button key={a} type="button" className={styles.chipBtn} aria-pressed={axis === a}
-                  onClick={() => { setAxis(a); setPicked([]); }}>{a.toUpperCase()}</button>
+                <Button variant="plain" key={a} type="button" className={styles.chipBtn} aria-pressed={axis === a}
+                  onClick={() => { setAxis(a); setPicked([]); }}>{a.toUpperCase()}</Button>
               ))}
-              <button type="button" className={styles.chipBtn} aria-pressed={reverse}
-                onClick={() => { setReverse(!reverse); setPicked([]); }}>Đảo hướng</button>
+              <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={reverse}
+                onClick={() => { setReverse(!reverse); setPicked([]); }}>Đảo hướng</Button>
             </> : clusters.length > 1 && (
-              <button type="button" className={styles.chipBtn} aria-pressed={byGroup}
-                onClick={() => setByGroup(!byGroup)}>Theo nhóm</button>
+              <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={byGroup}
+                onClick={() => setByGroup(!byGroup)}>Theo nhóm</Button>
             )}
             <label>
-              <input type="range" min={0} max={100} value={tool === "section" ? cut : spread}
+              <Input type="range" min={0} max={100} value={tool === "section" ? cut : spread}
                 aria-label={tool === "section" ? "Vị trí mặt cắt" : "Mức tách cụm"}
                 onChange={event => {
                   setPicked([]);
@@ -1037,7 +1045,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 }} />
               <output>{tool === "section" ? cut : spread}%</output>
             </label>
-            <button type="button" className={styles.chipBtn} onClick={() => changeTool(null)}>Hoàn nguyên</button>
+            <Button variant="plain" type="button" className={styles.chipBtn} onClick={() => changeTool(null)}>Hoàn nguyên</Button>
           </div>
         )}
 

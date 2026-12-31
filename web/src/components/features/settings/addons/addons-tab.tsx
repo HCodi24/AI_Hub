@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Loader2, Plus, Search, Trash2 } from "lucide-react";
@@ -52,7 +53,7 @@ function AddMenu({ onPick }: { onPick: (source: Source) => void }) {
       {t.addons.head.add}<ChevronDown size={16} aria-hidden="true" />
     </Button>
     {open && <div role="menu" data-glass="overlay" aria-label={t.addons.head.menu} className={styles.addMenuList} onKeyDown={onMenuKey}>
-      {SOURCES.map(id => <button key={id} type="button" role="menuitem" tabIndex={-1} onClick={() => { setOpen(false); onPick(id); }}>{t.addons.head.items[id]}</button>)}
+      {SOURCES.map(id => <Button variant="plain" key={id} type="button" role="menuitem" tabIndex={-1} onClick={() => { setOpen(false); onPick(id); }}>{t.addons.head.items[id]}</Button>)}
     </div>}
   </div>;
 }
@@ -173,7 +174,7 @@ export function AddonsTab() {
     </div>
     <label className={styles.addonSearch}>
       <Search size={16} aria-hidden="true" />
-      <input type="search" aria-label={t.addons.search[kind]} placeholder={t.addons.searchPlaceholder} value={search}
+      <Input type="search" aria-label={t.addons.search[kind]} placeholder={t.addons.searchPlaceholder} value={search}
         onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === "Escape" && search) { event.stopPropagation(); setSearch(""); } }} />
     </label>
     <div role="tabpanel" id={PANEL} aria-labelledby={`addons-kind-tab-${kind} addons-source-tab-${active}`} className={styles.form}>

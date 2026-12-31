@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import styles from "./context-menu.module.css";
@@ -94,14 +95,14 @@ export function ContextMenu({ x, y, label, items, onClose }: ContextMenuProps) {
   return createPortal(
     <div ref={menuRef} className={styles.menu} data-glass="overlay" role="menu" aria-label={label} tabIndex={-1}
       onKeyDown={onKeyDown} onContextMenu={event => event.preventDefault()}>
-      {items.map(item => <button key={item.id} className={styles.item} type="button" role="menuitem" tabIndex={-1}
+      {items.map(item => <Button variant="plain" key={item.id} className={styles.item} type="button" role="menuitem" tabIndex={-1}
         data-danger={item.danger || undefined} disabled={item.disabled} onClick={() => {
           item.onSelect();
           onClose();
         }}>
         <span className={styles.icon} aria-hidden="true">{item.icon}</span>
         <span className={styles.label}>{item.label}</span>
-      </button>)}
+      </Button>)}
     </div>,
     document.body,
   );

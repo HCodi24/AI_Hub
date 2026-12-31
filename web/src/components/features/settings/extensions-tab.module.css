@@ -18,7 +18,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--card-radius);
   background: var(--bg);
   box-shadow: var(--shadow-edge);
 }

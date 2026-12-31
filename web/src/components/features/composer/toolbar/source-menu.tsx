@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useProviderConnections } from "@/lib/provider-connections";
@@ -54,14 +55,14 @@ export function SourceMenu({ providers, mutisEnabled, mutisName, value, title, d
     if (menuRef) menuRef.current = node;
   }
   return <>
-    <button ref={trigger} type="button" className={styles.trigger} disabled={disabled} aria-label={chatText.source} title={title}
+    <Button variant="plain" ref={trigger} type="button" className={styles.trigger} disabled={disabled} aria-label={chatText.source} title={title}
       aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
       <img src="/app/brand/mutis-logo.svg" width={24} height={24} alt="" />
-    </button>
+    </Button>
     {open && typeof document !== "undefined" && createPortal(
       <div ref={setMenuNode} data-glass="overlay" className={styles.menu} style={position} role="listbox" aria-label={chatText.source}>
-        {items.map((entry) => <button key={entry.id} type="button" role="option" aria-selected={value === entry.id} disabled={disabled}
-          onClick={() => { onPick(entry.id); setOpen(false); }}>{entry.name}</button>)}
+        {items.map((entry) => <Button variant="plain" key={entry.id} type="button" role="option" aria-selected={value === entry.id} disabled={disabled}
+          onClick={() => { onPick(entry.id); setOpen(false); }}>{entry.name}</Button>)}
         {!items.length && <span className={styles.note}>{chatText.noConnectedSource}</span>}
       </div>,
       document.body,

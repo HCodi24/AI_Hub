@@ -1,3 +1,5 @@
+import { Button } from "@/components/button/button";
+import { Input } from "@/components/input/input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, GitCommitHorizontal, GitMerge, RefreshCw } from "lucide-react";
@@ -273,7 +275,7 @@ function GitMissingMenu({ onRecheck, rechecking }: {
           <ExternalLink size={14} aria-hidden="true" />
           <span className={styles.itemLabel}>{copy.download}</span>
         </a>
-        <button
+        <Button variant="plain"
           type="button"
           className={styles.item}
           disabled={rechecking}
@@ -281,7 +283,7 @@ function GitMissingMenu({ onRecheck, rechecking }: {
         >
           <RefreshCw size={14} className={rechecking ? styles.spin : undefined} aria-hidden="true" />
           <span className={styles.itemLabel}>{rechecking ? copy.rechecking : copy.recheck}</span>
-        </button>
+        </Button>
       </div>
     </div>
   </details>;
@@ -823,7 +825,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
     const label = inList && !resolvingAction ? `${repoDisplayName(repo)}: ${actionLabel}` : actionLabel;
     const waitsForChat = resolvingAction || action === "continueMerge";
     const Icon = resolvingAction ? AlertTriangle : action === "continueMerge" ? GitMerge : action === "push" ? ArrowUp : ArrowDown;
-    return <button
+    return <Button variant="plain"
       type="button"
       className={styles.repoPullBtn}
       data-conflict={resolvingAction ? "true" : undefined}
@@ -837,7 +839,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
         ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
         : <Icon size={12} aria-hidden="true" />}
       {sync.text}
-    </button>;
+    </Button>;
   }
 
   function renderDetailContent(repo: GitRepoBranch, showBack: boolean) {
@@ -883,7 +885,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
         data-with-back={showBack ? "true" : undefined}
         data-with-remote={showSummary ? "true" : undefined}
       >
-        {showBack && <button
+        {showBack && <Button variant="plain"
           type="button"
           className={styles.backBtn}
           disabled={busy}
@@ -892,10 +894,10 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
           onClick={backToOverview}
         >
           <ChevronLeft size={15} aria-hidden="true" />
-        </button>}
+        </Button>}
         <strong title={detailTitle}>{detailTitle}</strong>
         {renderRepoSyncButton(repo, syncAction, false)}
-        {upstream && <button
+        {upstream && <Button variant="plain"
           type="button"
           className={styles.refreshBtn}
           disabled={busy}
@@ -904,7 +906,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
           onClick={() => void fetchSingleRemote(repo)}
         >
           <RefreshCw size={14} className={isFetchingThis ? styles.spin : undefined} aria-hidden="true" />
-        </button>}
+        </Button>}
         {showSummary && <small className={styles.headerSummary} title={remoteSummary}>{remoteSummary}</small>}
       </div>}
       {detachedHead && <div className={styles.detached}>
@@ -935,7 +937,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
         </a>
         <div className={styles.divider} role="separator" />
       </>}
-      <button
+      <Button variant="plain"
         type="button"
         className={styles.commitButton}
         disabled={busy}
@@ -946,10 +948,10 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
           {dirtyCount > 0 ? chatText.gitBranch.openCommit : chatText.gitBranch.openHistory}
         </span>
         {dirtyCount > 0 && <span className={styles.dirtyBadge}>{chatText.gitBranch.dirtyCount(dirtyCount)}</span>}
-      </button>
+      </Button>
       <div className={styles.divider} role="separator" />
       <div className={styles.heading}>{chatText.gitBranch.localBranches}</div>
-      {showSearch && <input
+      {showSearch && <Input
         type="search"
         className={styles.search}
         value={filter}
@@ -961,7 +963,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
         {visibleBranches.length > 0 ? visibleBranches.map(name => {
           const active = name === branch;
           const switchingThis = switchingBranch === name;
-          return <button
+          return <Button variant="plain"
             key={name}
             type="button"
             className={styles.item}
@@ -975,7 +977,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
             {switchingThis
               ? <span className={styles.hint}>{chatText.gitBranch.switching}</span>
               : active && <Check size={15} className={styles.activeIcon} aria-hidden="true" />}
-          </button>;
+          </Button>;
         }) : <div className={styles.empty}>
           {detailBranches.length > 0 ? chatText.gitBranch.noMatchingBranch : chatText.gitBranch.noBranches}
         </div>}
@@ -983,10 +985,10 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
       {actionError && <div className={styles.error} role="alert">{actionError}</div>}
       {branch && <>
         <div className={styles.divider} role="separator" />
-        <button type="button" className={styles.item} disabled={busy} onClick={() => { closeMenu(); void copyBranch(branch); }}>
+        <Button variant="plain" type="button" className={styles.item} disabled={busy} onClick={() => { closeMenu(); void copyBranch(branch); }}>
           <Copy size={15} aria-hidden="true" />
           <span className={styles.itemLabel}>{chatText.gitBranch.copyBranch}</span>
-        </button>
+        </Button>
       </>}
     </>;
   }
@@ -1051,7 +1053,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
               <span className={styles.multiHeaderMeta}>
                 <strong>{chatText.gitBranch.repoCount(repos.length)}</strong>
               </span>
-              {pullableRepos.length > 0 && <button
+              {pullableRepos.length > 0 && <Button variant="plain"
                 type="button"
                 className={styles.repoPullBtn}
                 disabled={busy}
@@ -1063,8 +1065,8 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
                   ? <RefreshCw size={12} className={styles.spin} aria-hidden="true" />
                   : <ArrowDown size={12} aria-hidden="true" />}
                 {chatText.gitBranch.pullRepos(pullableRepos.length)}
-              </button>}
-              {fetchableRepos.length > 0 && <button
+              </Button>}
+              {fetchableRepos.length > 0 && <Button variant="plain"
                 type="button"
                 className={styles.refreshBtn}
                 disabled={busy}
@@ -1073,7 +1075,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
                 onClick={() => void fetchAllRemotes()}
               >
                 <RefreshCw size={14} className={fetchingAll || anyBackgroundFetching ? styles.spin : undefined} aria-hidden="true" />
-              </button>}
+              </Button>}
               <small className={styles.headerSummary} title={overviewSummary}>{overviewSummary}</small>
             </div>
             <div className={styles.divider} role="separator" />
@@ -1084,7 +1086,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
                 const syncAction = repoSyncAction(repo);
                 const isSelected = showSideSubmenu && activeRepo?.path === repo.path;
                 return <div key={repo.path} className={styles.repoRow} data-selected={isSelected ? "true" : undefined}>
-                  <button
+                  <Button variant="plain"
                     type="button"
                     className={styles.repoMain}
                     disabled={busy}
@@ -1110,8 +1112,8 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
                         {repo.dirtyCount > 0 && <span className={styles.dirtyTag}>• {repo.dirtyCount}</span>}
                       </span>
                     </span>
-                  </button>
-                  {repo.dirtyCount > 0 && <button
+                  </Button>
+                  {repo.dirtyCount > 0 && <Button variant="plain"
                     type="button"
                     className={styles.repoPullBtn}
                     disabled={busy}
@@ -1121,7 +1123,7 @@ function GitBranchMenuContent({ rootFolder, repos, onRefresh, chatBusy, onResolv
                   >
                     {!syncAction && <GitCommitHorizontal size={12} aria-hidden="true" />}
                     {chatText.gitBranch.openCommit}
-                  </button>}
+                  </Button>}
                   {renderRepoSyncButton(repo, syncAction, true)}
                   <span className={styles.repoChevronWrap} aria-hidden="true">
                     <ChevronRight size={14} className={styles.repoChevron} />

@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useEffect, useRef, useState, type ChangeEvent, type ComponentType } from "react";
 import { Box, Check, ChevronLeft, ChevronRight, FileEdit, FileText, FileUp, ImagePlus, LayoutGrid, Plus, Scale, type LucideProps } from "lucide-react";
 import { systemApi } from "@/apis/system.api";
@@ -84,8 +85,8 @@ export function AttachmentMenu({ disabled, memoryDisabled, debate, debateDisable
   }
 
   return <>
-    <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={selectFiles} />
-    <input ref={filePicker} type="file" multiple hidden onChange={selectFiles} />
+    <Input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={selectFiles} />
+    <Input ref={filePicker} type="file" multiple hidden onChange={selectFiles} />
     <details ref={attachmentMenu} className={styles.attachments} data-debate={debate} onToggle={(event) => {
       if (!event.currentTarget.open) setSubmenu("main");
     }} onKeyDown={(event) => {

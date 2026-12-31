@@ -1,3 +1,5 @@
+import { Button } from "@/components/button/button";
+import { Textarea } from "@/components/input/input";
 import { FileEdit, Paperclip } from "lucide-react";
 import { Skeleton } from "@/components/skeleton/skeleton";
 import { useState } from "react";
@@ -33,18 +35,18 @@ export function MemoryPanel({ folder, close, attach }: { folder: string; close: 
     {view.error && <p role="alert">{view.error.message}</p>}
     <div className={styles.scopes}>{([false, true] as const).map(archived => <section key={String(archived)}><h3>{archived ? t.archived : t.activeScopes}</h3>
       {(archived ? view.data?.archived : view.data?.scopes)?.map(scope => <div key={scope.scope} className={styles.row}>
-        <button disabled={busy} aria-pressed={selected?.scope === scope.scope} onClick={() => void open(scope.scope, archived)}>[{scope.status}] {scope.title || scope.scope}</button>
-        <button disabled={busy} aria-label={`${t.attachMemory}: ${scope.title || scope.scope}`} title={t.attachMemory}
-          onClick={() => recall(scope.title || scope.scope, { folder, session: scope.scope })}><Paperclip size={16} aria-hidden="true" /></button></div>)}</section>)}</div>
+        <Button variant="plain" disabled={busy} aria-pressed={selected?.scope === scope.scope} onClick={() => void open(scope.scope, archived)}>[{scope.status}] {scope.title || scope.scope}</Button>
+        <Button variant="plain" disabled={busy} aria-label={`${t.attachMemory}: ${scope.title || scope.scope}`} title={t.attachMemory}
+          onClick={() => recall(scope.title || scope.scope, { folder, session: scope.scope })}><Paperclip size={16} aria-hidden="true" /></Button></div>)}</section>)}</div>
     {others.length > 0 && <section><h3>{t.otherProjects}</h3><div className={styles.scopes}>{others.map(project => <div key={project.slug} className={styles.row}>
       <span title={project.path}>{folderName(project.path)}{project.description && ` — ${project.description}`}</span>
-      <button disabled={busy} aria-label={`${t.attachMemory}: ${folderName(project.path)}`} title={t.attachMemory}
-        onClick={() => recall(folderName(project.path), { project: project.slug })}><Paperclip size={16} aria-hidden="true" /></button></div>)}</div></section>}
-    {selected && <section><label>{t.scope}<textarea value={text} disabled={busy} onChange={event => setText(event.target.value)} /></label>
-      <div className={styles.actions}><button disabled={busy} onClick={() => void run(async () => { await memoryApi.put(folder, selected.scope, text); notify(t.saved); companionReact("remembered"); }, true)}>{t.save}</button>
-        <button disabled={busy} onClick={() => setConfirm(selected.archived ? "restore" : "archive")}>{selected.archived ? t.restore : t.archive}</button>
-        {selected.archived && <button disabled={busy} onClick={() => setConfirm("delete")}>{t.delete}</button>}</div>
+      <Button variant="plain" disabled={busy} aria-label={`${t.attachMemory}: ${folderName(project.path)}`} title={t.attachMemory}
+        onClick={() => recall(folderName(project.path), { project: project.slug })}><Paperclip size={16} aria-hidden="true" /></Button></div>)}</div></section>}
+    {selected && <section><label>{t.scope}<Textarea value={text} disabled={busy} onChange={event => setText(event.target.value)} /></label>
+      <div className={styles.actions}><Button variant="plain" disabled={busy} onClick={() => void run(async () => { await memoryApi.put(folder, selected.scope, text); notify(t.saved); companionReact("remembered"); }, true)}>{t.save}</Button>
+        <Button variant="plain" disabled={busy} onClick={() => setConfirm(selected.archived ? "restore" : "archive")}>{selected.archived ? t.restore : t.archive}</Button>
+        {selected.archived && <Button variant="plain" disabled={busy} onClick={() => setConfirm("delete")}>{t.delete}</Button>}</div>
       {confirm && <div role="group" aria-label={t.confirmMemory(t[confirm], selected.scope)}><p>{t.confirmMemory(t[confirm], selected.scope)}</p>
-        <button disabled={busy} onClick={() => void run(() => memoryApi[confirm](folder, selected.scope), true)}>{t[confirm]}</button><button onClick={() => setConfirm(null)}>{t.cancel}</button></div>}
+        <Button variant="plain" disabled={busy} onClick={() => void run(() => memoryApi[confirm](folder, selected.scope), true)}>{t[confirm]}</Button><Button variant="plain" onClick={() => setConfirm(null)}>{t.cancel}</Button></div>}
     </section>}</Dialog>;
 }

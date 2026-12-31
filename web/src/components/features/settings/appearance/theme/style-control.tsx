@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, Sparkles } from "lucide-react";
@@ -65,7 +66,7 @@ export function StyleControl() {
   return <div ref={rootRef} data-glass="theme-control" data-surface={style} className={styles.control} role="group" aria-label={t.style}>
     <span ref={indicatorRef} data-glass="liquid-indicator" className={styles.indicator} aria-hidden="true" />
     {STYLE_OPTIONS.map(([value, Icon, label]) =>
-      <button
+      <Button variant="plain"
         key={value}
         type="button"
         data-style-option={value}
@@ -74,6 +75,6 @@ export function StyleControl() {
         onClick={() => change(value)}
       >
         <Icon size={14} strokeWidth={1.9} aria-hidden="true" /><span>{label}</span>
-      </button>)}
+      </Button>)}
   </div>;
 }

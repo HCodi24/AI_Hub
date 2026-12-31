@@ -1,3 +1,6 @@
+import { Dropdown } from "@/components/select/select";
+import { Input } from "@/components/input/input";
+import { Button } from "@/components/button/button";
 import { useState } from "react";
 import type { Constraint, Stroke } from "@/lib/cad/mscad";
 import { labels, linear, options, type Rule } from "@/lib/cad/constraints";
@@ -38,36 +41,36 @@ export function ConstraintBar({ strokes, rules, i, j, second, apply }: {
       add(initial===undefined?undefined:Number(new FormData(e.currentTarget).get("value")));
     }}>
       <strong>Nét {i+1}</strong>
-      <select value={j} aria-label="Nét thứ hai" onChange={e=>second(+e.target.value)}>
+      <Dropdown value={j} aria-label="Nét thứ hai" onChange={e=>second(+e.target.value)}>
         <option value={-1}>Một nét</option>
         {strokes.map((_,k)=>k!==i && <option key={k} value={k}>+ Nét {k+1}</option>)}
-      </select>
-      <select aria-label="Ràng buộc" value={kind} onChange={e=>choose(e.target.value as Rule)}>
+      </Dropdown>
+      <Dropdown aria-label="Ràng buộc" value={kind} onChange={e=>choose(e.target.value as Rule)}>
         {choices.map(k=><option key={k} value={k}>{labels[k]}</option>)}
-      </select>
+      </Dropdown>
       {pair && ([[i,a,end,setEnd],[j,b,other,setOther]] as const).map(([id,s,last,set])=>linear(s) &&
-        <select key={id} aria-label={"Điểm nét "+(id+1)} value={Number(last)}
+        <Dropdown key={id} aria-label={"Điểm nét "+(id+1)} value={Number(last)}
           onChange={e=>set(e.target.value==="1")}>
           <option value={0}>Đầu {id+1}</option><option value={1}>Cuối {id+1}</option>
-        </select>)}
-      {initial!==undefined && <label>{kind==="angle"?"°":"mm"}<input type="number" name="value" required step="any"
+        </Dropdown>)}
+      {initial!==undefined && <label>{kind==="angle"?"°":"mm"}<Input type="number" name="value" required step="any"
         min={kind==="angle"?-360:0.0001} max={kind==="angle"?360:1e7}
         key={kind+initial} defaultValue={Number(initial.toFixed(6))}/></label>}
-      <button disabled={rules.length>=64} type="submit">Áp dụng</button>
-      {b && <button type="button" onClick={()=>second(-1)}>Bỏ nét thứ hai</button>}
+      <Button variant="plain" disabled={rules.length>=64} type="submit">Áp dụng</Button>
+      {b && <Button variant="plain" type="button" onClick={()=>second(-1)}>Bỏ nét thứ hai</Button>}
     </form>
     {related.length>0 && <div className={styles.bar}>{related.map(c=>{
       const index=rules.indexOf(c);
       return <span key={index} className={styles.rule}>{labels[c.kind]} {c.i+1}{c.j!==undefined && " ↔ "+(c.j+1)}
         {c.value!==undefined && c.kind!=="fix" && <>
-          <input type="number" step="any" aria-label={"Sửa "+labels[c.kind]} key={c.value} defaultValue={c.value}
+          <Input type="number" step="any" aria-label={"Sửa "+labels[c.kind]} key={c.value} defaultValue={c.value}
             onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();}}
             onBlur={e=>{
               const value=e.currentTarget.valueAsNumber;
               e.currentTarget.value=String(c.value);
               if(Number.isFinite(value)&&value!==c.value) apply(rules.map(r=>r===c?{...r,value}:r));
             }}/>{c.kind==="angle"?"°":"mm"}</>}
-        <button type="button" aria-label={"Gỡ "+labels[c.kind]} onClick={()=>apply(rules.filter(r=>r!==c))}>×</button>
+        <Button variant="plain" type="button" aria-label={"Gỡ "+labels[c.kind]} onClick={()=>apply(rules.filter(r=>r!==c))}>×</Button>
       </span>;
     })}</div>}
   </div>;

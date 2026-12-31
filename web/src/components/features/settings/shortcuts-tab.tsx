@@ -1,3 +1,6 @@
+import { Input } from "@/components/input/input";
+import { Button } from "@/components/button/button";
+import { Card } from "@/components/surface/surface";
 import { Fragment, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { settingsText as t } from "@/text/settings";
@@ -39,7 +42,7 @@ export function ShortcutsTab() {
       <p className={styles.lead}>{copy.lead}</p>
       <div className={styles.searchWrap}>
         <Search size={15} className={styles.searchIcon} aria-hidden="true" />
-        <input
+        <Input
           type="search"
           className={styles.searchInput}
           value={query}
@@ -48,14 +51,14 @@ export function ShortcutsTab() {
           aria-label={copy.searchLabel}
         />
         {query && (
-          <button
+          <Button variant="plain"
             type="button"
             className={styles.clearBtn}
             aria-label={copy.clearSearch}
             onClick={() => setQuery("")}
           >
             <X size={14} aria-hidden="true" />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -65,7 +68,7 @@ export function ShortcutsTab() {
         filteredGroups.map(group => (
           <section key={group.id} className={styles.section} aria-labelledby={`shortcuts-group-${group.id}`}>
             <h4 id={`shortcuts-group-${group.id}`} className={styles.sectionTitle}>{group.title}</h4>
-            <ul className={styles.card}>
+            <Card as="ul" className={styles.card}>
               {group.items.map(item => (
                 <li key={item.id} className={styles.row}>
                   <div className={styles.meta}>
@@ -89,7 +92,7 @@ export function ShortcutsTab() {
                   </div>
                 </li>
               ))}
-            </ul>
+            </Card>
           </section>
         ))
       )}

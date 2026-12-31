@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { useMemo, useState } from "react";
 import { chatText } from "@/text/chat";
 import { chatTokenReplies, chatTokenSeries, chatTokenUsage, formatCompact, formatTokens } from "@/lib/chat-token-usage";
@@ -264,7 +265,7 @@ export function TokenDashboardView({ messages, samples = [], status = "ready", c
       <p className={styles.total}>{t.total(formatTokens(usage.input), formatTokens(usage.output))}</p>
       <div className={styles.seg} role="group" aria-label={t.viewsLabel}>
         {([["replies", t.viewReplies], ["overview", t.viewOverview]] as const).map(([key, label]) =>
-          <button key={key} type="button" aria-pressed={view === key} className={view === key ? styles.segOn : undefined} onClick={() => setView(key)}>{label}</button>)}
+          <Button variant="plain" key={key} type="button" aria-pressed={view === key} className={view === key ? styles.segOn : undefined} onClick={() => setView(key)}>{label}</Button>)}
       </div>
       {view === "replies" ? <RepliesView usage={usage} replies={replies} order={series.models} /> : <OverviewView usage={usage} series={series} replies={replies} />}
       <details className={styles.details}>

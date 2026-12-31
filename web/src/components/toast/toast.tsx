@@ -1,3 +1,4 @@
+import { Button } from "@/components/button/button";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { create } from "zustand";
@@ -227,7 +228,7 @@ export function Toast() {
             <span className={styles.message}>{item.text}</span>
             <div className={styles.actions}>
               {item.action && (
-                <button
+                <Button variant="plain"
                   type="button"
                   className={styles.actionBtn}
                   onClick={() => {
@@ -238,9 +239,9 @@ export function Toast() {
                   }}
                 >
                   {item.actionLabel ?? t.undo}
-                </button>
+                </Button>
               )}
-              <button
+              <Button variant="plain"
                 type="button"
                 className={styles.closeBtn}
                 aria-label={t.close}
@@ -250,7 +251,7 @@ export function Toast() {
                 }}
               >
                 <X size={14} aria-hidden="true" />
-              </button>
+              </Button>
             </div>
           </aside>
         ))}

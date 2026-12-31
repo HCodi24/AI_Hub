@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/button/button";
 import { Dialog } from "@/components/dialog/dialog";
@@ -20,7 +21,7 @@ export function SaveNameButton({ label, initial, save, disabled, small, icon }: 
         setOpen(false);
         save(name);
       }}>
-        <label>Tên file<input name="name" required maxLength={80} defaultValue={initial} /></label>
+        <label>Tên file<Input name="name" required maxLength={80} defaultValue={initial} /></label>
         {error && <p role="alert">{error}</p>}
         <Button type="submit">Lưu</Button>
       </form>

@@ -1,3 +1,4 @@
+import { Input } from "@/components/input/input";
 import { useRef, type ReactNode } from "react";
 import { configApi } from "@/apis/config.api";
 
@@ -27,7 +28,7 @@ export function Picker(props: PickerProps) {
     const open = () => input.current?.click();
     return <>
       {props.children(open)}
-      <input ref={input} type="file" accept={props.accept} hidden
+      <Input ref={input} type="file" accept={props.accept} hidden
         onChange={event => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
