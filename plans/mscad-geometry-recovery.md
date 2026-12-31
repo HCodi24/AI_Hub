@@ -2,6 +2,41 @@
 
 Mục tiêu là để người dùng vẫn xem được các chi tiết hợp lệ khi một phần của mô hình lỗi. AI nhận đủ thông tin để sửa đúng phần bị lỗi. Mọi thay đổi hình học phải kiểm chứng được và có thể hoàn tác.
 
+## P0 — Phục hồi vỏ máy chiếu
+
+| Số | Giai đoạn | Điều kiện hoàn thành | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| P0.1 | Giữ hình học | Hiện phần dựng được trước lỗi, vẫn chặn xuất bản lỗi | done | AI CAD đưa bản tạm vào luồng xem trực tiếp, tách khỏi items/cache xuất. Máy chiếu xem đến bước 6. Kiểm thử sloping housing và reply-preview. |
+| P0.2 | Sửa dao cắt | Dùng nearest, giữ rãnh đúng và kiểm chứng bằng OCCT trên mẫu máy chiếu | done | Rãnh chữ nhật nông ở bước cuối, không ràng buộc. OCCT 41/41, thể tích vỏ sau mở lại 2346584,278 mm³. target/projector/p0/views.png và project.json. 62/62 kiểm thử tuần tự. |
+| P0.3 | Đưa xử lý về BE | API tự phục hồi, trả thay đổi đã kiểm chứng và bản xem tạm khi cần, FE chỉ nhận kết quả | done | Rust project_build/recovery.rs xử lý repair và preview. Một POST build-project dựng 41/41 chi tiết. target/projector/p0-confirm.log (64/64), p0-rust.log (65 đạt, 5 bỏ qua), reply-preview 15/15. |
+
+## P1 — Lệnh dựng và phục hồi ở BE
+
+| Số | Giai đoạn | Điều kiện hoàn thành | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| P1.1 | Phân loại lỗi | BE chỉ bỏ qua trang trí tùy chọn an toàn, cảnh báo và giữ lỗi chức năng | done | cosmetic_cut_requires_explicit_opt_in_and_no_functional_links và kiểm thử lưu/mở cảnh báo trong target/p1-web.log (65 đạt). Chỉ rãnh chữ nhật đơn, cuối, cố định ≤1 mm, không ràng buộc. |
+| P1.2 | Lệnh gọn | BE biên dịch cụm lỗ, khe lặp và đối xứng, kiểm tra giới hạn | done | compact_panel_parameters_and_limits kiểm tra thay tham số, lặp so le, đối xứng, giới hạn 1000. Mẫu 18 lỗ và 2 khe. Chưa đo token Astra mới. |
+| P1.3 | Biên dạng | BE tạo góc bo thật với kích thước tham số, kiểm chứng OCCT | done | compact_panel_native_volume so thể tích tấm 100 × 60 × 5 R8 với công thức, sai số dưới 0,00001 mm³. target/p1-rust.log (68 đạt, 5 bỏ qua). |
+
+## P2 — SpaceSift và benchmark máy chiếu
+
+| Số | Giai đoạn | Điều kiện hoàn thành | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| P2.1 | Độ sâu | BE phân tích lưới 8×8, 16×16 và vùng ảnh, kiểm thử dữ liệu thật và thiếu | done | `spacesift` 13 đạt, 4 bỏ qua. Chạy riêng `projector_depth_evidence` đạt với 4 ảnh trong 8,70 s. Có 207, 216, 199, 235 ô đủ ổn định trên 256, mỗi ảnh 3 vùng 4×4. Xem `target/projector/p2/hints.txt`. |
+| P2.2 | Benchmark | Chạy ba luồng Astra 6.3 Medium với bốn ảnh và prompt cũ, bật phục hồi, đối chiếu ảnh, kích thước, token và thời gian | done | Đã đo 3 lượt trong `target/projector/p2/stats.json`, `comparison.png`, `evidence.zip`. MSCAD + SpaceSift 74/74, 33.215 token, 252,47 s, 200 × 132,30 × 143,10 mm. MSCAD 49/51, 29.018 token, 284,92 s, 200 × 136,80 × 145,80 mm, CUT_NO_EFFECT ở núm lấy nét và chân đỡ. SOMA 25.969 token, 179,18 s đến lỗi 0xC0000005, không có kích thước gốc. Chỉ bản chẩn đoán bỏ fillet 0,62 mm dòng 430 mới dựng được 200 × 133,09 × 144,12 mm. |
+
+Mỗi luồng dùng một lượt Codex CLI Astra 6.3 Medium, cùng bốn ảnh và câu lệnh trong `target/projector/p2/run.py`. Hai lượt MSCAD bật phục hồi BE, không gọi AI sửa tiếp. Thời gian cộng tiền xử lý, sinh mã và dựng, không gồm xuất ảnh. SOMA dùng thời gian của lần dựng lại cùng mã khi không còn tranh khóa. Máy đồng thời biên dịch Rust trong lượt MSCAD. Chỉ chiều rộng 200 mm có chuẩn đối chiếu. Số chi tiết do từng chương trình tự chia.
+
+## P3 — Giảm token đầu ra MSCAD
+
+| Mục | Tên | Tiêu chí | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| P3.1 | Primitive | Rust dựng box, cylinder, ring thành chi tiết chỉnh sửa được | done | primitive_native_volumes xác nhận 5 thể tích OCCT và liên kết Sketch riêng. |
+| P3.2 | Repeat | Lặp có chỉ số, tham số và giới hạn | done | primitive_bindings_and_limits đổi R, kiểm tra i và chặn 101 bản sao. |
+| P3.3 | Template | Dùng lại mẫu và ghi đè thuộc tính | done | Kiểm thử ghi đè depth, từ chối mẫu thiếu. Bản đo dùng 7 mẫu gồm 2 mẫu màu. |
+| P3.4 | Plane | Dùng mặt phẳng mặc định và cho phép ghi đè | done | Kiểm tra XZ mặc định, YZ ghi đè và offset. Rust CAD 71 đạt, 6 bỏ qua trong target/p3-cad.log. |
+| P3.5 | Benchmark | Chỉ đo MSCAD + SpaceSift với ảnh P2, so token, thời gian và hình học. Mục tiêu 5.000–7.000 token ra | done | Astra 6.3 Medium, 1 lượt, dùng lại hints.txt P2. 22.145 vào (12.288 cache), 5.360 ra (giảm 53,4%), sinh 116,04 s, dựng 8,21 s. 89/89 STEP, 200 × 137,18 × 146,79 mm, mặt sau phẳng hơn P2. Xem target/projector/p3/stats.json và space/replay/Projector-P3.mscad. |
+
 ## Theo dõi triển khai
 
 | Số | Giai đoạn | Điều kiện hoàn thành | Trạng thái | Bằng chứng |
@@ -101,6 +136,13 @@ Kết quả ngày 29/12/2026
 - Bộ Node phía trên chạy kèm `web/scripts/test-geometry-cache.mjs`, đạt 76/76. `node web/scripts/test-cad-tools.cjs --edges` đạt. TypeScript đạt, ESLint 0 lỗi và 16 cảnh báo. `reply-preview.test.cjs` kiểm tra 4 lượt ghi, gồm lượt đầu và ba lượt sửa, cùng tình huống API ghi lỗi nhưng bản vẽ vẫn lưu được.
 - Hai mẫu khay giả lập đều từ 1 khối 400 × 315 × 5 mm thành 2 khối có kích thước bao 400 × 315 × 25 mm. Đã kiểm tra ID, bước, mã lỗi, sai khác khi sửa dữ liệu kiểm thử, giải mã gói hình học và các hình chiếu. Lỗi liên kết mặt phát sinh thật ở bước 2. Phản hồi `EXTRUDE_FAILED` ở bước 1 được mô phỏng phía web, còn `primitive_reports_native_diagnostics` kiểm tra riêng nhánh đùn lỗi của C++. Ca khe hở 0,000001 mm dùng gợi ý sửa mô phỏng và dựng kết quả với OCCT.
 - Chưa có lệnh gốc để xác nhận nguyên nhân ở phiên hộp nuôi cua thật. Không gọi AI thật, không chạy kiểm thử giao diện desktop và chưa triển khai bản mới. Các bài thử chỉ dùng dữ liệu QA.
+
+## Phục hồi CUT_NO_EFFECT
+
+| Mục | Tên | Điều kiện đạt | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| C1 | Phục hồi BE | Kiểm tra hướng, khoảng cách, độ sâu và thể tích. Giữ lỗi kèm dữ liệu Sketch khi không an toàn. | done | Rust/OCCT native-step đạt 69 bài, bỏ qua 6. reversed_through_cuts_are_atomic kiểm tra cắt liên tiếp, khe hở 1 mm, ràng buộc và cắt nông. Xem target/cut-verify.log. |
+| C2 | Phát lại | Kiểm thử OCCT và đối chiếu hai chi tiết máy chiếu với dữ liệu gốc | done | projector_recovery_build đạt riêng. MSCAD từ 49/51 lên 51/51 STEP. Đảo hướng cắt núm 18 mm và hai bước chân U 86 mm. Đã kiểm tra manifest và 51 STEP trong target/projector/p2/mscad/replay/Projector-Recovered.mscad. |
 
 ## Thứ tự tích hợp
 

@@ -284,7 +284,7 @@ test("the loading viewport keeps view controls and blocks export with either liv
   assert.match(off,/visibility:hidden/);
   assert.doesNotMatch(on,/visibility:hidden/);
   assert.match(on,/Đang dựng 0\/8 chi tiết/);
-  assert.match(on,/Xem từng chi tiết/);
+  assert.doesNotMatch(on,/Xem từng chi tiết/);
 });
 
 test("a live preview and cancellation reuse the same 3D viewer and ignore late parts",async()=>{
@@ -407,12 +407,11 @@ test("draft keeps the preview out of the completed count and rechecks dimensions
     "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[332,412,170]})},
     "@/lib/cad/cad-program":require("../src/lib/cad/cad-program.ts"),
     "@/lib/cad/mscad":{...require("../src/lib/cad/mscad.ts"),serialize:()=>"{}",sideCutCandidate:()=>undefined,
-      previewBeforeFailure:async()=>({part:parts[0],solid:{},step:7}),
       async buildProject(doc,signal,cache,repair,emit){
         const items=parts.slice(broken?1:0).map(part=>({part,solid:{bounds:[0,0,0,332,412,170]}}));
         items.forEach(emit);
         const error=Object.assign(Error("INVALID_SUPPORT"),{diagnostic:{step:8}});
-        return {items,cache,warnings:[],issues:broken?[{part:parts[0],error,status:"failed"}]:unverified?[{part:parts[0],status:"failed",error:Error("manual"),assembly:{code:"UNVERIFIED_FIT"}}]:[]};
+        return {items,cache,warnings:[],preview:broken?{part:parts[0],solid:{},step:7}:undefined,issues:broken?[{part:parts[0],error,status:"failed"}]:unverified?[{part:parts[0],status:"failed",error:Error("manual"),assembly:{code:"UNVERIFIED_FIT"}}]:[]};
       }}
   });
   function render(){hooks.reset();return ProjectPane({path,history,storeId,hidden:false});}
@@ -494,7 +493,7 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   for(const html of [waiting,building]){
     assert.match(html,/<canvas aria-label="Thân đèn"/);
     assert.match(html,/class="editStatus"/);
-    assert.match(html,/Xem từng chi tiết/);
+    assert.doesNotMatch(html,/Xem từng chi tiết/);
     assert.doesNotMatch(html,/AI CAD|textarea|Gửi AI và vẽ/);
   }
   assert.equal(render({}),initial);

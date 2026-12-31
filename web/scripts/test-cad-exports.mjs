@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {prepareStep} from "../src/lib/cad/merge-step.ts";
-import {buildSolid,previewBeforeFailure,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize} from "../src/lib/cad/mscad.ts";
+import {buildSolid,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize} from "../src/lib/cad/mscad.ts";
 import {betterDraft,repairProgress,repairScope,reviewProgram} from "../src/lib/cad/cad-program.ts";
 import {cadRepairPrompt} from "../src/lib/cad/ai-cad.ts";
 import {projections,pageFor,dxf} from "./drawing-reference.ts";
@@ -161,6 +161,27 @@ test("finish corrections persist without mutating the source or skipping mandato
   delete finish.optional;
   await assert.rejects(build(),/bước bo/);
 });
+test("only a tagged cosmetic seam may be skipped and the warning survives reopening",{skip:!base},async t=>{
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));
+  const sketch={id:crypto.randomUUID(),name:"Seam",plane:{label:"XY",origin:[0,0,8],normal:[0,0,1]},
+    strokes:[{kind:"rect",a:[1,2],b:[35,2.5],width:1,sides:6,sweep:90,construction:false}]};
+  const cut={kind:"cut",value:0.2,axis:0,count:2,sketch:sketch.id};
+  const part={id:crypto.randomUUID(),name:"Panel",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:40,width:30,height:5},features:[cut]};
+  const doc={name:"Draft",parts:[part],sketches:[sketch]},signal=AbortSignal.timeout(10000);
+  const mandatory=await buildProject(doc,signal,new Map(),true);
+  assert.equal(mandatory.issues[0].error.diagnostic.code,"CUT_NO_EFFECT");
+  cut.optional=true;
+  const fixed=await buildProject(doc,signal,new Map(),true);
+  assert.equal(fixed.issues.length,0);
+  assert.equal(fixed.warnings.length,1);
+  assert.equal(cut.suppressed,undefined);
+  const replay=await buildProject(deserialize(serialize(start(fixed.doc))).current,signal,new Map());
+  assert.equal(replay.doc.parts[0].features[0].suppressed,true);
+  assert.deepEqual(replay.warnings,fixed.warnings);
+  assert.ok(Math.abs(replay.items[0].solid.volume-6000)<1e-5);
+});
 test("photo contours survive reopening and a failed projection stays visible as a draft",async t=>{
   const profileLocks=[{photo:2,kind:"inclined",essential:true,plane:"YZ",side:"min",samples:[[0.1,0.02],[0.5,0.1],[0.9,0.18]]}];
   const part={id:crypto.randomUUID(),name:"Body",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
@@ -213,7 +234,7 @@ test("PROFILE_MISMATCH with shapeStep opens scoped step repair while preserving 
   assert.deepEqual(issue.error.diagnostic.profileLock,profileLocks[0]);
   assert.deepEqual(issue.error.diagnostic.bounds,[0,0,0,320,400,150]);
   assert.match(issue.error.message,/bước 2 \(cut\)/);
-  assert.equal(await previewBeforeFailure(first.doc,issue,AbortSignal.timeout(3000),new Map()),undefined);
+  assert.equal(first.preview,undefined);
   const scope=repairScope(first.doc,issue);
   const prompt=cadRepairPrompt(scope.data,1,"tok");
   assert.match(prompt,/PROFILE_MISMATCH/);
@@ -251,6 +272,60 @@ test("estimated slope and size allow saving while assembly inspection still runs
   assert.match(result.warnings[1],/395.*415/);
   assert.deepEqual(deserialize(serialize(start(result.doc))).current.dimensionTarget,doc.dimensionTarget);
 });
+test("OCCT keeps the prefix and repairs only the missed upper groove on a sloping housing",{skip:!base},async t=>{
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));
+  const rect={kind:"rect",construction:false,sides:6,width:1,sweep:90};
+  const points=[[-92,46],[92,46],[92,121],[91.3,127],[89,133],[-92,133]];
+  const body={id:crypto.randomUUID(),name:"Body",plane:{label:"XZ",origin:[0,135,0],normal:[0,-1,0]},
+    strokes:points.map((a,i)=>({...rect,kind:"line",a,b:points[(i+1)%points.length]}))};
+  const grooves={id:crypto.randomUUID(),name:"Joints",plane:{label:"YZ",origin:[91.85,0,0],normal:[1,0,0]},
+    strokes:[70,128].map(z=>({...rect,a:[7,z],b:[115,z+0.45]}))};
+  const part={id:crypto.randomUUID(),name:"Housing",folder:"",color:"#112233",xyz:[0,0,0],yaw:0,shape:null,
+    features:[{kind:"extrude",sketch:body.id,value:135,axis:0,count:2},{kind:"cut",sketch:grooves.id,value:0.15,axis:0,count:2}]};
+  const doc={name:"Projector",parts:[part],sketches:[body,grooves]},signal=AbortSignal.timeout(20000);
+  const failed=await buildProject(doc,signal,new Map(),false,()=>{});
+  assert.equal(failed.issues[0].error.diagnostic.code,"CUT_NO_EFFECT");
+  const preview=failed.preview;
+  assert.equal(preview.step,1);
+  assert.equal(preview.solid.step.byteLength,0);
+  assert.ok(preview.solid.packet.byteLength>0);
+  assert.equal(failed.items.length,0);
+  assert.equal(failed.cache.size,0);
+  const fixed=await buildProject(doc,signal,new Map(),true);
+  assert.equal(fixed.issues.length,0);
+  assert.equal(fixed.corrections.length,1);
+  assert.equal(grooves.strokes.length,2);
+  assert.deepEqual(fixed.doc.sketches[1],{...grooves,strokes:grooves.strokes.slice(0,1)});
+  assert.equal(fixed.doc.parts[0].features.length,3);
+  const replay=await buildProject(deserialize(serialize(start(fixed.doc))).current,signal,new Map());
+  assert.ok(Math.abs(replay.items[0].solid.volume-fixed.items[0].solid.volume)<1e-6);
+  assert.equal(replay.issues.length,0);
+  const prefix=await buildSolid({...part,features:part.features.slice(0,1)},signal,[body]);
+  assert.ok(replay.items[0].solid.volume<prefix.volume-108*0.45*0.15);
+  const locked={...doc,parts:[{...part,fits:[{kind:"contact",host:part.id}]}]};
+  assert.equal((await buildProject(locked,signal,new Map(),true)).issues[0].error.diagnostic.code,"CUT_NO_EFFECT");
+});
+test("raw build-project recovers the original projector without a client retry",{skip:!base || !process.env.MSCAD_PROJECTOR},async()=>{
+  const {readFileSync}=await import("node:fs");
+  const doc=JSON.parse(readFileSync(process.env.MSCAD_PROJECTOR,"utf8"));
+  const response=await fetch(new URL("/api/cad/build-project",base),{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({...doc,cached:doc.parts.map(()=>false),repair:true,preview:true})});
+  assert.equal(response.status,200);
+  const data=Buffer.from(await response.arrayBuffer());
+  const frames=[];
+  for(let offset=0;offset<data.length;){
+    const n=data.readUInt32LE(offset);offset+=4;
+    const m=JSON.parse(data.toString("utf8",offset,offset+n));
+    assert.ok(!m.error && m.stepSize>0 && m.bytes>m.stepSize,JSON.stringify(m.error));
+    frames.push(m);offset+=n+m.bytes;
+  }
+  assert.equal(frames.length,41);
+  const housing=frames.find(m=>m.index===0);
+  assert.equal(housing.grooveCorrection.step,7);
+  assert.equal(housing.grooveCorrection.features.length,8);
+  assert.ok(Math.abs(housing.volume-2346584.27785724)<0.001);
+});
 test("a verified cut updates the persisted feature and sketch without altering the input",async t=>{
   const id=crypto.randomUUID();
   const sketch={id,name:"Bore",plane:{label:"XY",origin:[0,0,9],normal:[0,0,1]},
@@ -272,6 +347,16 @@ test("a verified cut updates the persisted feature and sketch without altering t
   await assert.rejects(buildProject(doc,AbortSignal.timeout(3000),new Map(),false),/xác nhận/);
   const second={...part,id:crypto.randomUUID()};
   const frame=JSON.parse(meta);
+  const other={...sketch,id:crypto.randomUUID()};
+  const pair={...doc,sketches:[sketch,other],parts:[{...part,features:[
+    ...part.features,{...part.features[0],sketch:other.id}]}]};
+  const change={...frame.cutCorrection,method:"reverse",origin:sketch.plane.origin};
+  const batch=JSON.stringify({...frame,cutCorrection:undefined,cutCorrections:[change,{...change,step:2,id:other.id}]});
+  t.mock.restoreAll();
+  t.mock.method(globalThis,"fetch",async()=>new Response(new Blob([new Uint32Array([batch.length]),batch,new Uint8Array(2)])));
+  const two=await buildProject(pair,AbortSignal.timeout(3000),new Map(),true);
+  assert.deepEqual(deserialize(serialize(start(two.doc))).current.parts[0].features.map(f=>f.value),[-5,-5]);
+  assert.deepEqual(pair.parts[0].features.map(f=>f.value),[5,5]);
   Object.assign(frame.cutCorrection,{method:"linked",value:5,center:[12,15],end:[18,15]});
   const bytes=[0,1].flatMap(index=>{
     const header=JSON.stringify({...frame,index});
@@ -615,8 +700,7 @@ test("Rust mates, OCCT interference and sketch constraints",{skip:!base},async t
   const solid=await buildSolid(b,signal,[],[part,b]);
   assert.deepEqual(solid.bounds,mounted.bounds);
   const broken={...b,features:[{kind:"fillet",value:10000}]};
-  const issue={part:broken,status:"failed",error:{diagnostic:{step:1,partId:b.id}}};
-  const preview=await previewBeforeFailure({parts:[part,broken]},issue,signal,new Map());
+  const {preview}=await buildProject({parts:[part,broken]},signal,new Map(),false,()=>{});
   assert.deepEqual(preview.solid.bounds,mounted.bounds);
   const hits=await (await post("cad/collisions",{parts:[part,b],only:0})).json();
   assert.equal(hits[0].index,1);assert.ok(Math.abs(hits[0].volume-4000)<1e-5);

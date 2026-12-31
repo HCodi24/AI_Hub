@@ -10,6 +10,26 @@ use uuid::Uuid;
 
 mod local;
 mod originals;
+
+#[tokio::test]
+#[ignore = "requires local SpaceSift with ONNX and four projector photos"]
+async fn projector_depth_evidence() {
+    let root = std::env::current_dir().unwrap();
+    let dir = root.join("target/projector/p2");
+    let mut servers = vec![];
+    crate::config::register_spacesift(&mut servers, &root.parent().unwrap().join("SpaceSift"));
+    let mut server = servers.remove(0);
+    for i in 0..4 {
+        server.args.extend(["--image".into(), format!("photo{i}"),
+            dir.join(format!("{i}.png")).to_str().unwrap().into()]);
+    }
+    let start = std::time::Instant::now();
+    let hints = preflight(&server, "projector", root.to_str().unwrap()).await;
+    fs::write(dir.join("depth-time.json"), start.elapsed().as_secs_f64().to_string()).unwrap();
+    fs::write(dir.join("hints.txt"), &hints).unwrap();
+    assert_eq!(hints.matches("\"known16\":").count(), 4);
+    assert!(hints.contains("\"regions16\":[{"));
+}
 #[cfg(feature = "native-step")]
 mod benchmark;
 

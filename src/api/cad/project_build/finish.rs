@@ -94,7 +94,9 @@ pub(super) async fn recover(
                 }
             }
         }
-        if f["optional"] != true || f["suppressed"] == true {
+        if f["optional"] != true || f["suppressed"] == true
+            || !list(&part["profileLocks"]).is_empty() || !list(&part["fits"]).is_empty()
+            || input.parts.iter().any(|p|list(&p["fits"]).iter().any(|fit|fit["host"]==part["id"])) {
             return None;
         }
         req["features"][end]["suppressed"] = json!(true);

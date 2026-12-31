@@ -150,7 +150,9 @@ pub fn checked_program(
             ..Default::default()
         };
         let radius = matches!(f.kind, Fillet | Chamfer);
-        if (f.optional && !radius) || (f.suppressed && !f.optional) {
+        let groove = matches!(f.kind, Cut) && matches!(f.support, Support::Fixed)
+            && f.value.abs() <= 1. && i + 1 == steps.len();
+        if (f.optional && !radius && !groove) || (f.suppressed && !f.optional) {
             return Err(error("INVALID_OPERATION"));
         }
         let starts = matches!(f.kind, Extrude | Revolve | Curvedrod | Loft | Sweep);

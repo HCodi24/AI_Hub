@@ -4,6 +4,8 @@ use serde_json::{json, Map, Value as V};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 mod construction;
+mod compact;
+mod primitives;
 pub(super) use construction::rebind;
 
 // Some providers duplicate the profile's end on a sketch edge. Only accept
@@ -358,6 +360,8 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                 raw,
                 if sketch {
                     "key id name plane strokes constraints"
+                } else if raw.get("op").is_some() {
+                    primitives::allowed(raw)?
                 } else {
                     "id name folder color xyz yaw shape features append repeat rod"
                 },
@@ -395,6 +399,9 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                 map.remove("repeat");
                 map.remove("id");
                 map.remove("key");
+                if !sketch && raw.get("op").is_some() {
+                    primitives::build(&mut b, &mut data, &mut sketches, i)?;
+                }
                 let mut item = if let Some(pos) = prior {
                     items[pos].clone()
                 } else if sketch {
@@ -415,6 +422,7 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                 if let Some(strokes) = data.get_mut("strokes") {
                     let strokes = strokes.as_array_mut().context("Invalid strokes")?;
                     ensure!(strokes.len() <= 1000, "Too many strokes");
+                    compact::expand(strokes, &b.vars, !list(&raw["constraints"])?.is_empty() || !list(&item["constraints"])?.is_empty())?;
                     for s in strokes {
                         let mut d = json!({"construction":false,"sides":6,"width":1,"sweep":90});
                         merge(&mut d, s)?;
@@ -444,8 +452,8 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                         ensure!(f.get("suppressed").is_none() && f.get("edgeBase").is_none(),
                             "Only the geometry backend may recover or suppress a finish");
                         if let Some(optional)=f.get("optional") {
-                            ensure!(optional.is_boolean() && matches!(f["kind"].as_str(),Some("fillet"|"chamfer")),
-                                "optional is only valid for fillet or chamfer");
+                            ensure!(optional.is_boolean() && matches!(f["kind"].as_str(),Some("fillet"|"chamfer"|"cut")),
+                                "optional is only valid for cosmetic finishes or grooves");
                         }
                     }
                     let mut fs = list(data.get("features").unwrap_or(&item["features"]))?.to_vec();
@@ -511,6 +519,15 @@ fn program(mut doc: V, cmd: &V) -> Result<V> {
                     data["name"] = json!(name);
                 }
                 b.resolve(&mut data, &id, "", i, false)?;
+                if let Some(fs)=data["features"].as_array() {
+                    for (k,f) in fs.iter().enumerate() {
+                        if f["kind"]=="cut" && f["optional"]==true {
+                            ensure!(k+1==fs.len() && (f["support"].is_null() || f["support"]=="fixed")
+                                && f["value"].as_f64().is_some_and(|v| (0.001..=1.).contains(&v.abs())),
+                                "Optional groove must be the last fixed cut, at most 1 mm deep");
+                        }
+                    }
+                }
                 b.touched.insert(id);
                 // A plane sent by the AI replaces the whole default, and the document needs its display name.
                 if sketch {
@@ -842,6 +859,11 @@ pub(super) fn compile_with_repairs(
 
 pub(super) fn compile(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
     ensure!(cmd.to_string().len() <= 512000, "Command too large");
+    let prepared;
+    let cmd = if cmd["op"] == "program" {
+        prepared = primitives::prepare(cmd)?;
+        &prepared
+    } else { cmd };
     let mut result = if cmd["op"] == "program" && construction::requested(cmd) {
         let mut expanded = cmd.clone();
         construction::prepare(doc, &mut expanded)?;

@@ -194,7 +194,15 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
             setPreview({stream,done:stream.items.length});
             nextProgress=now+16;
           }
-        },undefined,incoming?.restored?"check":"align").finally(()=>stream.finish());
+        },undefined,incoming?.restored?"check":"align").then(result=>{
+          if(live && result.preview){
+            check();
+            stream.fallback=result.preview;
+            stream.append(result.preview);
+            setPreview({stream,done:result.items.length});
+          }
+          return result;
+        }).finally(()=>stream.finish());
         check();
         const {doc,items,issues}=result;
         cache.current=result.cache;
@@ -354,7 +362,6 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
     </span>
     {waitingForEdit?<Button size="sm" onClick={()=>void stop()}>Dừng sửa</Button>
       :job && <Button size="sm" onClick={()=>job.abort("cancel")}>Dừng dựng</Button>}
-    <LiveBuildToggle/>
   </div>;
   function dismiss(){
     if(draft && file?.cadDraft===draft)updateCadFile(storeId,path,{cadDraft:undefined});

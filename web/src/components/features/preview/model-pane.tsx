@@ -7,12 +7,12 @@ import { ModelWorkspace } from "./model-workspace";
 import { ContextMenu } from "@/components/sidebar/context-menu";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
+import { AlertTriangle, Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { configApi } from "@/apis/config.api";
 import { stepCache } from "@/lib/cad/step-cache";
 import { GeometryCache, decodeParts, type ProjectStream } from "@/lib/cad/geometry-cache";
-import { LiveBuildToggle, useLiveBuild } from "../cad-editor/live-build";
+import { useLiveBuild } from "../cad-editor/live-build";
 import { stepConcurrency } from "@/lib/cad/load-model";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
@@ -168,7 +168,7 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
   </div>;
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, exportBlocked, previewing, focusIssue }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, warnings, exportBlocked, previewing, focusIssue }: {
   focusIssue?:{id:string};
   previewing?: boolean;
   exportBlocked?: boolean;
@@ -177,6 +177,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
   onBack?: () => void;
   outline?: ReactNode;
+  warnings?: string[];
   /** null while opening MSCAD, undefined for standalone model files. */
   path: string; assembly?: boolean; hidden?: boolean; project?: ProjectStream|null;
   thumbnail?: { current: HTMLCanvasElement | null };
@@ -190,6 +191,46 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const [groups, setGroups] = useState<StepGroup[]>([]);
   const [treeOpen, setTreeOpen] = useState(()=>useAppearance.getState().treeOpen??true);
   const [exportOpen, setExportOpen] = useState(false);
+  const [warningOpen, setWarningOpen] = useState(false);
+  const warningMenuId = useId();
+  const warningMenuRef = useRef<HTMLDivElement>(null);
+  const warningBtnRef = useRef<HTMLButtonElement>(null);
+  const warningCount = warnings?.length ?? 0;
+  useEffect(() => {
+    const el = warningMenuRef.current;
+    if ((tabHidden || !warningCount) && el?.matches(":popover-open")) el.hidePopover();
+  }, [tabHidden, warningCount]);
+  useEffect(() => {
+    if (!warningOpen || !hostRef.current) return;
+    let first = true;
+    const observer = new ResizeObserver(() => {
+      if (first) { first = false; return; }
+      if (warningMenuRef.current?.matches(":popover-open")) warningMenuRef.current.hidePopover();
+    });
+    observer.observe(hostRef.current);
+    return () => observer.disconnect();
+  }, [warningOpen]);
+  const positionWarningPopover = () => {
+    const btn = warningBtnRef.current;
+    const el = warningMenuRef.current;
+    if (!btn || !el) return;
+    const rect = btn.getBoundingClientRect();
+    const popWidth = Math.min(360, window.innerWidth - 16);
+    const spaceRight = window.innerWidth - rect.right - 16;
+    if (spaceRight >= Math.min(260, popWidth)) {
+      const top = Math.max(8, Math.min(rect.top, window.innerHeight - 180));
+      el.style.left = `${rect.right + 8}px`;
+      el.style.top = `${top}px`;
+      el.style.maxWidth = `${Math.min(360, spaceRight)}px`;
+      el.style.maxHeight = `${Math.max(140, window.innerHeight - top - 12)}px`;
+    } else {
+      const top = Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 200));
+      el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8))}px`;
+      el.style.top = `${top}px`;
+      el.style.maxWidth = `${popWidth}px`;
+      el.style.maxHeight = `${Math.max(140, window.innerHeight - top - 12)}px`;
+    }
+  };
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [isolated, setIsolated] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -664,7 +705,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   return (
     <div className={styles.wrap}>
       <div className={`${styles.stage} ${styles.backdrop}`} data-background={background}>
-        {(loadingProject || (state.status === "ready" && (groups.length > 0 || outline))) && (
+        {(loadingProject || (state.status === "ready" && (groups.length > 0 || outline || warningCount > 0))) && (
           <aside className={styles.tree} aria-label={project!==undefined?"Chi tiết MSCAD":"Cấu trúc cụm STEP"}>
             <button type="button" disabled={loadingProject} aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               aria-label={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
@@ -681,6 +722,59 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               <Download size={16} />
               {treeOpen && "Xuất STEP"}
             </button>}
+            {!loadingProject && warningCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  ref={warningBtnRef}
+                  className={styles.warningBtn}
+                  popoverTarget={warningMenuId}
+                  aria-expanded={warningOpen}
+                  aria-label={`Cảnh báo tham chiếu (${warningCount})`}
+                  title={`Cảnh báo tham chiếu (${warningCount}) · Không chặn lưu hoặc xuất`}
+                  onClick={positionWarningPopover}
+                >
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  {treeOpen ? (
+                    <>
+                      <span>Cảnh báo tham chiếu</span>
+                      <span className={styles.warningCount}>{warningCount}</span>
+                    </>
+                  ) : (
+                    <span className={styles.warningBadge} aria-hidden="true">{warningCount}</span>
+                  )}
+                </button>
+                <div
+                  id={warningMenuId}
+                  ref={warningMenuRef}
+                  popover="auto"
+                  className={styles.warningPopover}
+                  role="region"
+                  aria-label="Cảnh báo tham chiếu"
+                  onToggle={event => setWarningOpen(event.currentTarget.matches(":popover-open"))}
+                >
+                  <div className={styles.warningHeader}>
+                    <span className={styles.warningTitle}>
+                      <AlertTriangle size={14} aria-hidden="true" />
+                      Cảnh báo tham chiếu ({warningCount})
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.warningClose}
+                      aria-label="Đóng cảnh báo"
+                      title="Đóng"
+                      onClick={() => warningMenuRef.current?.hidePopover()}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <p className={styles.warningNote}>Không chặn lưu hoặc xuất STEP.</p>
+                  <ul className={styles.warningList}>
+                    {warnings!.map((warning, i) => <li key={i}>{warning}</li>)}
+                  </ul>
+                </div>
+              </>
+            )}
             {!loadingProject && !exportBlocked && exportOpen && <StepExportDialog groups={groups} visible={visible}
               initialName={project ? projectName || "Bản vẽ" : localModelDisplayName(path)}
               close={() => setExportOpen(false)} />}
@@ -885,33 +979,33 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               {expanded ? <Minimize size={16} /> : <Fullscreen size={16} />}
             </IconButton>}
           />
-          {tool && state.status === "ready" && (
-            <div className={styles.viewTools} role="group" aria-label={tool === "section" ? "Mặt cắt" : "Tách cụm"}>
-              {tool === "section" ? <>
-                {(["x", "y", "z"] as const).map(a => (
-                  <button key={a} type="button" className={styles.chipBtn} aria-pressed={axis === a}
-                    onClick={() => { setAxis(a); setPicked([]); }}>{a.toUpperCase()}</button>
-                ))}
-                <button type="button" className={styles.chipBtn} aria-pressed={reverse}
-                  onClick={() => { setReverse(!reverse); setPicked([]); }}>Đảo hướng</button>
-              </> : clusters.length > 1 && (
-                <button type="button" className={styles.chipBtn} aria-pressed={byGroup}
-                  onClick={() => setByGroup(!byGroup)}>Theo nhóm</button>
-              )}
-              <label>
-                <input type="range" min={0} max={100} value={tool === "section" ? cut : spread}
-                  aria-label={tool === "section" ? "Vị trí mặt cắt" : "Mức tách cụm"}
-                  onChange={event => {
-                    setPicked([]);
-                    if (tool === "section") setCut(event.target.valueAsNumber);
-                    else { setMeasureMode(false); setSpread(event.target.valueAsNumber); }
-                  }} />
-                <output>{tool === "section" ? cut : spread}%</output>
-              </label>
-              <button type="button" className={styles.chipBtn} onClick={() => changeTool(null)}>Hoàn nguyên</button>
-            </div>
-          )}
         </div>
+        {tool && state.status === "ready" && (
+          <div data-glass="preview-chrome" className={styles.viewTools} role="group" aria-label={tool === "section" ? "Mặt cắt" : "Tách cụm"}>
+            {tool === "section" ? <>
+              {(["x", "y", "z"] as const).map(a => (
+                <button key={a} type="button" className={styles.chipBtn} aria-pressed={axis === a}
+                  onClick={() => { setAxis(a); setPicked([]); }}>{a.toUpperCase()}</button>
+              ))}
+              <button type="button" className={styles.chipBtn} aria-pressed={reverse}
+                onClick={() => { setReverse(!reverse); setPicked([]); }}>Đảo hướng</button>
+            </> : clusters.length > 1 && (
+              <button type="button" className={styles.chipBtn} aria-pressed={byGroup}
+                onClick={() => setByGroup(!byGroup)}>Theo nhóm</button>
+            )}
+            <label>
+              <input type="range" min={0} max={100} value={tool === "section" ? cut : spread}
+                aria-label={tool === "section" ? "Vị trí mặt cắt" : "Mức tách cụm"}
+                onChange={event => {
+                  setPicked([]);
+                  if (tool === "section") setCut(event.target.valueAsNumber);
+                  else { setMeasureMode(false); setSpread(event.target.valueAsNumber); }
+                }} />
+              <output>{tool === "section" ? cut : spread}%</output>
+            </label>
+            <button type="button" className={styles.chipBtn} onClick={() => changeTool(null)}>Hoàn nguyên</button>
+          </div>
+        )}
 
         {state.status === "loading" && !previewing && (
           <div className={styles.progress}>
@@ -919,7 +1013,6 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
             <span role="status">{project===null?"Đang mở bản vẽ…":project?.total?`Đang dựng ${state.done??0}/${project.total} chi tiết…`:state.total
               ? `${state.done}/${state.total} file · ${Math.floor(100 * (state.done ?? 0) / state.total)}%${state.failed ? ` · ${state.failed} lỗi` : ""}`
               : "Đang tải…"}</span>
-            {project && <LiveBuildToggle/>}
             {project!==null && <Button size="sm" onClick={() => {
               cancelRef.current?.abort();
               setState({ status: "cancelled" });

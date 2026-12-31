@@ -28,7 +28,7 @@ const featureSchema = z.object({
   edgeBase:z.number().int().min(1).max(31).optional(),
   edges:z.array(z.string().max(179)).min(1).max(2).optional(),
   points:z.array(z.tuple([axis,axis,axis,mm])).min(3).max(16).optional(),
-}).strict().refine(f=>(!f.suppressed || f.optional===true) && (!f.optional || ["fillet","chamfer"].includes(f.kind)) &&
+}).strict().refine(f=>(!f.suppressed || f.optional===true) && (!f.optional || ["fillet","chamfer","cut"].includes(f.kind)) &&
   (!f.edgeBase || !!f.edges)).refine(f=>!f.edges || (!f.vertical && ["fillet","chamfer"].includes(f.kind) &&
   validEdgeGroups(f.edges))).refine(f=>(f.kind==="curvedrod")===!!f.points && (!f.points || f.points.every(([x,y,z],i,p)=>
   !i || Math.hypot(x-p[i-1][0],y-p[i-1][1],z-p[i-1][2])>=0.001)));
@@ -179,6 +179,7 @@ const nativeFailure=z.object({
   code:z.string(), step:locationIndex, sketch:z.number().int().min(0).max(2).default(0),
   stroke:locationIndex, contour:locationIndex, other:locationIndex, errorMm:z.number().nonnegative().optional(),
   nearest:z.object({material:vector,cutter:vector,delta:vector}).optional(),
+  stockAlongNormalMm:z.tuple([z.number(),z.number()]).optional(),
   repair:z.object({
     strokes:z.array(stroke).min(3).max(1000),removed:locationIndex,joined:locationIndex,
     maxShiftMm:z.number().min(0).max(1e-6),
@@ -211,6 +212,7 @@ function geometryError(part:Part, sketches:Sketch[], step:number, code:keyof typ
     ...(location?.testedSizeMm?{testedSizeMm:location.testedSizeMm}:{}),
     ...(location?.partialPositions?{partialPositions:location.partialPositions}:{}),
     ...(location?.nearest?{nearest:location.nearest}:{}),
+    ...(location?.stockAlongNormalMm?{stockAlongNormalMm:location.stockAlongNormalMm}:{}),
     ...(location?.profileError?{profileError:location.profileError}:{}),
     ...(location?.profileLock?{profileLock:location.profileLock}:{}),
     ...(location?.bounds?{bounds:location.bounds}:{}),
@@ -231,7 +233,7 @@ function geometryError(part:Part, sketches:Sketch[], step:number, code:keyof typ
     service?{cause:"service"}:undefined),{diagnostic,repair:location?.repair});
 }
 
-export function solidRequest(part: Part, sketches: Sketch[]=[],failedStep?:number) {
+export function solidRequest(part: Part, sketches: Sketch[]=[]) {
   const resolve=(id:string|undefined,step:number,second=false)=>{
     if(!id) return undefined;
     const sketch=sketches.find(s=>s.id===id);
@@ -239,8 +241,8 @@ export function solidRequest(part: Part, sketches: Sketch[]=[],failedStep?:numbe
     return {plane:sketch.plane,strokes:sketch.strokes,constraints:sketch.constraints};
   };
   return JSON.stringify({shape:part.shape,placement:{xyz:part.xyz,yaw:part.yaw},
-    features:part.features?.map((f,i)=>failedStep && i+1>=failedStep?f:
-      {...f,sketch:resolve(f.sketch,i+1),second:resolve(f.second,i+1,true)})});
+    features:part.features?.map((f,i)=>
+      ({...f,sketch:resolve(f.sketch,i+1),second:resolve(f.second,i+1,true)}))});
 }
 export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketch[]=[],parts:Part[]=[part]): Promise<Solid> {
   if(part.mount){
@@ -249,13 +251,10 @@ export async function buildSolid(part: Part, signal: AbortSignal, sketches:Sketc
     if(result.issues.length)throw result.issues[0].error;
     return result.items[0].solid;
   }
-  return requestSolid(part,signal,sketches,solidRequest(part,sketches));
-}
-async function requestSolid(part:Part,signal:AbortSignal,sketches:Sketch[],body:string,failed?:number):Promise<Solid>{
   signal.throwIfAborted();
-  if(failed)body=JSON.stringify({failed,request:JSON.parse(body)});
+  const body=solidRequest(part,sketches);
   if (new Blob([body]).size>2*1024*1024) throw Error("Dữ liệu dựng hình vượt 2 MiB.");
-  const response = await fetch(failed?"/api/cad/preview-step":"/api/cad/primitive", {
+  const response = await fetch("/api/cad/primitive", {
     method: "POST", headers: { "Content-Type": "application/json" }, signal,
     body,
   });
@@ -408,29 +407,15 @@ export function sideCutCandidate(doc:Project,{part,error}:PartIssue):Project|und
   return {...doc,parts:doc.parts.map(p=>p===part?{...part,features}:p)};
 }
 
-// One bounded retry on the failing part. Never add this solid to build results or archives.
-export async function previewBeforeFailure(doc:Project,issue:PartIssue,signal:AbortSignal,cache:Map<string,Solid>){
-  const {part,error}=issue,d=error.diagnostic;
-  if(issue.status!=="failed" || !d?.step || d.code==="PROFILE_MISMATCH" || d.partId!==part.id || !part.features?.[d.step-1] ||
-    (d.step===1 && !part.shape))return;
-  const prefix={...part,features:part.features.slice(0,d.step-1)};
-  try{
-    signal.throwIfAborted();
-    const solid=part.mount
-      ? await buildSolid(prefix,signal,doc.sketches,doc.parts)
-      : cache.get(solidRequest(prefix,doc.sketches))??await requestSolid(prefix,signal,doc.sketches??[],
-          solidRequest(part,doc.sketches,d.step),d.step);
-    signal.throwIfAborted();
-    if(!solid.volume)return;
-    return {part:{...prefix,name:part.name+" · Tạm đến bước "+(d.step-1),color:"#d89232"},solid,
-      step:d.step-1,sketch:!part.mount && !part.shape?doc.sketches?.find(s=>s.id===d.sketchId):undefined};
-  }catch{
-    signal.throwIfAborted();
-    // An invalid earlier feature must not hide the original diagnostic.
-  }
-}
 
+
+const cutChange=z.object({id:z.string(),step:z.number().int().positive().max(32),method:z.enum(["reverse","extend","shift","linked"]),
+  strokeIndex:z.number().int().nonnegative().optional(),center:point.optional(),end:point.optional(),
+  value:axis,origin:vector,removedMm3:z.number().positive()});
 const buildFrame=z.object({
+  preview:z.object({step:z.number().int().min(0).max(31),bounds:z.array(z.number()).length(6),volume:z.number().positive()}).optional(),
+  grooveCorrection:z.object({id:z.string().uuid(),step:z.number().int().positive().max(32),
+    features:z.array(featureSchema).min(1).max(32),sketches:z.array(sketchSchema).min(1).max(2)}).optional(),
   index:z.number().int().nonnegative(),bytes:z.number().int().min(0).max(256*1024*1024),
   cached:z.boolean().optional(),waiting:locationIndex.optional(),profileError:z.string().optional(),
   profileErrorStep:z.number().int().positive().max(32).optional(),
@@ -443,9 +428,8 @@ const buildFrame=z.object({
   bounds:z.array(z.number().finite()).length(6).optional(),
   error:nativeFailure.extend({status:locationIndex.optional(),fixedCut:z.boolean().optional(),cycle:z.array(locationIndex).optional()}).optional(),
   correction:z.object({id:z.string(),code:z.string(),step:locationIndex,repair:nativeFailure.shape.repair}).optional(),
-  cutCorrection:z.object({id:z.string(),step:z.number().int().positive(),method:z.enum(["reverse","extend","shift","linked"]),
-    strokeIndex:z.number().int().nonnegative().optional(),center:point.optional(),end:point.optional(),
-    value:axis,origin:vector,removedMm3:z.number().positive()}).optional()
+  cutCorrection:cutChange.optional(),
+  cutCorrections:z.array(cutChange).min(1).max(4).optional()
 });
 
 async function* frames(stream:ReadableStream<Uint8Array>,signal:AbortSignal){
@@ -483,7 +467,7 @@ async function* frames(stream:ReadableStream<Uint8Array>,signal:AbortSignal){
   }finally{await reader.cancel().catch(()=>{});}
 }
 
-type ProjectBuild={doc:Project;items:{part:Part;solid:Solid}[];issues:PartIssue[];cache:Map<string,Solid>;repairs:string[];corrections:SketchRepair[];warnings:string[];traceRoles?:TraceRoles};
+type ProjectBuild={doc:Project;items:{part:Part;solid:Solid}[];issues:PartIssue[];cache:Map<string,Solid>;repairs:string[];corrections:SketchRepair[];warnings:string[];traceRoles?:TraceRoles;preview?:{part:Part;solid:Solid;step:number;sketch?:Sketch}};
 export async function buildProject(project:Project,signal:AbortSignal,previous:Map<string,Solid>,repair=false,
   onReady?:(item:{part:Part;solid:Solid})=>void,only?:number,assembly?:"check"|"align"):Promise<ProjectBuild>{
   signal.throwIfAborted();
@@ -497,7 +481,8 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
     try{return previous.get(solidRequest(p,doc.sketches));}catch{return;}
   });
   const response=await fetch("/api/cad/build-project",{method:"POST",signal,headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({parts,sketches:doc.sketches,bindings:doc.bindings,cached:hits.map(Boolean),repair,only})});
+    body:JSON.stringify({parts,sketches:doc.sketches,bindings:doc.bindings,cached:hits.map(Boolean),repair,only,preview:!!onReady})});
+  let preview:ProjectBuild["preview"];
   if(!response.ok || !response.body)throw Error("Không dựng được dự án ("+response.status+"). Kiểm tra backend MutiS.",{cause:"service"});
   const seen=new Set<number>();
   for await(const {meta:m,data} of frames(response.body,signal)){
@@ -518,6 +503,12 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
         e.code==="INVALID_MOUNT"?Error("Kiểm tra chi tiết chuẩn và trạng thái cố định."):
         Object.assign(geometryError(part,doc.sketches??[],e.step,code,e.source,e),{fixedCut:e.fixedCut});
       if(error.cause==="service")throw error;
+      if(m.preview && m.preview.step+1===e.step && data.length && onReady){
+        const {step,volume,bounds}=m.preview;
+        preview={step,part:{...part,features:part.features?.slice(0,step),color:"#d89232",name:part.name+" · Tạm đến bước "+step},
+          solid:{step:new ArrayBuffer(0),packet:data.buffer.slice(0),volume,bounds},
+          sketch:!part.mount && !part.shape?doc.sketches?.find(s=>s.id===part.features?.[step]?.sketch):undefined};
+      }
       issues.push({part,status:"failed",error});
       continue;
     }
@@ -525,13 +516,24 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
       {step:data.buffer.slice(0,m.stepSize),packet:data.buffer.slice(m.stepSize),volume:m.volume,bounds:m.bounds}:undefined;
     if(!solid)throw Error("Thiếu hình học MSCAD.",{cause:"service"});
     const fix=m.correction;
+    if(m.grooveCorrection){
+      const {id,step,features,sketches}=m.grooveCorrection;
+      const before=doc.sketches?.find(s=>s.id===id);
+      if(!repair || only!==undefined || !before || part.features?.[step-1]?.sketch!==id ||
+        sketches[0].id!==id || m.cached || fix || m.cutCorrection || m.finishCorrections)
+        throw Error("Không thể xác nhận bản sửa rãnh.",{cause:"service"});
+      doc.sketches=doc.sketches!.map(s=>s===before?sketches[0]:s).concat(sketches.slice(1));
+      part=parts[i]={...part,features};
+      corrections.push({before,after:sketches[0],summary:"Đã căn lại dao cắt rãnh theo bề mặt · "+before.name,
+        failure:{partId:part.id,step,code:"CUT_NO_EFFECT"}});
+    }
     if(m.finishCorrections){
       const features=[...part.features??[]];
       let last=0;
       for(const {step,method,before} of m.finishCorrections){
         const f=features[step-1];
         if(!repair || only!==undefined || m.cached || fix || m.cutCorrection || step<=last ||
-          !f || !["fillet","chamfer"].includes(f.kind) || f.suppressed ||
+          !f || (!["fillet","chamfer"].includes(f.kind) && !(method==="suppress" && f.kind==="cut")) || f.suppressed ||
           doc.bindings?.some(b=>b.id===part.id && (method==="move" || b.field.startsWith("features."+(step-1)+"."))) ||
           (method==="suppress"? !f.optional || before!==undefined :
             !before || before>=step || !f.edges || f.edgeBase || !features.slice(before-1,step-1).every(v=>["cut","fuse"].includes(v.kind)) ||
@@ -553,8 +555,10 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
       if(f.suppressed)warnings.push(label+" · Đã bỏ qua bước tùy chọn, giữ lại trong lịch sử.");
       else if(f.edgeBase)warnings.push(label+" · Dùng cạnh còn lại theo biên trước bước "+f.edgeBase+".");
     });
-    if(m.cutCorrection){
-      const cut=m.cutCorrection,feature=part.features?.[cut.step-1],current=doc.sketches?.find(s=>s.id===cut.id);
+    if(m.cutCorrections && (m.cached || m.cutCorrection || m.grooveCorrection || m.finishCorrections))
+      throw Error("Dữ liệu sửa phép cắt không nhất quán.",{cause:"service"});
+    for(const cut of m.cutCorrections ?? (m.cutCorrection?[m.cutCorrection]:[])){
+      const feature=part.features?.[cut.step-1],current=doc.sketches?.find(s=>s.id===cut.id);
       const before=cut.method==="linked"?project.sketches?.find(s=>s.id===cut.id):current;
       if(!repair || only!==undefined || fix || !before || feature?.kind!=="cut" || feature.sketch!==cut.id)
         throw Error("Không thể xác nhận phép khoét đã sửa.",{cause:"service"});
@@ -633,7 +637,7 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
         warnings.push((target.source==="photo"?"Ước lượng từ ảnh":"Giả định của AI")+" · "+(target.part?selected[0].part.name:"Toàn cụm")+" · "+target.size.join(" × ")+" mm, đo được "+size.map(v=>+v.toFixed(2)).join(" × ")+" mm");
     }
   }
-  return {doc,items:items.sort(order),issues:issues.sort(order),cache,repairs:corrections.map(c=>c.summary),corrections,warnings,traceRoles:roles};
+  return {doc,items:items.sort(order),issues:issues.sort(order),cache,repairs:corrections.map(c=>c.summary),corrections,warnings,traceRoles:roles,preview};
 }
 
 export function canSaveFitDraft(issues:PartIssue[]){

@@ -49,6 +49,10 @@ const MAX_IMAGES: usize = 4;
 const MAX_IMAGE_DATA: usize = 8 * 1024 * 1024;
 
 impl McpClient {
+    pub(crate) fn take_last_image(&mut self) -> Option<ToolImage> {
+        self.images.pop()
+    }
+
     /// Starts the server in `folder` and performs the MCP handshake.
     pub async fn start(config: &McpServerConfig, folder: &str) -> Result<Self> {
         let path = cli_support::resolve_executable(&config.command, None)

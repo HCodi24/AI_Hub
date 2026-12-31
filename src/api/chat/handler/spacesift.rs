@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::{collections::VecDeque, time::Duration};
 use tokio::sync::Mutex;
+mod depth;
 
 // Only summaries are retained. Every request must first resolve its own grants.
 static CACHE: Mutex<VecDeque<([u8; 32], Value)>> = Mutex::const_new(VecDeque::new());
@@ -51,18 +52,27 @@ async fn summary(
     config.args = args;
     let mut client = McpClient::start(&config, folder).await.ok()?;
     let raw = client
-        .call("analyze_image", json!({"image_id":id}))
+        .call("analyze_image", json!({"image_id":id,"preview":cached.is_none()}))
         .await
         .ok()?;
-    let data: Value = serde_json::from_str(&raw).ok()?;
+    // McpClient appends a marker for the preview after the JSON text.
+    let data: Value = serde_json::from_str(raw.strip_suffix("\n[image]").unwrap_or(&raw)).ok()?;
     if data["image_id"] != id {
         return None;
     }
     let mut value = json!({"edges":data["edges_2d"],"near":data["near_pct_grid"],"detail":data["evidence_2d"]});
-    if let Some(old) = cached {
-        value["near"] = old["near"].clone();
-        value["detail"] = old["detail"].clone();
+    if let Some(mut old) = cached {
+        old["edges"] = value["edges"].take();
+        return Some(old);
     } else if data["depth_status"] == "ready" {
+        if let Some(map) = client.take_last_image()
+            .filter(|image| image.mime == "image/png")
+            .and_then(|image| depth::describe(&image.data, data["width"].as_u64()?, data["height"].as_u64()?))
+        {
+            for field in ["near", "regions16", "known16"] {
+                value[field] = map[field].clone();
+            }
+        }
         let mut base = value.clone();
         if let Some(edges) = base["edges"].as_object_mut() {
             edges.remove("review_2d");
@@ -141,7 +151,7 @@ async fn individual(server: &McpServerConfig, chat: &str, folder: &str) -> Strin
     if result.iter().all(Option::is_none) {
         return "\nSpaceSift unavailable. Use the original images only.".into();
     }
-    format!("\nSpaceSift 2D hints in reference order. near is a 4x4 grid from top left, higher is closer within that photo only, never mm. Null means unknown. No tool calls. {DETAIL} {}",json!(result))
+    format!("\nSpaceSift 2D hints in reference order. near is an 8x8 grid (fallback 4x4), rows from top left. regions16 contains selected 4x4 tiles at zero-based xy on a 16x16 grid. known16 counts reliable cells out of 256. Higher is closer within that photo only, never mm. Null means unknown. No tool calls. {DETAIL} {}",json!(result))
 }
 
 const DETAIL: &str = "detail/evidence_2d has aligned 10x10 rows top-left first: rgb is 3 hex digits per cell, edges 0-9 indicates color edge density, near 0-9 relative closeness, '-' unknown. Check the original RGB for openings, separate panels, ribs and fine grilles even where depth is smooth. Exclude rulers, hands, reflections and background. Color transitions are not proof of a joint or cut.";

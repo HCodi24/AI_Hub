@@ -352,10 +352,20 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                     }
                     if(cuts) for(auto& cut:*cuts) if(cut.step==step)
                         cut={step,a.axes,shape,tool,face};
-                    const double before=volume(shape);
+                    const TopoDS_Shape stock=shape;
+                    const double before=volume(stock);
                     shape=BRepAlgoAPI_Cut(shape,tool).Shape();
                     if(shape.IsNull()) return failure.fail("INVALID_SOLID");
-                    if(volume(shape)>=before) return failure.fail("CUT_NO_EFFECT");
+                    const double removed=before-volume(shape);
+                    if(removed<=0.) return failure.fail("CUT_NO_EFFECT");
+                    // A tangent tool can split a face and change the volume sum by roundoff.
+                    // Confirm actual material in that case, preserving genuine small cuts.
+                    if(removed<=before*1e-12) {
+                        BRepAlgoAPI_Common overlap(stock,tool);
+                        if(!overlap.IsDone()) return failure.fail("INVALID_SOLID");
+                        if(!TopExp_Explorer(overlap.Shape(),TopAbs_SOLID).More())
+                            return failure.fail("CUT_NO_EFFECT");
+                    }
                     if(nested) {
                         TopExp_Explorer solids(shape,TopAbs_SOLID);
                         if(!solids.More()) return failure.fail("INVALID_SOLID");

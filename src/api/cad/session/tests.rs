@@ -1,4 +1,132 @@
 use super::*;
+
+#[cfg(feature = "native-step")]
+#[tokio::test]
+#[ignore = "requires a recorded projector program in target/projector/p2"]
+async fn projector_recovery_build() {
+    use std::fs;
+    let arm = std::env::var("MSCAD_ARM").unwrap();
+    assert!(matches!(arm.as_str(), "mscad" | "space"));
+    let root = if std::env::var_os("MSCAD_P3").is_some() {
+        assert_eq!(arm, "space");
+        "target/projector/p3"
+    } else { "target/projector/p2" };
+    let dir = std::path::Path::new(root).join(arm);
+    let raw = fs::read_to_string(dir.join("answer.txt")).unwrap();
+    let dir = dir.join("replay");
+    fs::create_dir_all(&dir).unwrap();
+    let cmd: Value = serde_json::from_str(raw.trim().trim_start_matches("```json").trim_end_matches("```")).unwrap();
+    let start = std::time::Instant::now();
+    let mut doc = compiler::compile(&json!({"name":"Projector","parts":[]}), &cmd, None).unwrap()["doc"].clone();
+    fs::write(dir.join("project.json"), doc.to_string()).unwrap();
+    doc["cached"] = json!(vec![false; doc["parts"].as_array().unwrap().len()]);
+    doc["repair"] = json!(true);
+    doc["preview"] = json!(true);
+    let body = crate::api::cad::project_build::build(axum::Json(serde_json::from_value(doc).unwrap())).await.unwrap();
+    let bytes = axum::body::to_bytes(body, 256 * 1024 * 1024).await.unwrap();
+    fs::write(dir.join("build-time.json"), start.elapsed().as_secs_f64().to_string()).unwrap();
+    fs::write(dir.join("stream.bin"), bytes).unwrap();
+}
+
+fn primitive_program() -> Value {
+    json!({"op":"program","parameters":{"R":10},"defaultPlane":"XZ",
+        "sketches":[{"key":"s","offset":2,"strokes":[{"kind":"rect","a":[0,0],"b":[4,6]}]},
+            {"key":"t","plane":"YZ","offset":3,"strokes":[{"kind":"circle","a":[0,0],"b":[2,0]}]}],
+        "templates":{"rim":{"op":"ring","axis":"Y","outer":"=R-i","inner":"=R-i-1","depth":2}},
+        "parts":[{"use":"rim","repeat":2,"center":[0,"=3*i",4]},
+            {"use":"rim","depth":3,"outer":5,"inner":4},
+            {"op":"box","size":[4,6],"depth":5},
+            {"op":"cylinder","axis":"X","radius":3,"depth":7}]})
+}
+
+#[test]
+fn primitive_bindings_and_limits() {
+    let empty=json!({"name":"QA","parts":[]});
+    let doc=&compiler::compile(&empty,&primitive_program(),None).unwrap()["doc"];
+    let s=&doc["sketches"];
+    assert_eq!(s[0]["plane"]["origin"],json!([0,2,0]));
+    assert_eq!(s[1]["plane"]["origin"],json!([3,0,0]));
+    assert_eq!(s[3]["plane"]["origin"],json!([0,3,4]));
+    assert_ne!(s[2]["id"],s[3]["id"]);
+    assert_eq!(doc["parts"][2]["features"][0]["value"].as_f64(),Some(-3.));
+    let edit=compiler::compile(doc,&json!({"op":"program","parameters":{"R":12}}),None).unwrap();
+    assert_eq!(edit["doc"]["sketches"][3]["strokes"][0]["b"][0],11);
+    for bad in [json!({"use":"missing"}),json!({"use":"rim","repeat":101}),
+        json!({"use":"rim","inner":11}),json!({"use":"rim","axis":"Q"}),
+        json!({"use":"rim","repeat":11}),json!({"use":"rim","extra":0})] {
+        let mut cmd=primitive_program();
+        cmd["parts"][0]=bad;
+        assert!(compiler::compile(&empty,&cmd,None).is_err());
+    }
+}
+
+#[cfg(feature="native-step")]
+#[tokio::test]
+async fn primitive_native_volumes() {
+    let doc=&compiler::compile(&json!({"name":"QA","parts":[]}),&primitive_program(),None).unwrap()["doc"];
+    let pi=std::f64::consts::PI;
+    for (i,volume) in [38.*pi,34.*pi,27.*pi,120.,63.*pi].into_iter().enumerate() {
+        let mut fs=doc["parts"][i]["features"].clone();
+        let s=&doc["sketches"][i+2];
+        assert_eq!(fs[0]["sketch"],s["id"]);
+        fs[0]["sketch"]=json!({"plane":s["plane"],"strokes":s["strokes"]});
+        let req=serde_json::from_value(json!({"features":fs})).unwrap();
+        let (_,_,metrics)=crate::api::cad::native_step::generate(req).await.unwrap();
+        assert!((metrics[6]-volume).abs()<1e-5);
+    }
+}
+
+fn compact_panel() -> Value {
+    json!({"op":"program","parameters":{"W":100,"R":8,"D":4},
+        "sketches":[{"key":"body","strokes":[{"kind":"roundedRect","a":[0,0],"b":["=W",60],"radius":"=R"}]},
+        {"key":"holes","strokes":[{"kind":"hole","a":[12,12],"diameter":"=D","grid":[3,3,10,10],"stagger":5,"mirrorU":"=W/2"},
+            {"kind":"slot","a":[15,46],"b":[25,46],"width":4,"mirrorU":"=W/2"}]}],
+        "parts":[{"name":"Panel","features":[{"kind":"extrude","sketch":"body","value":5},
+            {"kind":"cut","sketch":"holes","value":5}]}]})
+}
+
+#[test]
+fn compact_panel_parameters_and_limits() {
+    let empty=json!({"name":"QA","parts":[]});
+    let mut cmd=compact_panel();
+    let doc=compiler::compile(&empty,&cmd,None).unwrap()["doc"].clone();
+    let changed=compiler::compile(&doc,&json!({"op":"program","parameters":{"W":120,"R":10,"D":6}}),None).unwrap();
+    let sketches=&changed["doc"]["sketches"];
+    assert_eq!(sketches[0]["strokes"].as_array().unwrap().len(),8);
+    assert_eq!(sketches[0]["strokes"][1]["a"],json!([110,10]));
+    let cuts=&sketches[1]["strokes"];
+    assert_eq!(cuts.as_array().unwrap().len(),6);
+    assert_eq!(cuts[0]["b"],json!([15,12]));
+    assert_eq!(cuts[1]["a"][0].as_f64(),Some(17.));
+    assert_eq!(cuts[2]["a"],json!([108,12]));
+    assert_eq!(cuts[2]["grid"][2].as_f64(),Some(-10.));
+    assert_eq!(cuts[5]["a"],json!([105,46]));
+    cmd["parameters"]["R"]=json!(30);
+    assert!(compiler::compile(&empty,&cmd,None).is_err());
+    cmd=compact_panel();
+    cmd["sketches"][1]["strokes"][0]["grid"]=json!([20,30,5,5]);
+    assert!(compiler::compile(&empty,&cmd,None).is_err());
+    cmd=compact_panel();
+    cmd["parts"][0]["features"][1]["optional"]=json!(true);
+    assert!(compiler::compile(&empty,&cmd,None).is_err());
+}
+
+#[cfg(feature="native-step")]
+#[tokio::test]
+async fn compact_panel_native_volume() {
+    let plan=compiler::compile(&json!({"name":"QA","parts":[]}),&compact_panel(),None).unwrap();
+    let doc=&plan["doc"];
+    let mut features=doc["parts"][0]["features"].clone();
+    for (i,f) in features.as_array_mut().unwrap().iter_mut().enumerate(){
+        let s=&doc["sketches"][i];
+        f["sketch"]=json!({"plane":s["plane"],"strokes":s["strokes"]});
+    }
+    let req=serde_json::from_value(json!({"features":features})).unwrap();
+    let (_,_,metrics)=crate::api::cad::native_step::generate(req).await.unwrap();
+    let pi=std::f64::consts::PI;
+    let area=100.*60.-(4.-pi)*64.-18.*pi*4.-2.*(40.+pi*4.);
+    assert!((metrics[6]-area*5.).abs()<1e-5,"{metrics:?}");
+}
 #[test]
 fn follow_up() {
     for (text, expected) in [

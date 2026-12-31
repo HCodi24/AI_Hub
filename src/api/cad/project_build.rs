@@ -68,6 +68,8 @@ pub(crate) struct Input {
     cached: Vec<bool>,
     #[serde(default)]
     repair: bool,
+    #[serde(default)]
+    preview: bool,
     only: Option<usize>,
 }
 
@@ -212,7 +214,7 @@ pub(super) async fn verify(proposal: &Value) -> Result<Quality,StatusCode> {
     let input = Input {
         parts: parts.clone(), sketches: list(&doc["sketches"]).to_vec(),
         bindings: list(&doc["bindings"]).to_vec(),
-        cached: vec![], repair: false, only: None,
+        cached: vec![], repair: false, preview: false, only: None,
     };
     if parts.len()>1 && !assembly::check(&input,false).await?["issues"].as_array().ok_or(bad)?.is_empty(){
         return Err(bad)
@@ -346,6 +348,9 @@ async fn correct_cut(input:&Input,i:usize,step:usize,error:&Value)->Option<Solid
 }
 
 mod finish;
+mod recovery;
+#[cfg(feature="native-step")]
+mod through;
 async fn build_part(input: &Input, i: usize) -> Result<Solid, Value> {
     let mut request = input.request(i)?;
     let mut error = match run(request.clone()).await {
@@ -360,6 +365,9 @@ async fn build_part(input: &Input, i: usize) -> Result<Solid, Value> {
     if input.repair && input.only.is_none() && error["code"] == "CUT_NO_EFFECT" {
         #[cfg(feature="native-step")]
         if let Some(solid)=correct_cut(input,i,step,&error).await {return Ok(solid)}
+        #[cfg(feature="native-step")]
+        if let Some(solid)=through::recover(input,i,step,&mut error).await {return Ok(solid)}
+        if let Some(solid)=recovery::groove(input,i,step,&error).await {return Ok(solid)}
         if let Some(positions) = partial_positions(input,i).await {
             error["partialPositions"] = positions;
         }
@@ -441,6 +449,8 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
         }
     }
     let stream = async_stream::stream! {
+        let mut input=input;
+        let mut preview=input.preview;
         let mut corrected:HashMap<usize,Solid>=HashMap::new();
         #[cfg(feature="native-step")]
         if invalid.is_empty() && input.repair && input.only.is_none() {
@@ -459,8 +469,27 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
                 ready[i]=true;reused[i]=true;json!({"cached":true})
             }else{
                 match build_part(&input,i).await {
-                    Ok(s)=>{ready[i]=true;data=s.data;s.meta}
-                    Err(e)=>json!({"error":e})
+                    Ok(s)=>{
+                        if let Some(change)=s.meta.get("grooveCorrection"){
+                            recovery::apply(&mut input,i,change);
+                        }
+                        for cut in list(&s.meta["cutCorrections"]) {
+                            let k = cut["step"].as_u64().unwrap() as usize - 1;
+                            input.parts[i]["features"][k]["value"] = cut["value"].clone();
+                        }
+                        ready[i]=true;data=s.data;s.meta
+                    }
+                    Err(e)=>{
+                        let mut failure=json!({"error":e});
+                        if preview && e["step"].as_u64().is_some_and(|k|k>0) {
+                            preview=false;
+                            if let Some((preview_meta,mesh))=recovery::prefix(&input,i,&e).await {
+                                failure["preview"]=preview_meta;
+                                data=mesh;
+                            }
+                        }
+                        failure
+                    }
                 }
             };
             if ready[i] && input.parts[i].get("profileLocks").is_some(){

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
-import { ArrowLeft, Box, ChevronDown, FileText, Folder, MoreHorizontal, PencilRuler, Plus, Redo2, Save, Scissors, Settings, Trash2, Undo2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Box, ChevronDown, ChevronRight, Copy, FileText, FlipHorizontal2, Folder, Layers, MoreHorizontal, Pencil, PencilRuler, Plus, Radius, Redo2, RotateCw, Save, Scissors, Settings, Slash, Spline, Square, Trash2, Undo2 } from "lucide-react";
 import { Dialog } from "@/components/dialog/dialog";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { notify } from "@/components/toast/toast";
 import { buildProject, buildWithRepair, canSaveFitDraft, deserialize, maxFile, pack, serialize, start, unpack,
-  type History, type Part, type PartIssue, type Project, type Solid } from "@/lib/cad/mscad";
+  type Feature, type History, type Part, type PartIssue, type Project, type Solid } from "@/lib/cad/mscad";
 import { drawDrawing } from "./drawing-thumbnail";
 import { SaveNameButton } from "./save-name-button";
 import { cadAction, deleteCadDrawing } from "../preview/cad-session";
@@ -18,7 +18,7 @@ import { AiCadPane } from "./ai-cad-pane";
 import { LiveBuildToggle } from "./live-build";
 import { AssemblyTools } from "./assembly-tools";
 import { TechnicalSheet } from "./technical-sheet";
-import { previewBeforeFailure, sideCutCandidate, solidRequest } from "@/lib/cad/mscad";
+import { sideCutCandidate, solidRequest } from "@/lib/cad/mscad";
 import { ModelPane } from "../preview/model-pane";
 import { GeometryCache, ProjectStream } from "@/lib/cad/geometry-cache";
 import { DimensionMismatch, formatMeasurement, measureGeometry } from "@/lib/cad/cad-program";
@@ -28,6 +28,27 @@ import type { Sketch } from "@/lib/cad/mscad";
 import styles from "./project-pane.module.css";
 
 const prefix = "mscad:v1:";
+const shapeNames = { box: "Hộp", cylinder: "Trụ", cone: "Nón", sphere: "Cầu" } as const;
+const featureMeta: Record<Feature["kind"], { name: string; tone: "add" | "cut" | "finish" | "transform"; icon: ReactNode }> = {
+  extrude: { name: "Đùn khối", tone: "add", icon: <Box size={13} aria-hidden="true" /> },
+  fuse: { name: "Cộng khối", tone: "add", icon: <Plus size={13} aria-hidden="true" /> },
+  revolve: { name: "Xoay khối", tone: "add", icon: <RotateCw size={13} aria-hidden="true" /> },
+  loft: { name: "Nối tiết diện", tone: "add", icon: <Layers size={13} aria-hidden="true" /> },
+  sweep: { name: "Quét đường dẫn", tone: "add", icon: <Spline size={13} aria-hidden="true" /> },
+  curvedrod: { name: "Thanh cong", tone: "add", icon: <Spline size={13} aria-hidden="true" /> },
+  cut: { name: "Cắt đùn", tone: "cut", icon: <Scissors size={13} aria-hidden="true" /> },
+  common: { name: "Giữ phần giao", tone: "cut", icon: <Layers size={13} aria-hidden="true" /> },
+  shell: { name: "Tạo vỏ", tone: "cut", icon: <Square size={13} aria-hidden="true" /> },
+  fillet: { name: "Bo cạnh", tone: "finish", icon: <Radius size={13} aria-hidden="true" /> },
+  chamfer: { name: "Vát cạnh", tone: "finish", icon: <Slash size={13} aria-hidden="true" /> },
+  pattern: { name: "Nhân bản", tone: "transform", icon: <Copy size={13} aria-hidden="true" /> },
+  mirror: { name: "Đối xứng", tone: "transform", icon: <FlipHorizontal2 size={13} aria-hidden="true" /> },
+};
+function shapeSummary(shape: NonNullable<Part["shape"]>) {
+  if (shape.kind === "box") return `${shape.length}×${shape.width}×${shape.height} mm`;
+  if (shape.kind === "sphere") return `R${shape.radius} mm`;
+  return `R${shape.radius} · ${shape.height} mm`;
+}
 export type BuiltPart = { part: Part; solid: Solid };
 /** Preview tab that lists the drawings. Not a drawing itself. */
 export const projectsPath = "mscad-projects:";
@@ -295,8 +316,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       stream.missingRegions=result.issues.flatMap(({assembly})=>
         (assembly?.fitErrors??(assembly?.fit?[assembly.fit]:[])).flatMap(f=>f.missingRegions??[]));
       if(failure && !failure.assembly && !result.items.some(i=>i.part.id===failure.part.id)){
-        stream.fallback=await previewBeforeFailure(doc,failure,job.signal,cache.current);
-        job.signal.throwIfAborted();
+        stream.fallback=result.preview;
         if(!stream.fallback && pending && lastGood.current?.doc===savedDoc){
           const prior=lastGood.current.items.find(i=>i.part.id===failure.part.id);
           if(prior)stream.fallback={...prior,part:{...prior.part,name:prior.part.name+" · Bản đã lưu",color:"#d89232"}};
@@ -417,24 +437,60 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   }
   const folders = [...new Set(doc.parts.map(p => p.folder))];
   const outline = selected && !drawing && !panel ? <details className={styles.outline} key={selected.id} open>
-      <summary>Cây dựng hình · {selected.name} ({selected.features?.length??0})</summary>
-      <div>
-        <span>Origin · {selected.xyz.join(", ")} mm</span>
-        {selected.shape && <button onClick={()=>edit(selected)}>Khối gốc · {selected.shape.kind}</button>}
+      <summary title={`Cây dựng hình · ${selected.name}`}>
+        <ChevronRight size={14} className={styles.outlineChevron} aria-hidden="true" />
+        <span className={styles.outlineHeading}>Cây dựng hình · {selected.name}</span>
+        <span className={styles.outlineBadge}>{selected.features?.length ?? 0}</span>
+      </summary>
+      <div className={styles.outlineBody}>
+        <div className={styles.outlineOrigin}>
+          <span>Gốc tọa độ</span>
+          <code>{selected.xyz.join(", ")} mm</code>
+        </div>
+        {selected.shape && <section className={styles.outlineStep}>
+          <button type="button" className={styles.outlineFeature} onClick={()=>edit(selected)}
+            title={`Khối gốc · ${shapeNames[selected.shape.kind]} · ${shapeSummary(selected.shape)}`}>
+            <span className={styles.outlineIndex}>00</span>
+            <span className={styles.outlineIcon} data-tone="add"><Box size={13} aria-hidden="true" /></span>
+            <span className={styles.outlineName}>Khối gốc · {shapeNames[selected.shape.kind]}</span>
+            <small className={styles.outlineMeta}>{shapeSummary(selected.shape)}</small>
+          </button>
+        </section>}
         {selected.features?.map((f,i,list)=>{
           const n=list.slice(0,i+1).filter(x=>x.kind===f.kind).length;
-          const label=f.kind[0].toUpperCase()+f.kind.slice(1)+String(n).padStart(3,"0");
-          const dimension=f.kind==="pattern"?f.count+" lần · "+f.value+" mm":
-            f.kind==="revolve"?f.value+"°":f.kind==="mirror"?["YZ","XZ","XY"][f.axis]:
-            f.support==="through"?"Xuyên · "+Math.abs(list[0].value)+" mm":
-            ["loft","sweep"].includes(f.kind)?"":(f.kind==="fillet"?"R":"")+f.value+" mm";
+          const meta=featureMeta[f.kind];
+          const label=`${meta.name} ${String(n).padStart(2,"0")}`;
+          const dimension=f.kind==="pattern"?`${f.count}× · ${f.value} mm`:
+            f.kind==="revolve"?`${f.value}°`:f.kind==="mirror"?["YZ","XZ","XY"][f.axis]:
+            f.support==="through"?`Xuyên · ${Math.abs(list[0].value)} mm`:
+            ["loft","sweep","curvedrod"].includes(f.kind)?"":`${f.kind==="fillet"?"R":""}${f.value} mm`;
+          const detail=(f.support==="end"?"Mặt cuối · ":"")+dimension;
           const failed=selectedIssue?.error.diagnostic?.step===i+1;
-          return <section key={i} data-failed={failed || undefined}>
-            {[f.sketch,f.second].map(ref=>{
-              const s=sketches.find(item=>item.id===ref);
-              return s && <button key={ref} onClick={()=>setSketch(s.id)}>{s.name}<small>{s.plane.label}</small></button>;
-            })}
-            <button onClick={()=>setFeature(i)}>{failed && "Lỗi bước "+(i+1)+" · "}{label}<small>{f.support==="end"?"Mặt cuối · ":""}{dimension}</small></button>
+          const childSketches=[f.sketch,f.second]
+            .map(ref=>sketches.find(item=>item.id===ref))
+            .filter((item): item is Sketch => Boolean(item));
+          const stepTitle=[`Bước ${i+1}`, label, detail, f.suppressed?"tạm ẩn":"", failed?"lỗi":""].filter(Boolean).join(" · ");
+          return <section key={i} className={styles.outlineStep} data-failed={failed || undefined} data-suppressed={f.suppressed || undefined}>
+            <button type="button" className={styles.outlineFeature} onClick={()=>setFeature(i)} title={stepTitle}>
+              <span className={styles.outlineIndex}>{String(i+1).padStart(2,"0")}</span>
+              <span className={styles.outlineIcon} data-tone={meta.tone}>
+                {failed ? <AlertCircle size={13} aria-hidden="true" /> : meta.icon}
+              </span>
+              <span className={styles.outlineName}>{label}</span>
+              {failed ? <span className={styles.outlineFailTag}>Lỗi</span> :
+                f.suppressed ? <span className={styles.outlineMutedTag}>Tạm ẩn</span> :
+                detail && <small className={styles.outlineMeta}>{detail}</small>}
+            </button>
+            {childSketches.length>0 && <div className={styles.outlineChildren}>
+              {childSketches.map(s=>(
+                <button type="button" key={s.id} className={styles.outlineSketch} onClick={()=>setSketch(s.id)}
+                  title={`Mở Sketch: ${s.name} (${s.plane.label})`}>
+                  <Pencil size={11} aria-hidden="true" />
+                  <span className={styles.outlineSketchName}>{s.name}</span>
+                  <span className={styles.outlinePlane}>{s.plane.label}</span>
+                </button>
+              ))}
+            </div>}
           </section>;
         })}
       </div>
@@ -551,11 +607,6 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       </>)}
     {!saved && <div role="alert">Không tự lưu được. Hãy lưu tệp trước khi đóng.</div>}
     {!showing && assembly}
-    {!drawing && !showing && built?.doc===doc && built.warnings.length>0 &&
-      <details className={styles.partial} open>
-        <summary>Cảnh báo tham chiếu ({built.warnings.length}) · Không chặn lưu hoặc xuất</summary>
-        <ul>{built.warnings.map((warning,i)=><li key={i}>{warning}</li>)}</ul>
-      </details>}
     {error && !drawing && !compact && <div role="alert" className={styles.row}>{error} {!mismatch && <Button onClick={()=>rebuild(n => n+1)}>Thử lại</Button>}</div>}
     {!drawing && !showing && (pending || issues.length>0) && <div className={styles.partial}>
       <div className={styles.row}>
@@ -629,7 +680,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         thumbnail={!showing && !pending && hasModel?thumbnail:undefined}
         sketches={showing?undefined:showProfiles?doc.sketches:load?.visible}
         focusIssue={focusIssue} onSketch={showing || issues.length?undefined:addSketch} onBack={toList}
-        outline={showing?undefined:outline} />}
+        outline={showing?undefined:outline}
+        warnings={!showing && built?.doc===doc && built.warnings.length>0?built.warnings:undefined} />}
     {file?.miss && file.miss.history===history && <div role="status" className={styles.miss}>Bản vẽ {file.miss.text}</div>}
     {aiPane}
   </section>;

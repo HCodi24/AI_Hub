@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildProject,projectSchema,sideCutCandidate,previewBeforeFailure,change,start,pack,unpack} from "../src/lib/cad/mscad.ts";
+import {buildProject,projectSchema,sideCutCandidate,change,start,pack,unpack} from "../src/lib/cad/mscad.ts";
 import {projections} from "./drawing-reference.ts";
 import {mergeStep} from "./step-reference.ts";
 import {cadTraceFrame,compileProgram} from "../src/lib/cad/cad-program.ts";
@@ -34,48 +34,42 @@ test("box step 8 identifies incompatible sketch normals",{skip:!process.env.MUTI
   assert.equal(result.issues[0].error.fixedCut,true);
 });
 
-test("no invented prefix at step one, after a second failure, or for a waiting part",async t=>{
-  const doc=fixture(),part=doc.parts[0],signal=new AbortController().signal;
-  const request=t.mock.method(globalThis,"fetch",async()=>Response.json({code:"INVALID_SOLID",step:3},{status:422}));
-  const issue=(step,status="failed")=>({status,part,error:Object.assign(Error("QA"),{diagnostic:{partId:part.id,step}})});
-  for(const failure of [issue(1),issue(8,"waiting"),issue(9)]){
-    assert.equal(await previewBeforeFailure(doc,failure,signal,new Map()),undefined);
-  }
-  assert.equal(request.mock.callCount(),0);
-  assert.equal(await previewBeforeFailure(doc,issue(8),signal,new Map()),undefined);
+test("missing preview data never creates a prefix or triggers another build",async t=>{
+  const doc=fixture(),signal=new AbortController().signal;
+  const frames=doc.parts.flatMap((_,index)=>{
+    const meta=JSON.stringify({index,bytes:0,...(index?{waiting:0}:{error:{code:"INVALID_SOLID",step:1}})});
+    return [new Uint32Array([meta.length]),meta];
+  });
+  const request=t.mock.method(globalThis,"fetch",async()=>new Response(new Blob(frames)));
+  const result=await buildProject(doc,signal,new Map(),false,()=>assert.fail("Unexpected solid"));
+  assert.equal(result.preview,undefined);
+  assert.equal(result.issues.length,doc.parts.length);
   assert.equal(request.mock.callCount(),1);
-  assert.equal(request.mock.calls[0].arguments[0],"/api/cad/preview-step");
-  const body=JSON.parse(request.mock.calls[0].arguments[1].body);
-  assert.equal(body.failed,8);
-  assert.equal(body.request.features.length,8);
-  assert.equal(part.features.length,8);
+  assert.equal(request.mock.calls[0].arguments[0],"/api/cad/build-project");
+  assert.equal(JSON.parse(request.mock.calls[0].arguments[1].body).preview,true);
 });
 
 test("11-part box: broken step 8, repaired slots and protruding accessories",{skip:!process.env.MUTIS_CAD_TEST_URL},async t=>{
   const native=globalThis.fetch,calls=[];
   t.mock.method(globalThis,"fetch",(route,init)=>{
     if(route==="/api/cad/mscad/pack" || route==="/api/cad/mscad/open")return native(new URL(route,process.env.MUTIS_CAD_TEST_URL),init);
-    if(route==="/api/cad/preview-step"){
-      calls.push("preview");
-      return native(new URL(route,process.env.MUTIS_CAD_TEST_URL),init);
-    }
     assert.equal(route,"/api/cad/build-project");
     calls.push(JSON.parse(init.body).cached.filter(v=>!v).length);
     return native(new URL(route,process.env.MUTIS_CAD_TEST_URL),init);
   });
   const signal=AbortSignal.timeout(60000),doc=fixture(),began=performance.now();
-  const a=await buildProject(doc,signal,new Map(),true);
+  const a=await buildProject(doc,signal,new Map(),true,()=>{});
   assert.equal(a.items.length,10);
   assert.equal(a.issues[0].error.diagnostic.step,8);
   const mid=performance.now();
-  const preview=await previewBeforeFailure(doc,a.issues[0],signal,a.cache);
+  const preview=a.preview;
   assert.equal(preview.step,7);
   assert.equal(preview.sketch.id,doc.sketches[7].id);
   assert.equal(preview.part.features.length,7);
   assert.equal(a.cache.size,10);
   assert.equal(a.items.length,10);
   assert.equal(doc.parts[0].features.length,8);
-  await assert.rejects(previewBeforeFailure(doc,a.issues[0],AbortSignal.abort(),a.cache),{name:"AbortError"});
+  await assert.rejects(buildProject(doc,AbortSignal.abort(),a.cache,true,()=>{}),{name:"AbortError"});
   const edit=performance.now();
   const fixed=sideCutCandidate(doc,a.issues[0]);
   assert.equal(doc.parts[0].features[7].support,"end");
@@ -95,7 +89,7 @@ test("11-part box: broken step 8, repaired slots and protruding accessories",{sk
   assert.equal(cadTraceFrame(b,doc,bounds,[320,400,170],id,meshVerdict(b.items,bounds,[320,400,170],id)).result.status,"built");
   assert.equal(cadTraceFrame(b,doc,bounds,[320,400,170],undefined,meshVerdict(b.items,bounds,[320,400,170])).result.status,"mismatch");
   assert.ok(Math.abs(preview.solid.volume-b.items[0].solid.volume-16000)<.01);
-  assert.deepEqual(calls,[11,"preview",1]);
+  assert.deepEqual(calls,[11,1]);
   console.log("QA ms: initial / preview / edit",Math.round(mid-began),Math.round(edit-mid),Math.round(performance.now()-edit));
   const cold=[],warm=[];
   for(let n=0;n<(process.env.MSCAD_BENCH?10:1);n++){
