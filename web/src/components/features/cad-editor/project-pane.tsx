@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
-import { AlertCircle, ArrowLeft, Box, ChevronDown, ChevronRight, Copy, FileText, FlipHorizontal2, Folder, Layers, MoreHorizontal, Pencil, PencilRuler, Plus, Radius, Redo2, RotateCw, Save, Scissors, Settings, Slash, Spline, Square, Trash2, Undo2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Box, ChevronDown, Copy, FileText, FlipHorizontal2, Folder, Layers, MoreHorizontal, Pencil, PencilRuler, Plus, Radius, Redo2, RotateCw, Save, Scissors, Settings, Slash, Spline, Square, Trash2, Undo2 } from "lucide-react";
 import { Dialog } from "@/components/dialog/dialog";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
@@ -10,7 +10,7 @@ import { buildProject, buildWithRepair, canSaveFitDraft, deserialize, maxFile, p
   type Feature, type History, type Part, type PartIssue, type Project, type Solid } from "@/lib/cad/mscad";
 import { drawDrawing } from "./drawing-thumbnail";
 import { SaveNameButton } from "./save-name-button";
-import { cadAction, deleteCadDrawing } from "../preview/cad-session";
+import { cadAction, compileCad, deleteCadDrawing } from "../preview/cad-session";
 import { blankCadHistory, cadDeleted, drawingName, onCadDeleted, openCadFile, previewStoreFor, takeTab, thumbKey, updateCadFile } from "../preview/preview-file-store";
 import { PrimitiveDialog } from "./primitive-dialog";
 import { FeatureDialog } from "./feature-dialog";
@@ -234,7 +234,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     };
   },[menu,hidden]);
   const [shift,setShift] = useState("0");
-  const [feature,setFeature] = useState<boolean|number>(false);
+  const [feature,setFeature] = useState<boolean|{part:Part;step:number}>(false);
   const [ai,setAi] = useState<History>();
   const [preview,setPreview]=useState<ProjectStream>();
   const [panel,setPanel]=useState<"assembly"|"sheet"|null>(null);
@@ -381,7 +381,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         selected:focus??next.parts.find(p=>p.id===selected?.id)?.id},file);
       if(saved && note)notify(note);
     }
-    void commit().catch(e=>{if(!job.signal.aborted)notify(String(e));});
+    return commit().catch(e=>{if(!job.signal.aborted)notify(String(e));});
   }
   function finishSketch() {
     setSketch("");
@@ -436,27 +436,25 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     finally { setSaving(false); }
   }
   const folders = [...new Set(doc.parts.map(p => p.folder))];
-  const outline = selected && !drawing && !panel ? <details className={styles.outline} key={selected.id} open>
-      <summary title={`Cây dựng hình · ${selected.name}`}>
-        <ChevronRight size={14} className={styles.outlineChevron} aria-hidden="true" />
-        <span className={styles.outlineHeading}>Cây dựng hình · {selected.name}</span>
-        <span className={styles.outlineBadge}>{selected.features?.length ?? 0}</span>
-      </summary>
-      <div className={styles.outlineBody}>
+  function outline(partId:string) {
+    const part=doc.parts.find(p=>p.id===partId);
+    if(!part)return null;
+    const failedStep=issues.find(issue=>issue.part.id===partId)?.error.diagnostic?.step;
+    return <div className={styles.outlineBody} data-history={partId}>
         <div className={styles.outlineOrigin}>
           <span>Gốc tọa độ</span>
-          <code>{selected.xyz.join(", ")} mm</code>
+          <code>{part.xyz.join(", ")} mm</code>
         </div>
-        {selected.shape && <section className={styles.outlineStep}>
-          <button type="button" className={styles.outlineFeature} onClick={()=>edit(selected)}
-            title={`Khối gốc · ${shapeNames[selected.shape.kind]} · ${shapeSummary(selected.shape)}`}>
+        {part.shape && <section className={styles.outlineStep}>
+          <button type="button" className={styles.outlineFeature} onClick={()=>edit(part)}
+            title={`Khối gốc · ${shapeNames[part.shape.kind]} · ${shapeSummary(part.shape)}`}>
             <span className={styles.outlineIndex}>00</span>
             <span className={styles.outlineIcon} data-tone="add"><Box size={13} aria-hidden="true" /></span>
-            <span className={styles.outlineName}>Khối gốc · {shapeNames[selected.shape.kind]}</span>
-            <small className={styles.outlineMeta}>{shapeSummary(selected.shape)}</small>
+            <span className={styles.outlineName}>Khối gốc · {shapeNames[part.shape.kind]}</span>
+            <small className={styles.outlineMeta}>{shapeSummary(part.shape)}</small>
           </button>
         </section>}
-        {selected.features?.map((f,i,list)=>{
+        {part.features?.map((f,i,list)=>{
           const n=list.slice(0,i+1).filter(x=>x.kind===f.kind).length;
           const meta=featureMeta[f.kind];
           const label=`${meta.name} ${String(n).padStart(2,"0")}`;
@@ -465,13 +463,13 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
             f.support==="through"?`Xuyên · ${Math.abs(list[0].value)} mm`:
             ["loft","sweep","curvedrod"].includes(f.kind)?"":`${f.kind==="fillet"?"R":""}${f.value} mm`;
           const detail=(f.support==="end"?"Mặt cuối · ":"")+dimension;
-          const failed=selectedIssue?.error.diagnostic?.step===i+1;
+          const failed=failedStep===i+1;
           const childSketches=[f.sketch,f.second]
             .map(ref=>sketches.find(item=>item.id===ref))
             .filter((item): item is Sketch => Boolean(item));
           const stepTitle=[`Bước ${i+1}`, label, detail, f.suppressed?"tạm ẩn":"", failed?"lỗi":""].filter(Boolean).join(" · ");
           return <section key={i} className={styles.outlineStep} data-failed={failed || undefined} data-suppressed={f.suppressed || undefined}>
-            <button type="button" className={styles.outlineFeature} onClick={()=>setFeature(i)} title={stepTitle}>
+            <button type="button" className={styles.outlineFeature} onClick={()=>setFeature({part,step:i})} title={stepTitle}>
               <span className={styles.outlineIndex}>{String(i+1).padStart(2,"0")}</span>
               <span className={styles.outlineIcon} data-tone={meta.tone}>
                 {failed ? <AlertCircle size={13} aria-hidden="true" /> : meta.icon}
@@ -493,8 +491,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
             </div>}
           </section>;
         })}
-      </div>
-    </details> : null;
+    </div>;
+  }
   const hasModel=doc.parts.length>0;
   if(!ready && openError)return <section className={styles.pane} hidden={hidden}>
     <div className={styles.empty} role="alert">{openError}</div>
@@ -649,10 +647,11 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
             <strong>{status==="failed"?"Lỗi":"Đang chờ"} · {part.name}</strong> — {error.message}
             {load?.doc===doc && load.stream.fallback?.part.id===part.id && <strong> · {load.stream.fallback.step===undefined?"Đang xem bản đã lưu":"Chỉ xem đến bước "+load.stream.fallback.step}</strong>}
           </button>
+          {selected?.id===part.id && !built?.items.some(item=>item.part.id===part.id) && outline(part.id)}
         </li>)}</ul>
       </>}
     </div>}
-    {feature!==false && <FeatureDialog doc={doc} initial={typeof feature==="number"?feature:undefined} selected={selected} preferred={drawing?.id}
+    {feature!==false && <FeatureDialog doc={doc} initial={feature===true?undefined:feature.step} selected={feature===true?selected:feature.part} preferred={drawing?.id}
       full={doc.parts.length>=100} close={()=>setFeature(false)}
       save={(part,solid,repair)=>{
         const next=repair?sketches.map(s=>s===repair.before?repair.after:s):sketches;
@@ -676,11 +675,21 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         </>)}/> :
       <ModelPane path={path} hidden={hidden} project={showing??(ready && load?.doc===doc?load.stream:null)}
         projectName={drawingName(doc)} decoded={decoded} previewing={!!showing}
+        groupControls={doc.groups?.length && ready && !pending && !showing && !file?.review && built?.doc===doc ? {
+          groups:doc.groups,
+          apply:async groupEdit=>{
+            const next=await compileCad(storeId,file,{op:"program",groupEdit});
+            if(previewStoreFor(storeId).getState().files.find(f=>f.path===path)?.sessionRevision!==file?.sessionRevision)
+              throw Error("Bản vẽ đã thay đổi. Hãy chọn lại cụm.");
+            await update(next.doc,next.part.id);
+          }
+        }:undefined}
         exportBlocked={!!showing || !!pending || !complete || !hasModel}
         thumbnail={!showing && !pending && hasModel?thumbnail:undefined}
         sketches={showing?undefined:showProfiles?doc.sketches:load?.visible}
         focusIssue={focusIssue} onSketch={showing || issues.length?undefined:addSketch} onBack={toList}
         outline={showing?undefined:outline}
+        onPartSelect={showing?undefined:partId=>{if(id!==partId)select(partId);}}
         warnings={!showing && built?.doc===doc && built.warnings.length>0?built.warnings:undefined} />}
     {file?.miss && file.miss.history===history && <div role="status" className={styles.miss}>Bản vẽ {file.miss.text}</div>}
     {aiPane}

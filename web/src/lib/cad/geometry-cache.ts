@@ -1,16 +1,16 @@
-import type { Part, Solid } from "./mscad";
+import type { BuiltItem, Part, Solid } from "./mscad";
 import type { LoadedModel } from "./load-model";
 
 // Reloading the viewport can replay the same solids without restarting the CAD build.
 export class ProjectStream {
   missingRegions:import("./mscad").MissingRegion[]=[];
   fallback?:{part:Part;solid:Solid;step?:number;sketch?:import("./mscad").Sketch};
-  readonly items:{part:Part;solid:Solid}[]=[];
+  readonly items:BuiltItem[]=[];
   readonly total:number;
   private finished=false;
   private changes=new EventTarget();
   constructor(total:number){this.total=total;}
-  append(item:{part:Part;solid:Solid}){
+  append(item:BuiltItem){
     this.items.push(item);
     this.changes.dispatchEvent(new Event("change"));
   }

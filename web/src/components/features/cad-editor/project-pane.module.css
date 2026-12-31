@@ -79,52 +79,9 @@
 .sheetZoom button:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .sheetField { display: grid; gap: 4px; white-space: normal; }
 .sheetField input { padding-inline: 8px; width: 100%; }
-.outline {
-  box-sizing: border-box;
-  flex: none;
-  width: min(85cqw, clamp(238px, 28cqw, 292px));
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-}
-details.outline > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  list-style: none;
-  padding: 8px 10px;
-  cursor: pointer;
-  font-weight: 600;
-}
-details.outline > summary::-webkit-details-marker { display: none; }
-.outlineChevron { flex: none; color: var(--muted); transition: transform 140ms ease; }
-details.outline[open] > summary .outlineChevron { transform: rotate(90deg); }
-.outlineHeading {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.outlineBadge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
 .outlineBody {
-  max-height: min(44vh, 360px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 2px 8px 8px;
+  font-size: 12px;
+  padding: 2px 4px 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;

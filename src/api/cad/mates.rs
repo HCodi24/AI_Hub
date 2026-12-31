@@ -1,4 +1,5 @@
 use serde_json::Value;
+pub(super) mod groups;
 type V = [f64; 3];
 type Q = [f64; 4];
 type Frame = (V, Q);
@@ -108,11 +109,11 @@ fn world(parts: &[Value], sketches: &[Value], i: usize, depth: usize) -> Option<
             _ => return None,
         }
     }
+    Some(compose(base, (t, orientation(r))))
+}
+fn orientation(r: V) -> Q {
     let [x, y, z] = r.map(f64::to_radians);
-    Some(compose(
-        base,
-        (t, mul(mul(rot(2, z), rot(1, y)), rot(0, x))),
-    ))
+    mul(mul(rot(2, z), rot(1, y)), rot(0, x))
 }
 pub(super) fn transform(parts: &[Value], sketches: &[Value], i: usize) -> Option<[f64; 7]> {
     let (t, q) = frame(&parts[i], sketches)?;

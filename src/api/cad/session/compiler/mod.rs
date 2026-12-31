@@ -251,7 +251,8 @@ pub(super) fn compile(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
     }
     validate(&result["doc"]).map_err(|_| anyhow::anyhow!("Invalid CAD project"))?;
     ensure!(
-        result["doc"]["parts"] != doc["parts"] || result["doc"]["sketches"] != doc["sketches"],
+        result["doc"]["parts"] != doc["parts"] || result["doc"]["sketches"] != doc["sketches"]
+            || result["doc"]["groups"] != doc["groups"],
         "No geometry changes"
     );
     Ok(result)

@@ -78,7 +78,7 @@ impl Parser<'_> {
         }
     }
 }
-pub(super) fn evaluate(expr: &str, vars: &Map<String, Value>, index: usize) -> Result<f64> {
+pub(in crate::api::cad) fn evaluate(expr: &str, vars: &Map<String, Value>, index: usize) -> Result<f64> {
     ensure!(expr.len() <= 128, "Expression too long");
     let mut p = Parser {
         rest: expr.strip_prefix('=').context("Expected =")?,

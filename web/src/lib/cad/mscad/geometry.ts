@@ -2,6 +2,7 @@ import { z } from "zod";
 import { vector, stroke, type Part, type Sketch } from "./schema.ts";
 
 export type Solid = { step: ArrayBuffer; packet: ArrayBuffer; volume?:number; bounds?:number[] };
+export type BuiltItem = { part: Part; solid: Solid; treePath?: string[] };
 export const failureReasons = {
   PROFILE_MISMATCH: "Hình chiếu không khớp đường bao ảnh gốc.",
   INVALID_PLANE: "Kiểm tra gốc mặt phẳng và vectơ pháp tuyến đơn vị của Sketch.",

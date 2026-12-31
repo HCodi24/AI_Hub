@@ -17,7 +17,7 @@ import { stepConcurrency } from "@/lib/cad/load-model";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
 import { StepExportDialog } from "./step-export-dialog";
-import { AssemblyTree, SinglePartRow } from "./assembly-tree";
+import { AssemblyTree, SinglePartRow, type GroupControls } from "./assembly-tree";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { Spinner } from "@/components/spinner/spinner";
@@ -168,7 +168,8 @@ function DisplayTools({ mode, background, detail, measure, section, reload, full
   </div>;
 }
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, warnings, exportBlocked, previewing, focusIssue }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls }: {
+  groupControls?:GroupControls;
   focusIssue?:{id:string};
   previewing?: boolean;
   exportBlocked?: boolean;
@@ -176,7 +177,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   decoded?: GeometryCache;
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
   onBack?: () => void;
-  outline?: ReactNode;
+  outline?: (id:string)=>ReactNode;
+  onPartSelect?: (id:string)=>void;
   warnings?: string[];
   /** null while opening MSCAD, undefined for standalone model files. */
   path: string; assembly?: boolean; hidden?: boolean; project?: ProjectStream|null;
@@ -241,6 +243,9 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const solo = parts.find(part => part.id === isolated);
   const visible = (part: Part) => isVisible(part, hidden, solo);
   const cardsRef = useRef<HTMLDivElement>(null);
+  const setBranchesOpen = (open: boolean) => {
+    cardsRef.current?.querySelectorAll("details").forEach(branch => { branch.open = open; });
+  };
   const [reveal, setReveal] = useState<Part | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelViewer | null>(null);
@@ -374,12 +379,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               },signal);
               let index=0;
               for await(const model of stream) {
-                const {part,solid}=batch[index++];
+                const {part,solid,treePath}=batch[index++];
                 const file = part.name + "-" + part.id.slice(0, 8) + ".step";
                 signal.throwIfAborted();
                 const rgb = new Color(part.color);
                 const meshes = model.meshes.map(mesh => ({ ...mesh, name: part.name, color: [rgb.r, rgb.g, rgb.b] as [number,number,number] }));
-                list.push({ file, partName: part.name, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts) });
+                const pathLabels = treePath ?? (part.folder ? [part.folder] : []);
+                list.push({ file, partName: part.name, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts, pathLabels, !!part.group && !!treePath).map(p=>({...p,partId:part.id})) });
                 parts += meshes.length;
                 await localViewer.append({ ...model, meshes }, signal, file);
                 signal.throwIfAborted();
@@ -508,6 +514,17 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     setReveal(null);
   }, [reveal, treeOpen]);
 
+  const [treeMenu, setTreeMenu] = useState<{ x: number; y: number; label: string; items: Part[] } | null>(null);
+  useEffect(() => setTreeMenu(null), [parts, tabHidden, treeOpen]);
+  const openMenu = (event: React.MouseEvent, label: string, items: Part[]) => {
+    if (!items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { left, bottom } = event.currentTarget.getBoundingClientRect();
+    const keyboard = !event.clientX && !event.clientY;
+    setTreeMenu({ x: keyboard ? left : event.clientX, y: keyboard ? bottom : event.clientY, label, items });
+  };
+  const showTarget = treeMenu && !treeMenu.items.every(visible);
   const toggleParts = (items: Part[], show: boolean) => {
     setIsolated(null);
     setHidden(changeVisibility(hidden, items, show));
@@ -515,7 +532,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
 
   const selectPart = (part: Part) => {
     if (!visible(part)) toggleParts([part], true);
-    setSelected(chosen === part ? null : part.id);
+    if(part.partId)onPartSelect?.(part.partId);
+    setSelected(!part.partId && chosen === part ? null : part.id);
   };
 
   const setView = (preset: ViewPreset) => viewerRef.current?.setView(preset);
@@ -561,7 +579,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     const buckets = new Map<string, number[]>();
     for (const group of groups) {
       for (const part of group.parts) {
-        const key = groups.length > 1 ? group.file : part.ancestors.at(-1)?.id ?? "";
+        const key = group.partName ? part.ancestors[0]?.id ?? group.file :
+          groups.length > 1 ? group.file : part.ancestors.at(-1)?.id ?? "";
         const list = buckets.get(key) ?? [];
         list.push(part.index);
         buckets.set(key, list);
@@ -631,6 +650,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     if (part) {
       setSelected(part.id);
       if (!measureMode && !event.shiftKey) {
+        if(part.partId)onPartSelect?.(part.partId);
         if (!filtered.some(({ matches }) => matches.includes(part))) setQuery("");
         setTreeOpen(true);
         setReveal(part);
@@ -705,7 +725,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   return (
     <div className={styles.wrap}>
       <div className={`${styles.stage} ${styles.backdrop}`} data-background={background}>
-        {(loadingProject || (state.status === "ready" && (groups.length > 0 || outline || warningCount > 0))) && (
+        {(loadingProject || (state.status === "ready" && (groups.length > 0 || warningCount > 0))) && (
           <aside className={styles.tree} aria-label={project!==undefined?"Chi tiết MSCAD":"Cấu trúc cụm STEP"}>
             <button type="button" disabled={loadingProject} aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
               aria-label={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
@@ -780,7 +800,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               close={() => setExportOpen(false)} />}
             {treeOpen && !loadingProject && !emptyProject && <div className={styles.tools}>
               <input type="search" value={query} onChange={e => setQuery(e.target.value)}
-                aria-label="Tìm file hoặc chi tiết" placeholder="Tìm file hoặc chi tiết…" />
+                aria-label="Tìm cụm, file hoặc chi tiết" placeholder="Tìm cụm hoặc chi tiết…" />
               <div className={styles.actions}>
                 <button type="button" title="Hiện tất cả" aria-label="Hiện tất cả" onClick={() => toggleParts(parts, true)}><Eye size={16}/></button>
                 <button type="button" title="Ẩn tất cả" aria-label="Ẩn tất cả" onClick={() => toggleParts(parts, false)}><EyeOff size={16}/></button>
@@ -795,25 +815,32 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                     if (hostRef.current && hostRef.current.clientWidth < 620) setTreeOpen(false);
                   }}><ZoomIn size={16}/></button>
               </div>
+              {project && (outline || parts.some(p => p.ancestors.length)) && <div className={styles.branchActions}>
+                <button type="button" onClick={() => setBranchesOpen(true)}>Mở tất cả</button>
+                <button type="button" onClick={() => setBranchesOpen(false)}>Thu gọn tất cả</button>
+              </div>}
             </div>}
             <div className={styles.cards} ref={cardsRef} hidden={!treeOpen}>
-              {!filtered.length && <p>Không tìm thấy chi tiết.</p>}
-              {filtered.map(({ group, matches }) => {
+              {!filtered.length ? <p>Không tìm thấy chi tiết.</p> :
+              project ? <AssemblyTree project openMenu={openMenu} outline={outline} groupControls={groupControls} parts={parts} matches={query.trim() ? filtered.flatMap(g => g.matches) : parts}
+                chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} /> :
+              filtered.map(({ group, matches }) => {
                 const items = group.parts;
                 if (items.length === 1) return <SinglePartRow key={group.file} file={group.file} label={group.file}
-                  part={items[0]} chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} />;
+                  part={items[0]} openMenu={openMenu} chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} />;
                 const show = !items.every(visible);
                 const action = (show ? "Hiện cả nhóm " : "Ẩn cả nhóm ") + group.file;
                 return (
                   <div className={styles.fileGroup} key={group.file}>
                     <details open key={query.trim() ? "filtered" : "all"}>
-                      <summary title={group.file}>
+                      <summary title={group.file} aria-haspopup={items.length ? "menu" : undefined}
+                        onContextMenu={e => openMenu(e, group.file, items)}>
                         <CadFileIcon kind="step" size={20} aria-hidden="true" />
                         <span>{group.file}</span>
                         <ChevronRight size={14} aria-hidden="true" />
                       </summary>
                       {!items.length && <div className={styles.warning}>{group.error ?? "Không đọc được file"}</div>}
-                      <AssemblyTree parts={items} matches={matches} chosen={chosen} visible={visible} toggle={toggleParts}
+                      <AssemblyTree openMenu={openMenu} parts={items} matches={matches} chosen={chosen} visible={visible} toggle={toggleParts}
                         select={selectPart} />
                     </details>
                     {!!items.length && <button type="button" className={styles.groupToggle} title={action}
@@ -824,7 +851,6 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 );
               })}
             </div>
-            {treeOpen && !loadingProject && outline}
           </aside>
         )}
         <div
@@ -878,6 +904,14 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               </select>
             </div>
           </div>
+        )}
+        {!tabHidden && treeOpen && treeMenu && (
+          <ContextMenu x={treeMenu.x} y={treeMenu.y} label={treeMenu.label} onClose={() => setTreeMenu(null)}
+            items={[{
+              id: "visibility", label: (showTarget ? "Hiện " : "Ẩn ") + treeMenu.label,
+              icon: showTarget ? <Eye size={16}/> : <EyeOff size={16}/>,
+              onSelect: () => toggleParts(treeMenu.items, !!showTarget),
+            }]} />
         )}
         {!tabHidden && sendMenu?.selection === picked && (
           <ContextMenu x={sendMenu.x} y={sendMenu.y} label={t.model.sendToChat}

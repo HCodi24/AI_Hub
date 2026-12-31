@@ -194,6 +194,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/cad/drawing/pdf", post(crate::api::cad::drawing::pdf).layer(DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/api/cad/drawing/dxf", post(crate::api::cad::drawing::dxf).layer(DefaultBodyLimit::max(96 * 1024 * 1024)))
         .route("/api/cad/assembly", post(crate::api::cad::project_build::inspect).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/api/cad/group-travel", post(crate::api::cad::project_build::group_travel).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/collisions", post(crate::api::cad::project_build::collisions).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/build-project", post(crate::api::cad::project_build::build).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/build-plan", post(crate::api::cad::build_plan::plan).layer(DefaultBodyLimit::max(64 * 1024)))

@@ -223,7 +223,18 @@
 }
 
 .actions { justify-content: space-between; margin-top: 4px; }
-.tree .actions button, .tree .cards button {
+.branchActions { display: flex; justify-content: space-between; gap: 4px; }
+.branchActions button {
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  font: inherit;
+  font-size: 12px;
+  min-height: 30px;
+}
+.tree .actions button, .tree .cards button:where(:not([data-history] button)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -261,6 +272,20 @@
 }
 
 .fileGroup { position: relative; }
+.projectBranch { position: relative; margin-top: 5px; }
+.projectBranch:first-child { margin-top: 0; }
+.tree .projectBranch > details > summary { min-height: 38px; box-sizing: border-box; font-weight: 600; }
+.projectBranch small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.projectBranch summary:focus-visible, .projectBranch button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.projectBranch:has(.singleFile[aria-pressed="true"]) > details > summary {
+  background: color-mix(in srgb, #3887ed 10%, transparent);
+}
+.projectBranch .subgroup { margin-left: 14px; }
+.projectBranch .subgroup summary { box-sizing: border-box; }
+.projectBranch .singleFile[aria-pressed="false"][data-hidden="true"] { color: var(--muted); }
 .tree .cards .singleFile {
   display: flex;
   box-sizing: border-box;
@@ -287,6 +312,14 @@
 .tree .cards .subgroup summary { min-height: 34px; padding: 4px 36px 4px 7px; gap: 5px; font-size: 12px; }
 .subgroup small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .tree .subgroup > .groupToggle { top: 1px; right: 1px; }
+.tree .cards [data-movable="true"] > details > summary { padding-right: 70px; }
+.tree .moveGroup { position:absolute; top:2px; right:35px; width:30px; height:30px; }
+.tree .moveGroup[aria-pressed="true"] { background:color-mix(in srgb, #3887ed 18%, transparent); }
+.groupPosition { display:grid; gap:7px; padding:10px; font-size:12px; border-bottom:1px solid var(--border); }
+.groupPosition label, .groupPosition div { display:flex; align-items:center; gap:8px; justify-content:flex-end; }
+.groupPosition input { min-width:0; flex:1; width:0; padding:5px; background:transparent; color:inherit; border:1px solid var(--border); border-radius:4px; }
+.tree .groupPosition button { width:auto; padding:0 8px; }
+.groupPosition [role="alert"] { overflow-wrap:anywhere; }
 .partColor { flex: none; width: 10px; height: 10px; border: 1px solid var(--border); border-radius: 3px; }
 
 .tree .cards .subgroup .singleFile {
@@ -296,7 +329,9 @@
   font-size: 12px;
   border: 0;
 }
-.cards span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree .partHistory > summary[aria-current=true] { background: var(--accent-soft); }
+.tree .partHistory > summary[data-hidden=true] { color: var(--muted); }
+.cards span:where(:not([data-history] span)) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree :is(button:enabled, summary):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .warning { color: var(--danger); padding: 4px 8px; }
 

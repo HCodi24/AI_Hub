@@ -71,6 +71,139 @@ function load(file,imports){
   return exports;
 }
 
+test("MSCAD folders keep clean labels and reveal matching nested groups",()=>{
+  const React=require("react");
+  const {renderToStaticMarkup}=require("react-dom/server");
+  const assembly=require("../src/lib/cad/assembly-parts.ts");
+  const {AssemblyTree}=load("preview/assembly-tree.tsx",{
+    react:React,"react/jsx-runtime":require("react/jsx-runtime"),
+    "lucide-react":require("lucide-react"),"./model-pane.module.css":{default:{}},
+    "@/components/icons/cad-file-icon":{CadFileIcon:()=>null},
+    "@/lib/cad/assembly-parts":assembly,
+  });
+  const parts=["Grip 01","Grip 02","Lens"].flatMap((name,i)=>
+    assembly.partsFor(name+"-12345678.step",[{name}],i,i===2?["Ống kính"]:["Chỉnh nét","Grip"]));
+  const render=matches=>renderToStaticMarkup(React.createElement(AssemblyTree,{
+    project:true,parts,matches,chosen:parts[0],visible:p=>p.index!==1,toggle:()=>{},select:()=>{},
+  }));
+  const all=render(parts);
+  assert.match(all,/Hiện cả nhánh Chỉnh nét/);
+  assert.match(all,/1\/2/);
+  assert.match(all,/Ẩn cả nhánh Ống kính/);
+  assert.doesNotMatch(all,/12345678|<details open/);
+  const match=render([parts[0]]);
+  assert.equal(match.match(/<details open/g).length,2);
+  assert.match(match,/aria-pressed="true"/);
+  assert.doesNotMatch(match,/Grip 02|Ống kính/);
+});
+
+test("mechanical tree selects a branch, toggles all children and submits only local group fields",async t=>{
+  const hooks=paneHooks(),assembly=require("../src/lib/cad/assembly-parts.ts");
+  const {AssemblyTree}=load("preview/assembly-tree.tsx",{
+    react:{...hooks.react,useMemo:fn=>fn()},"react/jsx-runtime":require("react/jsx-runtime"),
+    "lucide-react":require("lucide-react"),"./model-pane.module.css":{default:{}},
+    "@/lib/cad/assembly-parts":assembly,
+  });
+  const parts=["Rim","Glass","Base"].flatMap((name,i)=>
+    assembly.partsFor(name,[{name}],i,i===2?["Lens"]:["Body","Lens"],i!==2));
+  let hidden=new Set(),edit,menu;
+  const groups=[{id:"Body"},{id:"Lens",parent:"Body",xyz:[0,12,0]}];
+  function render(){
+    hooks.reset();
+    const tree=AssemblyTree({parts,matches:parts,project:true,openMenu:(_,label,items)=>{menu={label,items};},groupControls:{groups,apply:async v=>{edit=v;}},
+      visible:p=>!hidden.has(p.id),toggle:(items,show)=>{hidden=assembly.changeVisibility(hidden,items,show);}});
+    const nodes=[];
+    function visit(node){
+      if(Array.isArray(node))node.forEach(visit);
+      else if(node?.props){nodes.push(node);visit(node.props.children);}
+    }
+    visit(tree);return nodes;
+  }
+  const button=label=>render().filter(n=>n.props["aria-label"]===label);
+  render().find(n=>n.type==="summary" && n.props.title==="Body").props.onContextMenu({});
+  assert.deepEqual(menu,{label:"Body",items:parts.slice(0,2)});
+  assert.equal(hidden.size,0);
+  assert.equal(button("Di chuyển cụm Lens").length,1);
+  button("Ẩn cả nhánh Body")[0].props.onClick();
+  assert.deepEqual([...hidden],parts.slice(0,2).map(p=>p.id));
+  button("Hiện cả nhánh Body")[0].props.onClick();
+  assert.equal(hidden.size,0);
+  global.HTMLDetailsElement=class {};
+  t.after(()=>{delete global.HTMLDetailsElement;});
+  const details=new HTMLDetailsElement();
+  button("Di chuyển cụm Lens")[0].props.onClick({currentTarget:{previousElementSibling:details}});
+  assert.equal(details.open,true);
+  assert.equal(button("Di chuyển cụm Lens")[0].props["aria-pressed"],true);
+  const editor=render().find(n=>n.props.group?.id==="Lens");
+  const form=editor.type(editor.props);
+  const fields=new Map([["X","0"],["Y","15,5"],["Z","=H/2"]]);
+  t.mock.method(global,"FormData",function(){return fields;});
+  await form.props.onSubmit({preventDefault(){},currentTarget:{}});
+  assert.deepEqual(JSON.parse(JSON.stringify(edit)),{id:"Lens",xyz:[0,15.5,"=H/2"]});
+});
+
+test("MSCAD history expands by project ID and edits the requested part even before selection sync",()=>{
+  const hooks=paneHooks(),storeId=crypto.randomUUID(),file=lib.cadDraftPath(storeId,crypto.randomUUID());
+  const cad=require("../src/lib/cad/mscad/index.ts");
+  const fixture=path.join(__dirname,"../../target/projector/p4/space/replay/project.json");
+  const sample=fs.existsSync(fixture);
+  const history=cad.start(sample?JSON.parse(fs.readFileSync(fixture,"utf8")):{name:"QA",parts:["A","B"].map(name=>({
+    id:crypto.randomUUID(),name,folder:"",color:"#112233",xyz:[0,0,0],yaw:0,
+    shape:{kind:"box",length:10,width:10,height:10},features:[{kind:"fillet",value:1}]
+  }))});
+  const {parts,sketches}=history.current;
+  if(sample)assert.equal(parts.length,99);
+  lib.openCadFile(storeId,{path:file,name:"QA.mscad",project:history,sessionRevision:crypto.randomUUID()});
+  function ModelPane(){}
+  function FeatureDialog(){}
+  function SketchEditor(){}
+  const imports={react:{...hooks.react,useMemo:f=>f()},"react/jsx-runtime":require("react/jsx-runtime"),
+    "lucide-react":require("lucide-react"),"./project-pane.module.css":{default:{}},"./model-pane.module.css":{default:{}},
+    "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},"./feature-dialog":{FeatureDialog},
+    "./sketch-editor":{SketchEditor},"@/lib/cad/mscad":cad,"@/lib/cad/sketch":{planes:[]},
+    "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts")};
+  const {ProjectPane}=load("cad-editor/project-pane.tsx",imports);
+  const {SinglePartRow}=load("preview/assembly-tree.tsx",imports);
+  function nodes(el){
+    if(Array.isArray(el))return el.flatMap(nodes);
+    return el?.props?[el,...nodes(el.props.children)]:[];
+  }
+  function render(){hooks.reset();return nodes(ProjectPane({path:file,history,storeId,hidden:false}));}
+  const {outline}=render().find(n=>n.type===ModelPane).props;
+  for(const part of parts){
+    const steps=nodes(outline(part.id)).filter(n=>n.type==="section");
+    assert.equal(steps.length,(part.features?.length??0)+Number(!!part.shape));
+  }
+  const other=parts.find((p,i)=>i>0 && p.features?.length);
+  const part={partId:other.id,id:"mesh",index:1,name:other.name};
+  let selected,menu;
+  const renderRow=(label=part.name,history=true)=>{hooks.reset();return nodes(SinglePartRow({part,outline:history?outline:undefined,label,
+    openMenu:(_,name,items)=>{menu={name,items};},visible:()=>true,select:p=>selected=p}));};
+  renderRow("test.step",false).find(n=>n.props.onContextMenu).props.onContextMenu({});
+  assert.deepEqual(menu,{name:"test.step",items:[part]});
+  const closed=renderRow();
+  closed.find(n=>n.type==="summary").props.onContextMenu({});
+  assert.deepEqual(menu,{name:part.name,items:[part]});
+  assert.equal(selected,undefined);
+  assert.ok(!closed.some(n=>n.props["data-history"]));
+  closed.find(n=>n.type==="summary").props.onClick();
+  assert.equal(selected,part);
+  closed.find(n=>n.type==="details").props.onToggle({currentTarget:{open:true}});
+  const expanded=renderRow();
+  assert.ok(expanded.some(n=>n.props["data-history"]===other.id));
+  expanded.find(n=>n.props.title?.startsWith("Bước 1 ")).props.onClick();
+  const editor=render().find(n=>n.type===FeatureDialog);
+  assert.equal(editor.props.selected.id,other.id);
+  assert.equal(editor.props.initial,0);
+  editor.props.close();
+  if(sample){
+    const sketch=sketches.find(s=>s.id===other.features[0].sketch);
+    expanded.find(n=>n.props.title?.startsWith("Mở Sketch:")).props.onClick();
+    assert.equal(render().find(n=>n.type===SketchEditor).props.sketch.id,sketch.id);
+  }
+  lib.clearChatPreview(storeId);
+});
+
 function paneHooks(){
   const effects=[],states=[];
   let index=0;
@@ -289,9 +422,10 @@ test("the loading viewport keeps view controls and blocks export with either liv
 
 test("a live preview and cancellation reuse the same 3D viewer and ignore late parts",async()=>{
   const cache=require("../src/lib/cad/geometry-cache.ts"),hooks=paneHooks(),refs=[],events=[];
-  let index=0,loadProject,viewerLifetime;
+  let index=0,loadProject,viewerLifetime,reveal;
   class Viewer {
     constructor(){events.push("create");}
+    pick(){return {mesh:0,face:1,area:1,part:"QA",size:{x:1,y:1,z:0},normal:{x:0,y:0,z:1}};}
     box={isEmpty:()=>true};
     setZUp(){} setLoading(){} setEdges(){} setKeepSharp(){} setDisplayMode(){}
     resetProject(){events.push("reset");}
@@ -303,17 +437,18 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
       useEffect(fn,deps){
         if(deps?.some(dep=>dep instanceof cache.ProjectStream))loadProject=fn;
         if(deps?.length===1 && deps[0]==="mscad:test")viewerLifetime=fn;
+        if(deps?.length===2 && deps[0]?.index===0 && deps[1]===true)reveal=fn;
       }},
     "react/jsx-runtime":require("react/jsx-runtime"),"lucide-react":require("lucide-react"),
     zustand:{create:()=>init=>{const state=init(()=>{});return Object.assign(()=>state,{getState:()=>state});}},
     "zustand/middleware":{persist:init=>init},
     "../cad-editor/live-build":{useLiveBuild:()=>true},
     "./model-pane.module.css":{default:{canvasHost:"viewport"}},
-    "@/lib/cad/assembly-parts":{filterGroups:()=>[],partsFor:()=>[]},
+    "@/lib/cad/assembly-parts":require("../src/lib/cad/assembly-parts.ts"),
     "@/lib/cad/local-model-cache":{isLocalModelPath:()=>true},
-    "@/lib/cad/load-model":{stepConcurrency:()=>1,ModelReader:class {dispose=()=>{};async read(){return {meshes:[]};}}},
+    "@/lib/cad/load-model":{stepConcurrency:()=>1,ModelReader:class {dispose=()=>{};async read(){return {meshes:[{positions:new Float32Array(9),faces:[]}]};}}},
     "@/lib/cad/geometry-cache":cache,"@/lib/cad/model-viewer":{ModelViewer:Viewer},
-    three:await import("three"),"@/text/preview":{previewText:{model:{}}}
+    three:await import("three"),"@/text/preview":require("../src/text/preview.ts")
   });
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const item=name=>({part:{name,color:"#ffffff",id:"part"},solid:{step:new ArrayBuffer(4),packet:new ArrayBuffer(4)}});
@@ -331,6 +466,25 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
     await tick();
   }
   await show(original);
+  let selectedId;
+  function viewport(){
+    hooks.reset();index=0;
+    return ModelPane({path:"mscad:test",project:original,onPartSelect:id=>{selectedId=id;}}).props.children[0].props.children;
+  }
+  const screen=viewport(),canvas=screen.find(n=>n?.props?.onPointerUp);
+  const event={isPrimary:true,button:0,clientX:15,clientY:20,pointerId:1,currentTarget:{focus(){}}};
+  canvas.props.onPointerDown(event);
+  canvas.props.onPointerUp(event);
+  assert.equal(selectedId,"part");
+  const root={open:false},leaf={open:false,parentElement:{closest:()=>root}};
+  const cards=screen.find(n=>n?.type==="aside").props.children.find(n=>n?.props?.ref);
+  cards.props.ref.current={querySelector:selector=>{
+    assert.equal(selector,'[data-index="0"]');
+    return {closest:()=>leaf,scrollIntoView(){}};
+  }};
+  viewport();
+  reveal();
+  assert.ok(leaf.open && root.open);
   await show(live);
   live.append(item("Hộp"));
   await tick();

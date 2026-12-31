@@ -1,6 +1,11 @@
 mod compiler;
+#[cfg(all(test,feature="native-step"))]
+pub(super) async fn test_compile(Json(input): Json<Value>) -> Json<Value> {
+    Json(compiler::compile(&input["doc"], &input["command"], None)
+        .unwrap_or_else(|error| serde_json::json!({"error":error.to_string()})))
+}
 mod coordinator;
-mod expression;
+pub(super) mod expression;
 mod trace;
 #[cfg(test)]
 mod tests;

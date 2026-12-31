@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BuiltItem } from "./geometry.ts";
 import { axis, point, vector, featureSchema, sketchSchema, projectSchema, type Sketch, type Part, type Project } from "./schema.ts";
 import { failureReasons, locationIndex, nativeFailure, geometryError, solidRequest, type Solid, type SketchRepair } from "./geometry.ts";
 import { inspectAssembly, traceRoles, type TraceRoles, type PartIssue } from "./assembly.ts";
@@ -51,6 +52,7 @@ const cutChange=z.object({id:z.string(),step:z.number().int().positive().max(32)
   strokeIndex:z.number().int().nonnegative().optional(),center:point.optional(),end:point.optional(),
   value:axis,origin:vector,removedMm3:z.number().positive()});
 const buildFrame=z.object({
+  treePath:z.array(z.string()).max(100).optional(),
   preview:z.object({step:z.number().int().min(0).max(31),bounds:z.array(z.number()).length(6),volume:z.number().positive()}).optional(),
   grooveCorrection:z.object({id:z.string().uuid(),step:z.number().int().positive().max(32),
     features:z.array(featureSchema).min(1).max(32),sketches:z.array(sketchSchema).min(1).max(2)}).optional(),
@@ -105,21 +107,21 @@ async function* frames(stream:ReadableStream<Uint8Array>,signal:AbortSignal){
   }finally{await reader.cancel().catch(()=>{});}
 }
 
-type ProjectBuild={doc:Project;items:{part:Part;solid:Solid}[];issues:PartIssue[];cache:Map<string,Solid>;repairs:string[];corrections:SketchRepair[];warnings:string[];traceRoles?:TraceRoles;preview?:{part:Part;solid:Solid;step:number;sketch?:Sketch}};
+type ProjectBuild={doc:Project;items:BuiltItem[];issues:PartIssue[];cache:Map<string,Solid>;repairs:string[];corrections:SketchRepair[];warnings:string[];traceRoles?:TraceRoles;preview?:{part:Part;solid:Solid;step:number;sketch?:Sketch}};
 export async function buildProject(project:Project,signal:AbortSignal,previous:Map<string,Solid>,repair=false,
-  onReady?:(item:{part:Part;solid:Solid})=>void,only?:number,assembly?:"check"|"align"):Promise<ProjectBuild>{
+  onReady?:(item:BuiltItem)=>void,only?:number,assembly?:"check"|"align"):Promise<ProjectBuild>{
   signal.throwIfAborted();
   const doc={...project,parts:[...project.parts]},parts=doc.parts;
   const warnings:string[]=[];
   const cache=new Map<string,Solid>(),corrections:SketchRepair[]=[];
-  const items:{part:Part;solid:Solid}[]=[],issues:PartIssue[]=[];
+  const items:BuiltItem[]=[],issues:PartIssue[]=[];
   if(!parts.length)return {doc,items,issues,cache,repairs:[] as string[],corrections,warnings};
   const hits=parts.map(p=>{
     if(p.mount || !previous.size)return;
     try{return previous.get(solidRequest(p,doc.sketches));}catch{return;}
   });
   const response=await fetch("/api/cad/build-project",{method:"POST",signal,headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({parts,sketches:doc.sketches,bindings:doc.bindings,cached:hits.map(Boolean),repair,only,preview:!!onReady})});
+    body:JSON.stringify({parts,groups:doc.groups,sketches:doc.sketches,bindings:doc.bindings,cached:hits.map(Boolean),repair,only,preview:!!onReady})});
   let preview:ProjectBuild["preview"];
   if(!response.ok || !response.body)throw Error("Không dựng được dự án ("+response.status+"). Kiểm tra backend MutiS.",{cause:"service"});
   const seen=new Set<number>();
@@ -233,8 +235,11 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
         {errorMm:m.profileErrorMm,profileError:m.profileError,profileLock,bounds:solid.bounds},m.profileError);
       issues.push({part,status:"failed",error});
     }else if(!part.mount)cache.set(solidRequest(part,doc.sketches),solid);
-    items.push({part,solid});
-    onReady?.({part,solid});
+    // Identical solids can share a cache entry while belonging to different folders.
+    const item:BuiltItem={part,solid};
+    if(m.treePath)item.treePath=m.treePath;
+    items.push(item);
+    onReady?.(item);
     signal.throwIfAborted();
   }
   signal.throwIfAborted();

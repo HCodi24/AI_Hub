@@ -2,9 +2,9 @@ use super::*;
 
 pub(super) fn allowed(part: &V) -> Result<&'static str> {
     Ok(match part["op"].as_str() {
-        Some("box") => "op center axis size depth repeat name color folder append",
-        Some("cylinder") => "op center axis radius depth repeat name color folder append",
-        Some("ring") => "op center axis outer inner depth repeat name color folder append",
+        Some("box") => "op center axis size depth repeat name color folder group append",
+        Some("cylinder") => "op center axis radius depth repeat name color folder group append",
+        Some("ring") => "op center axis outer inner depth repeat name color folder group append",
         _ => bail!("Expected box, cylinder or ring"),
     })
 }
@@ -156,7 +156,7 @@ pub(super) fn build(b: &mut Bindings, data: &mut V, sketches: &mut Vec<V>, i: us
     sketches.push(sketch);
     data.as_object_mut()
         .unwrap()
-        .retain(|k, _| matches!(k.as_str(), "name" | "color" | "folder" | "append"));
+        .retain(|k, _| matches!(k.as_str(), "name" | "color" | "folder" | "group" | "append"));
     data["features"] = json!([{"kind":"extrude","sketch":id,"value":depth}]);
     Ok(())
 }

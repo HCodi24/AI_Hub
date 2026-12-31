@@ -1,11 +1,91 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {prepareStep} from "../src/lib/cad/merge-step.ts";
-import {buildSolid,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize} from "../src/lib/cad/mscad/index.ts";
+import {buildSolid,buildProject,inspectAssembly,canSaveFitDraft,start,serialize,deserialize,unpack} from "../src/lib/cad/mscad/index.ts";
+import {partsFor,partTree,filterGroups,changeVisibility,isVisible} from "../src/lib/cad/assembly-parts.ts";
 import {betterDraft,repairProgress,repairScope,reviewProgram} from "../src/lib/cad/cad-program/index.ts";
-import {cadRepairPrompt} from "../src/lib/cad/ai-cad.ts";
+import {cadRepairPrompt,cadPrompt,cadPayload} from "../src/lib/cad/ai-cad.ts";
+import {pack,projectSchema} from "../src/lib/cad/mscad/index.ts";
 import {projections,pageFor,dxf} from "./drawing-reference.ts";
 const base=process.env.MUTIS_CAD_TEST_URL;
+test("nested MSCAD program moves one assembly, preserves IDs and reopens at its new position",
+  {skip:!base || !process.env.MSCAD_LOCAL},async t=>{
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));
+  const compile=async(doc,command)=>{
+    const result=await (await fetch("/test/compile",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({doc,command})})).json();
+    assert.equal(result.error,undefined);
+    return projectSchema.parse(result.doc);
+  };
+  const empty={name:"Projector",parts:[]};
+  const prompt=cadPrompt(empty,undefined,"Dựng cụm ống kính","p4");
+  const example=prompt.split("For assemblies use nested groups")[1].split("Example: ")[1];
+  const cmd=cadPayload("CAD_p4\n"+example,"p4");
+  cmd.groups.unshift({id:"Stand"});
+  cmd.groups[1].parent="Stand";
+  cmd.parts.push({name:"Base",group:"Stand",shape:{kind:"box",length:40,width:40,height:4}});
+  const doc=await compile(empty,cmd);
+  const before=await buildProject(doc,t.signal,new Map());
+  assert.equal(before.items.length,3);
+  const parts=before.items.flatMap(({part,treePath},i)=>partsFor(part.id,[{name:part.name}],i,treePath,true));
+  const stand=partTree(parts).children.get("group:Stand");
+  const lens=stand.children.get("group:Body").children.get("group:Lens");
+  assert.deepEqual(lens.all.map(p=>p.label).sort(),["Glass","Rim"]);
+  const hidden=changeVisibility(new Set(),lens.all,false);
+  assert.deepEqual(parts.filter(p=>isVisible(p,hidden)).map(p=>p.label),["Base"]);
+  assert.equal(changeVisibility(hidden,lens.all,true).size,0);
+  const edit=cadPayload("CAD_p4\n"+example.split("Move a group with ")[1],"p4");
+  const moved=await compile(doc,edit);
+  assert.deepEqual(moved.parts.map(p=>p.id),doc.parts.map(p=>p.id));
+  assert.deepEqual(moved.sketches,doc.sketches);
+  const built=await buildProject(moved,t.signal,before.cache);
+  const archive=await pack(start(moved),new Map(built.items.map(x=>[x.part.id,x.solid])));
+  const reopened=(await unpack(archive)).current;
+  assert.deepEqual(reopened.groups,moved.groups);
+  const after=await buildProject(reopened,t.signal,new Map());
+  assert.equal(after.items.length,3);
+  for(const item of after.items){
+    const prior=before.items.find(x=>x.part.id===item.part.id);
+    assert.deepEqual(item.treePath,prior.treePath);
+    const dy=item.part.group==="Lens"?3:0;
+    for(let i=0;i<6;i++)assert.ok(Math.abs(item.solid.bounds[i]-prior.solid.bounds[i]-(i%3===1?dy:0))<1e-5);
+  }
+});
+test("MSCAD tree keeps mesh indexes, search, visibility and separate folder paths",()=>{
+  const groups=["A","B","C"].map((name,i)=>{
+    const file=name+"-12345678.step";
+    return {file,parts:partsFor(file,[{name}],i,[i===1?"Thân máy":"Ống kính","Vòng"])};
+  });
+  const parts=groups.flatMap(g=>g.parts),root=partTree(parts);
+  const branch=[...root.children.values()][0];
+  assert.deepEqual(branch.all.map(x=>x.index),[0,2]);
+  assert.deepEqual(filterGroups(groups,"ong kinh").flatMap(g=>g.matches),branch.all);
+  const hidden=changeVisibility(new Set(),branch.all,false);
+  assert.deepEqual(parts.map(p=>isVisible(p,hidden)),[false,true,false]);
+  assert.equal(changeVisibility(hidden,branch.all,true).size,0);
+});
+test("saved MSCAD projector trees survive rebuild and geometry cache reuse",
+  {skip:!base || !process.env.MSCAD_TREE_FILES},async t=>{
+  const {readFileSync}=await import("node:fs");
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));
+  for(const file of JSON.parse(process.env.MSCAD_TREE_FILES)){
+    const {current:doc}=await unpack(new Blob([readFileSync(file)]));
+    const original=serialize(start(doc));
+    const built=await buildProject(doc,t.signal,new Map());
+    assert.equal(built.items.length,doc.parts.length);
+    const cached=await buildProject(doc,t.signal,built.cache);
+    assert.deepEqual(cached.items.map(x=>x.treePath),built.items.map(x=>x.treePath));
+    const parts=built.items.flatMap(({part,treePath},i)=>partsFor(part.id,[{name:part.name}],i,treePath));
+    const branches=[...partTree(parts).children.values()];
+    console.log("MSCAD tree",parts.length,branches.map(b=>b.name+" "+b.all.length).join(", "));
+    assert.equal(branches.reduce((n,b)=>n+b.all.length,0),parts.length);
+    for(const name of ["Chỉnh nét","Ống kính","Chân đế","Nút điều khiển","Thân máy"])
+      assert.ok(branches.some(b=>b.name===name),name);
+    assert.equal(serialize(start(doc)),original);
+  }
+});
 test("fit progress compares shortfalls, uncovered area and collision volume separately",()=>{
   const errors=[
     {reason:"DEPTH",requiredDepthMm:7,engagementMm:5},

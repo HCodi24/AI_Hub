@@ -29,7 +29,7 @@ export function PrimitiveDialog({ close, part, savePart }: {
       id: part?.id ?? crypto.randomUUID(), name: fields.get("name"), folder: fields.get("folder"),
       color: fields.get("color"), shape: { kind, ...shape },
       features: part?.features,
-      mount: part?.mount,
+      mount: part?.mount, group:part?.group,
       xyz: ["X","Y","Z"].map(key => Number(fields.get(key))), yaw: Number(fields.get("yaw")) * Math.PI / 180,
     });
     if (!parsed.success) return setError("Kiểm tra tên, thư mục và kích thước. Tên không được chứa ký tự dành riêng cho đường dẫn.");

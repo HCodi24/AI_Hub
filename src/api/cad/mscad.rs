@@ -16,7 +16,18 @@ async fn process(data: Bytes, work: fn(&[u8]) -> Result<Vec<u8>>) -> Result<Vec<
 }
 
 pub(crate) async fn open(data: Bytes) -> Result<Vec<u8>, StatusCode> {
-    process(data, read).await
+    process(data, |bytes| {
+        let manifest = read(bytes)?;
+        let file: serde_json::Value = serde_json::from_slice(&manifest)?;
+        let history = &file["history"];
+        for doc in std::iter::once(&history["current"])
+            .chain(history["past"].as_array().into_iter().flatten())
+            .chain(history["future"].as_array().into_iter().flatten())
+        {
+            super::mates::groups::validate(doc)?;
+        }
+        Ok(manifest)
+    }).await
 }
 pub(crate) async fn pack(data: Bytes) -> Result<Vec<u8>, StatusCode> {
     process(data, write).await

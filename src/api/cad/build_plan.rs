@@ -74,6 +74,7 @@ mod tests {
         use crate::api::cad::{dimensions, mscad, native_step};
         use axum::{extract::DefaultBodyLimit, routing::post, Router};
         let app = Router::new()
+            .route("/test/compile",post(super::super::session::test_compile))
             .route("/api/cad/sketch/solve",post(super::super::solve_sketch))
             .route("/api/cad/assembly",post(super::super::project_build::inspect))
             .route("/api/cad/collisions",post(super::super::project_build::collisions))

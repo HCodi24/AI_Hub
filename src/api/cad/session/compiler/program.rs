@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn program(mut doc: V, cmd: &V) -> Result<V> {
-    fields(cmd, "op name parameters parts sketches expect", "$")?;
+    fields(cmd, "op name parameters parts sketches groups groupEdit expect", "$")?;
     if let Some(value) = cmd.get("name") {
         let name = display_name(value).context("Invalid $.name")?;
         if list(&doc["parts"])?.is_empty() {
@@ -60,7 +60,7 @@ pub(super) fn program(mut doc: V, cmd: &V) -> Result<V> {
                 } else if raw.get("op").is_some() {
                     primitives::allowed(raw)?
                 } else {
-                    "id name folder color xyz yaw shape features append repeat rod"
+                    "id name folder group color xyz yaw shape features append repeat rod"
                 },
                 &format!("$.{kind}[{pos}]"),
             )?;
@@ -251,7 +251,43 @@ pub(super) fn program(mut doc: V, cmd: &V) -> Result<V> {
     }
     doc["parameters"] = V::Object(b.vars);
     doc["bindings"] = V::Array(b.next);
+    let previous_groups = doc["groups"].clone();
+    if let Some(edit) = cmd.get("groupEdit") {
+        ensure!(cmd.get("groups").is_none(), "Use groups or groupEdit separately");
+        fields(edit, "id xyz rotation angle", "$.groupEdit")?;
+        let id = edit["id"].as_str().context("Missing group id")?;
+        let group = doc["groups"].as_array_mut().context("Missing groups")?
+            .iter_mut().find(|g| g["id"] == id).context("Unknown group id")?;
+        for key in ["xyz", "rotation"] {
+            if let Some(value) = edit.get(key) {
+                group[key] = value.clone();
+            }
+        }
+        if let Some(angle) = edit.get("angle") {
+            ensure!(group["hinge"].is_object(), "Group has no hinge");
+            group["hinge"]["angle"] = angle.clone();
+        }
+    }
+    if let Some(groups) = cmd.get("groups") {
+        doc["groups"] = groups.clone();
+    }
+    crate::api::cad::mates::groups::resolve(&mut doc, &mut b.touched)?;
     let parts = list(&doc["parts"])?;
+    // Changing a joint limit or replacing a constant with an expression can leave the pose unchanged.
+    if previous_groups != doc["groups"] {
+        let groups = list(&doc["groups"])?;
+        let old = list(&previous_groups)?;
+        for p in parts {
+            let mut id = &p["group"];
+            while let Some(g) = groups.iter().find(|g| g["id"] == *id) {
+                if !old.contains(g) {
+                    b.touched.insert(p["id"].as_str().context("Missing part id")?.into());
+                    break;
+                }
+                id = &g["parent"];
+            }
+        }
+    }
     let expected = &cmd["expect"];
     if !expected.is_null() {
         labeled_fields(expected, "size count part name source", "$.expect")?;

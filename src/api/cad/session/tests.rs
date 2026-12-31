@@ -1,4 +1,5 @@
 use super::*;
+mod groups;
 
 #[cfg(feature = "native-step")]
 #[tokio::test]

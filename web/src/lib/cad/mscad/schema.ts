@@ -54,7 +54,7 @@ export const partSchema = z.object({
     parent:z.string().uuid().optional(),kind:z.enum(["free","concentric","plane","distance","angle"]),
     offset:z.tuple([axis,axis,axis]), rotation:z.tuple([axis,axis,axis]), value:axis, fixed:z.boolean()
   }).strict().optional(),
-  id: z.string().uuid(), name, folder: name.or(z.literal("")),
+  id: z.string().uuid(), name, folder: name.or(z.literal("")), group:z.string().min(1).max(80).optional(),
   color: z.string().regex(/^#[a-f0-9]{6}$/i), shape:shape.nullable(),
   features:z.array(featureSchema).max(32).optional(),
   xyz: z.tuple([axis, axis, axis]), yaw: z.number().finite(),
@@ -86,7 +86,15 @@ export const sketchSchema = z.object({
   c.i<s.strokes.length && (c.j===undefined || (c.i!==c.j && c.j<s.strokes.length))));
 export type Sketch = z.infer<typeof sketchSchema>;
 export type Stroke = z.infer<typeof stroke>;
+const groupCoordinate = axis.or(z.string().startsWith("=").max(128));
+const groupVector = z.tuple([groupCoordinate,groupCoordinate,groupCoordinate]);
 export const projectSchema = z.object({
+  groups:z.array(z.object({
+    id:z.string().min(1).max(80),parent:z.string().min(1).max(80).optional(),
+    xyz:groupVector.optional(),rotation:groupVector.optional(),
+    hinge:z.object({axis:z.enum(["X","Y","Z"]),min:z.number().min(-360),max:z.number().max(360),
+      angle:groupCoordinate}).strict().refine(h=>h.min<h.max).optional()
+  }).strict()).max(100).optional(),
   assemblyDraft:z.boolean().optional(),
   dimensionTarget:z.object({source:z.enum(["user","measured","photo","assumed"]),size:z.tuple([mm,mm,mm]),part:z.string().uuid().nullish()}).strict().optional(),
   parameters:z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/),axis).optional(),

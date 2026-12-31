@@ -3,14 +3,16 @@ import type { ModelMesh } from "./load-model";
 export type Part = {
   id: string; index: number; name: string; label: string; branch: string;
   ancestors: { id: string; name: string }[];
+  partId?: string;
   color?: string;
 };
 export type StepGroup = { file: string; partName?: string; error?: string; source?: Uint8Array; meshes?: ModelMesh[]; parts: Part[] };
 
-export function partsFor(file: string, meshes: ModelMesh[], offset: number): Part[] {
+export function partsFor(file: string, meshes: ModelMesh[], offset: number, treePath?: string[], mechanical=false): Part[] {
   return meshes.map(({ name, occurrence, names = [], ancestors, color, faces }, i) => {
     const path = (occurrence ?? "").split(":")[0].split("/");
-    const levels = ancestors ?? (names.at(-1) === name ? names.slice(0, -1) : names)
+    const levels = treePath?.map((name, depth) => ({ name, id: mechanical ? "group:"+name : JSON.stringify(treePath.slice(0, depth + 1)) }))
+      ?? ancestors ?? (names.at(-1) === name ? names.slice(0, -1) : names)
       .map((name, depth) => ({ name, id: path.slice(0, depth + 2).join("/") }));
     const rgb = color ?? faces?.find(face => face.color)?.color;
     return {

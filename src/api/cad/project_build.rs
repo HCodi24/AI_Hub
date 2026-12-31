@@ -1,6 +1,9 @@
 //! One cancellable stream per build. Frames are a little-endian JSON length,
 //! JSON metadata and exactly 'bytes' bytes of STEP + mesh. No base64 copies.
 use super::{build_plan, native_step};
+mod tree;
+mod travel;
+pub(crate) use travel::group_travel;
 use axum::{
     body::{Body, Bytes},
     http::StatusCode,
@@ -60,6 +63,8 @@ pub(crate) use assembly::inspect;
 #[derive(Clone, Deserialize)]
 pub(crate) struct Input {
     parts: Vec<Value>,
+    #[serde(default)]
+    groups: Vec<Value>,
     #[serde(default)]
     sketches: Vec<Value>,
     #[serde(default)]
@@ -145,7 +150,7 @@ impl Input {
                 && offset == if travel > 0. { a.min(b) } else { a.max(b) },
         )
     }
-    fn request(&self, i: usize) -> Result<Value, Value> {
+    pub(super) fn request(&self, i: usize) -> Result<Value, Value> {
         let p = &self.parts[i];
         let transform = if p["mount"].is_null(){None}else{
             Some(super::mates::transform(&self.parts,&self.sketches,i).ok_or_else(||json!({"code":"INVALID_MOUNT"}))?)
@@ -212,6 +217,7 @@ pub(super) async fn verify(proposal: &Value) -> Result<Quality,StatusCode> {
     let doc = &proposal["doc"];
     let parts = doc["parts"].as_array().ok_or(bad)?;
     let input = Input {
+        groups: list(&doc["groups"]).to_vec(),
         parts: parts.clone(), sketches: list(&doc["sketches"]).to_vec(),
         bindings: list(&doc["bindings"]).to_vec(),
         cached: vec![], repair: false, preview: false, only: None,
@@ -439,6 +445,8 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
         }
     }
     plan.order.sort_by_key(|&i|!primary[i]);
+    let mut tree_paths = tree::paths(&input.parts, &plan.parents);
+    tree::assembly_paths(&input.parts, &input.groups, &mut tree_paths).ok_or(bad)?;
     let mut invalid = HashMap::new();
     for i in plan.missing {
         invalid.insert(i, json!({"code":"MISSING_PARENT"}));
@@ -504,6 +512,9 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
                         if let Some(mm)=e.error_mm{meta["profileErrorMm"]=json!((mm*1e6).round()/1e6);}
                     }
                 }
+            }
+            if !tree_paths[i].is_empty() {
+                meta["treePath"] = json!(tree_paths[i]);
             }
             meta["index"]=json!(i);
             meta["bytes"]=json!(data.len());
