@@ -1,0 +1,107 @@
+use super::*;
+
+fn compile_path(strokes: Value) -> anyhow::Result<Value> {
+    let cmd = json!({"op":"program","sketches":[{"key":"p","strokes":strokes}],
+        "parts":[{"name":"Cap","features":[{"kind":"extrude","sketch":"p","value":5}]}]});
+    Ok(compiler::compile(&json!({"name":"QA","parts":[]}), &cmd, None)?["doc"].clone())
+}
+
+#[test]
+fn directed_arcs_and_repeated_contours() {
+    let doc = compile_path(json!([
+        {"kind":"moveTo","to":[1,0]},
+        {"kind":"threePointArc","via":[0,-1],"to":[0,1]},
+        {"kind":"lineTo","to":[1,0]},{"kind":"close"},
+        {"kind":"moveTo","to":[11,0]},
+        {"kind":"threePointArc","via":[10,1],"to":[10,-1]},
+        {"kind":"close"}
+    ]))
+    .unwrap();
+    let s = &doc["sketches"][0]["strokes"];
+    assert_eq!(s.as_array().unwrap().len(), 4);
+    assert_eq!(s[0]["sweep"].as_f64(), Some(-270.));
+    assert_eq!(s[2]["sweep"].as_f64(), Some(270.));
+    assert_eq!(s[3]["b"], s[2]["b"]);
+}
+
+#[test]
+fn invalid_paths() {
+    for stroke in [
+        json!({"kind":"bezierTo","controls":[[1,2]],"to":[4,0]}),
+        json!({"kind":"bezierTo","controls":[[1,2],[3,1e8]],"to":[4,0]}),
+        json!({"kind":"bezierTo","controls":[[1,2],[3,1]],"to":[0,0]}),
+        json!({"kind":"close"}),
+        json!({"kind":"lineTo","to":[0,0]}),
+        json!({"kind":"threePointArc","via":[1,1],"to":[2,2]}),
+        json!({"kind":"threePointArc","via":[0,0],"to":[2,1]}),
+        json!({"kind":"lineTo","to":[1]}),
+        json!({"kind":"moveTo","to":[2,1]}),
+    ] {
+        assert!(compile_path(json!([{"kind":"moveTo","to":[0,0]},stroke])).is_err());
+    }
+    assert!(compile_path(json!([{"kind":"lineTo","to":[1,1]}])).is_err());
+}
+
+#[cfg(feature = "native-step")]
+#[tokio::test]
+async fn native_cap() {
+    let doc = compile_path(json!([
+        {"kind":"moveTo","to":[0,0]},{"kind":"lineTo","to":[10,0]},
+        {"kind":"threePointArc","via":[15,5],"to":[10,10]},
+        {"kind":"lineTo","to":[0,10]},{"kind":"close"}
+    ]))
+    .unwrap();
+    let mut features = doc["parts"][0]["features"].clone();
+    let s = &doc["sketches"][0];
+    features[0]["sketch"] = json!({"plane":s["plane"],"strokes":s["strokes"]});
+    let req = serde_json::from_value(json!({"features":features})).unwrap();
+    let (_, _, m) = crate::api::cad::native_step::generate(req).await.unwrap();
+    println!("cap {m:?}");
+    for (j, size) in [15., 10., 5.].iter().enumerate() {
+        assert!((m[j + 3] - m[j] - size).abs() < 1e-5);
+    }
+    assert!((m[6] - (100. + 12.5 * std::f64::consts::PI) * 5.).abs() < 1e-5);
+}
+
+#[cfg(feature = "native-step")]
+#[tokio::test]
+async fn native_bezier() {
+    for (kind, value, strokes, sizes, volume) in [
+        (
+            "extrude",
+            5,
+            json!([
+                {"kind":"moveTo","to":[0,0]},{"kind":"lineTo","to":[10,0]},
+                {"kind":"bezierTo","controls":[[10,8],[0,8]],"to":[0,0]},{"kind":"close"}
+            ]),
+            [10., 6., 5.],
+            240.,
+        ),
+        // Radius 4 + 6t(1-t), height 12t. Integrate pi*r^2 over height.
+        (
+            "revolve",
+            360,
+            json!([
+                {"kind":"moveTo","to":[0,0]},{"kind":"lineTo","to":[4,0]},
+                {"kind":"bezierTo","controls":[[6,4],[6,8]],"to":[4,12]},
+                {"kind":"lineTo","to":[0,12]},{"kind":"close"}
+            ]),
+            [11., 12., 11.],
+            302.4 * std::f64::consts::PI,
+        ),
+    ] {
+        let doc = compile_path(strokes).unwrap();
+        let s = &doc["sketches"][0];
+        assert_eq!(s["strokes"][1]["kind"], "bezier");
+        let req = serde_json::from_value(json!({"features":[{
+            "kind":kind,"value":value,"axis":1,"sketch":{"plane":s["plane"],"strokes":s["strokes"]}
+        }]}))
+        .unwrap();
+        let (_, _, m) = crate::api::cad::native_step::generate(req).await.unwrap();
+        println!("{kind} {m:?}");
+        for (j, size) in sizes.iter().enumerate() {
+            assert!((m[j + 3] - m[j] - size).abs() < 1e-5);
+        }
+        assert!((m[6] - volume).abs() < 1e-5);
+    }
+}

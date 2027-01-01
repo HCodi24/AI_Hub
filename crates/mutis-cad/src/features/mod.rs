@@ -260,7 +260,8 @@ pub fn checked_program(
                 sketch,
                 ..error("MISSING_SKETCH")
             };
-            profile(input.as_ref().ok_or_else(missing)?, &mut out).map_err(|(code, stroke)| {
+            let revolve = matches!(f.kind, Revolve).then_some(usize::from(f.axis != 0));
+            profile(input.as_ref().ok_or_else(missing)?, &mut out, revolve).map_err(|(code, stroke)| {
                 ProgramError {
                     sketch,
                     stroke,

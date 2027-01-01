@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const paneCss = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/model-pane.module.css"), "utf8");
+const paneCss = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad/model-orientation.module.css"), "utf8");
 assert.doesNotMatch(paneCss, /\.orientation\s+svg\s*\{/, "Viewer sizing must not stretch the close icon");
 const ts = require("typescript");
 const THREE = require("three");

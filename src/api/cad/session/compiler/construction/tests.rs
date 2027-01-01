@@ -109,6 +109,27 @@ async fn outline_intersection_keeps_inclined_second_stroke() {
         .is_some());
 }
 
+#[test]
+#[ignore = "local paired four-photo benchmark commands"]
+fn replay_photo_outline_pair() {
+    let root = std::path::Path::new("target/test-reports/cad-3way/stage5");
+    for arm in ["only", "spacesift"] {
+        let raw = std::fs::read(root.join(format!("{arm}.commands.json"))).unwrap();
+        let commands: Vec<V> = serde_json::from_slice(&raw).unwrap();
+        let mut attempts = 0;
+        let result = loop {
+            let plan = compile_with_repairs(&json!({"name":"QA","parts":[]}),
+                commands[0].clone(), None, &commands[1..1+attempts]).unwrap();
+            if plan.get("outlineRepair").is_none() { break plan; }
+            attempts += 1;
+            assert!(attempts < commands.len(), "{arm}: {}",plan["error"]);
+        };
+        println!("{arm}: {attempts} outline repairs");
+        assert_eq!(result["doc"]["parts"].as_array().unwrap().len(),4);
+        std::fs::write(root.join(format!("replay-{arm}.json")),result.to_string()).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn photo_outline_checks_resolved_body_profile() {
     let empty = json!({"name":"QA","parts":[]});
@@ -223,6 +244,13 @@ async fn photo_outline_checks_resolved_body_profile() {
         .unwrap()
         .contains("Profile is horizontal"));
     let rebind = json!({"op":"outlineRepair","feature":1,"stroke":1});
+    let mut repeated = wrong.clone();
+    let side = repeated["construction"]["views"][1].clone();
+    repeated["construction"]["views"] = json!([side,side,side,side]);
+    let repaired = run(repeated.clone(), std::slice::from_ref(&rebind)).unwrap();
+    assert_eq!(repaired["doc"]["sketches"][0]["strokes"],sloped["doc"]["sketches"][0]["strokes"]);
+    repeated["construction"]["views"][3]["edges"][0]["name"] = json!("Different edge");
+    assert!(run(repeated, std::slice::from_ref(&rebind)).unwrap()["outlineRepair"].is_object());
     assert!(run(wrong.clone(), &[rebind.clone()]).unwrap()["doc"].is_object());
     assert!(run(cmd.clone(), &[rebind]).unwrap()["doc"].is_null());
     assert!(run(

@@ -4,7 +4,8 @@ import { z, ZodError } from "zod";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
 import { betterDraft, cadTraceFrame, canRepair, repairProgress, reviewPictures, reviewProgram, measureGeometry, formatMeasurement, type RepairData } from "@/lib/cad/cad-program";
-import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, optionalCadPayload, repairPayload } from "@/lib/cad/ai-cad";
+import { cadPayload, cadPrompt, cadRepairPrompt, cadReviewFeedback, canApplyCad, drawingTurns, optionalCadPayload, repairPayload } from "@/lib/cad/ai-cad";
+import { compareViews, overlaySheet, referenceViews, scores, type ViewReport } from "./view-comparison";
 import { http } from "@/lib/http";
 import type { ChatAttachmentInput } from "@/schema/chat.schema";
 import { reviewShot } from "./drawing-thumbnail";
@@ -13,7 +14,7 @@ import { ProjectStream } from "@/lib/cad/geometry-cache";
 import { buildProject, projectSchema, type History, type Part, type Solid } from "@/lib/cad/mscad";
 import { useChat } from "../chat/use-chat";
 import { useChatStore } from "../chat/chat-store";
-import { cadAction, compileCad, coordinateCad, saveCadTrace, type OutlineRepair } from "../preview/cad-session";
+import { cadAction, compileCad, coordinateCad, saveCadTrace, type OutlineRepair } from "../preview/cad/cad-session";
 import { previewStoreFor, recordCadTurn, updateCadFile } from "../preview/preview-file-store";
 import styles from "./project-pane.module.css";
 
@@ -135,7 +136,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       if(state.id!==storeId || state.error || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
       return shot?optionalCadPayload(answer.content,token):repair?repairPayload(answer.content,token):cadPayload(answer.content,token);
     }
-    let partial: (ReturnType<typeof repairProgress> & {doc:History["current"];focus:string;token:string;count:number;warnings:number;solids:Map<string,Solid>;expected?:number[];expectedPart?:string})|undefined;
+    let partial: (ReturnType<typeof repairProgress> & {doc:History["current"];focus:string;token:string;count:number;warnings:number;remaining:string[];solids:Map<string,Solid>;expected?:number[];expectedPart?:string})|undefined;
     let target=file?.review?.expected?{size:file.review.expected,part:file.review.expectedPart}:undefined;
     async function review(command:unknown,allowRepair=false){
       check();
@@ -180,7 +181,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         setStep(undefined);
         markBuilding();
         recordCadTurn(storeId,replyToken,{path,repairAttempts:attempt});
-        if(patch===null)throw Error("AI không có phương án sửa phù hợp. "+error.message);
+        if(patch===null && "feedback" in data)throw Error("AI không có phương án sửa phù hợp. "+error.message);
         return patch;
       }
       let previous:History["current"]|undefined;
@@ -213,6 +214,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         const progress={...repairProgress(issues),warnings:result.warnings.length};
         if(!partial || items.length>partial.count || (items.length===partial.count && betterDraft(progress,partial)))
           partial={doc,focus:failed?.part.id??expectedPart??plan.part.id,token:replyToken,count:items.length,
+            remaining:issues.map(i=>i.part.name+" ("+(i.status==="waiting"?"chờ lắp":i.error.diagnostic?.code??i.assembly?.code??"lỗi dựng")+")"),
             ...progress,solids:result.cache,expected,expectedPart};
         const measurement=issues.length?undefined:await measureGeometry(items,signal,expected,expectedPart);
         check();
@@ -253,18 +255,28 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       check();
     }
     // Retain the last successful build and its reply token if a correction fails.
+    let photos:Awaited<ReturnType<typeof referenceViews>>, best:ViewReport|undefined;
+    const scoreLog:string[]=[];
     async function look(built:Awaited<ReturnType<typeof review>>,key:string){
       const drawn=replyToken;
       const previousTarget=target;
       try{
-        const data=await reviewShot(built.doc,built.items.map(x=>x.solid),signal);
+        const data=best?overlaySheet(best):await reviewShot(built.doc,built.items.map(x=>x.solid),signal);
         const upload=await http.request("/attachments",{method:"POST",body:JSON.stringify({chat_id:storeId,data}),signal});
         const {id,mime}=z.object({id:z.string(),mime:z.string()}).parse(await upload.json());
-        const command=await ask(cadReviewFeedback(built.summary),{id,mime,name:"ban-ve.webp"});
+        const feedback=best?"\nMSCAD silhouette overlay. Photo order 1-4, row major. Orange = missing, blue = excess, dark = shared. Estimated azimuth/elevation and IoU: "+JSON.stringify(best.views)+". Verify against originals before correcting. Preserve measured dimensions.":"";
+        const command=await ask(cadReviewFeedback(built.summary)+feedback,{id,mime,name:"ban-ve.webp"});
         if(command){
           const correction=await review(command);
-          await stage(correction,key);
-          return correction;
+          const candidate=photos && best?await compareViews(correction.doc,photos,signal,best):undefined;
+          check();
+          if(candidate)scoreLog.push(scores(candidate));
+          if(!candidate || candidate.improved){
+            await stage(correction,key);
+            best=candidate;
+            return correction;
+          }
+          traceWarning+=" · Giữ bản cũ vì IoU trung bình không tăng.";
         }
       }catch(e){
         if(signal.aborted || !current())throw e;
@@ -282,6 +294,19 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       if(!incoming?.restored)await stage(result,key);
       // Mark the whole review before starting so reopening cannot restart the loop.
       if(automatic && result.program && chatReady()){
+        if(storeId){
+          try{
+            photos=await referenceViews(storeId,useChatStore.getState().messages,[key,...drawingTurns(store.getState().turns,path)],signal);
+            if(photos){
+              best=await compareViews(result.doc,photos,signal);
+              scoreLog.push(scores(best));
+            }
+          }catch{
+            check();
+            traceWarning+=" · Không chấm được đường bao, dùng ảnh kết xuất thông thường.";
+          }
+          check();
+        }
         recordCadTurn(storeId,key,{path,looked:true});
         result=await reviewPictures(result,async (built,attempt)=>{
           check();
@@ -308,8 +333,10 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       if(!saved) throw Error("Dự án đã đổi nên chưa lưu được.");
       const miss=/lệch [^·]+/.exec(result.summary)?.[0].trim();
       if(miss)updateCadFile(storeId,path,{miss:{text:miss,history:saved.project}});
-      report(result.summary+traceWarning,false,true);
-      if(key!==replyToken)recordCadTurn(storeId,key,{path,text:result.summary+traceWarning,failed:false,saved:true,stopped:undefined});
+      const comparison=best?"IoU 4 góc: "+scoreLog.join(" → ")+" · Giữ "+(100*best.mean).toFixed(1)+"% trung bình. ":"";
+      const summary=comparison+result.summary+traceWarning;
+      report(summary,false,true);
+      if(key!==replyToken)recordCadTurn(storeId,key,{path,text:summary,failed:false,saved:true,stopped:undefined});
       applied();
     }catch(e){
       const live=store.getState().files.find(f=>f.path===path);
@@ -329,16 +356,16 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       }
       const message=reason(e)+traceWarning;
       if(!checkpoint && partial && current()){
-        const {doc,focus,token,count,solids,expected,expectedPart}=partial;
+        const {doc,focus,token,count,remaining,solids,expected,expectedPart}=partial;
         try {
           const staged=await cadAction(storeId,path,{op:"stage",run:reviewToken,proposal:{
             token,request,doc,focus,incomplete:true,expected,expectedPart
           }},file);
           if(!staged?.review?.incomplete || staged.review.token!==token)throw Error("Không lưu được bản nháp. Kiểm tra phiên bản backend.");
           cache.current=solids;
-          const text="Bản nháp · Đã dựng "+count+"/"+doc.parts.length+" chi tiết. ";
-          if(token===replyToken)report(text+message,true);
-          else report("Lượt sửa thất bại. Giữ bản nháp trước đó. "+message,true);
+          const text="Bản nháp · Đã dựng "+count+"/"+doc.parts.length+" chi tiết. "+
+            (remaining.length?"Còn lỗi hoặc đang chờ: "+remaining.join(", ")+". ":"");
+          report((token===replyToken?"":"Giữ bản nháp trước đó. ")+text+message,true);
           updateCadFile(storeId,path,{cadDraft:undefined});
           applied();
           return;

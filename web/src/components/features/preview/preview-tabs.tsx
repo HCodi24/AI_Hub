@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/button/button";
-import { useId, useRef, type KeyboardEvent } from "react";
+import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Box, FolderOpen, Globe, Plus, X } from "lucide-react";
 import { CadFileIcon, cadFileKind } from "@/components/icons/cad-file-icon";
 import { PdfIcon } from "@/components/icons/pdf-icon";
@@ -15,7 +15,7 @@ import { drawingName } from "./preview-file-store";
 // The app's own mark, the same file the sidebar shows.
 const appLogo = <img className={styles.tabIcon} src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />;
 
-export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onProject }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: () => void; onProject: () => void }) {
+export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, onProject, trailing }: Pick<PreviewState, "files" | "active" | "setActive" | "closeFile"> & { onOpenModel: () => void; onProject: () => void; trailing?: ReactNode }) {
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLElement | null)[]>([]);
@@ -62,6 +62,7 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
 
   return (
     <div data-glass="preview-chrome" role="tablist" className={styles.tabs}>
+      <div className={styles.strip}>
       <Button variant="plain"
         ref={(el) => { tabRefs.current[0] = el; }}
         type="button"
@@ -140,6 +141,8 @@ export function PreviewTabs({ files, active, setActive, closeFile, onOpenModel, 
             <Box size={16} />{t.model.openModel}
           </Button>
         </div>
+      </div>
+      {trailing && <div className={styles.trailing}>{trailing}</div>}
     </div>
   );
 }

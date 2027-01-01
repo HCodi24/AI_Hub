@@ -80,6 +80,11 @@ export function SketchEditor({sketch,save,exit,actions}: {sketch:Sketch;save:(s:
     } finally {pending.current=null;setBusy(false);}
   }
   function replace(change:Partial<Stroke>) {
+    if(current?.controls && change.a && change.b) {
+      const dx=change.a[0]-current.a[0], dy=change.a[1]-current.a[1];
+      const shift=([x,y]:Point):Point=>[x+dx,y+dy];
+      change.controls=[shift(current.controls[0]),shift(current.controls[1])];
+    }
     update(strokes.map((s,i)=>i===selected?{...s,...change}:s),selected,rules,selected);
   }
   function duplicate(s:Stroke|null) {

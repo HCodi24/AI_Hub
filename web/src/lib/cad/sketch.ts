@@ -36,6 +36,15 @@ export function pathPoints(s:Stroke):Point[] {
   const {a,b,kind} = s;
   const r = distance(a,b), t = Math.atan2(b[1]-a[1],b[0]-a[0]);
   if (kind==="line") return [a,b];
+  if (kind==="bezier" && s.controls) {
+    const [c,d]=s.controls;
+    // Display samples only. The native kernel receives the original control points.
+    return Array.from({length:129},(_,i)=>{
+      const t=i/128, u=1-t;
+      const at=(k:0|1)=>u**3*a[k]+3*u*u*t*c[k]+3*u*t*t*d[k]+t**3*b[k];
+      return [at(0),at(1)] as Point;
+    });
+  }
   if (kind==="rect") return [a,[b[0],a[1]],b,[a[0],b[1]],a];
   if (kind==="slot") {
     const end = (p:Point,start:number)=>Array.from({length:49},(_,i)=>polar(p,s.width/2,start+i*Math.PI/48));
@@ -50,14 +59,17 @@ export function anchors(s:Stroke):Point[] {
   const {a,b,kind}=s;
   if(kind==="line" || kind==="slot") return [a,b,[(a[0]+b[0])/2,(a[1]+b[1])/2]];
   if(kind==="arc") return [a,b,pathPoints(s).at(-1)!];
+  if(kind==="bezier") return [a,b];
   if(kind==="circle") return [a,b,...[0,1,2,3].map(i=>polar(a,distance(a,b),i*Math.PI/2))];
   return pathPoints(s).slice(0,-1);
 }
 export function mirror(s:Stroke,axis:0|1):Stroke {
   const flip = (p:Point):Point => axis===0 ? [p[0],-p[1]] : [-p[0],p[1]];
+  if(s.controls) return {...s,a:flip(s.a),b:flip(s.b),controls:[flip(s.controls[0]),flip(s.controls[1])]};
   return {...s,a:flip(s.a),b:flip(s.b),sweep:-s.sweep,...(s.grid && {grid:[s.grid[0],s.grid[1],...flip([s.grid[2],s.grid[3]])] as NonNullable<Stroke["grid"]>})};
 }
 export function offset(s:Stroke,d:number):Stroke | null {
+  if(s.kind==="bezier") return null;
   const {a,b,kind}=s, r=distance(a,b);
   if(kind==="line") {
     const n:Point=[(a[1]-b[1])/r,(b[0]-a[0])/r];

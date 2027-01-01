@@ -1,9 +1,10 @@
 //! Encode analytical profiles for the OCCT bridge.
 use crate::sketch::{Kind, Sketch};
-pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Result<(), (&'static str, usize)> {
+mod revolve;
+pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>, revolve: Option<usize>) -> Result<(), (&'static str, usize)> {
     s.validate()?;
-    let strokes: Vec<_> = s
-        .strokes
+    let adjusted = revolve.and_then(|axis| revolve::adjust(s, axis));
+    let strokes: Vec<_> = adjusted.as_deref().unwrap_or(&s.strokes)
         .iter()
         .filter(|e| !e.construction)
         .flat_map(|e| {
@@ -29,6 +30,7 @@ pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Result<(), (&'static st
             Kind::Rect => 3.,
             Kind::Polygon => 4.,
             Kind::Slot => 5.,
+            Kind::Bezier => 6.,
         };
         out.extend([
             kind,
@@ -40,6 +42,10 @@ pub(crate) fn profile(s: &Sketch, out: &mut Vec<f64>) -> Result<(), (&'static st
             e.sides as f64,
             e.sweep.to_radians(),
         ]);
+        if let Some([c1, c2]) = e.controls {
+            out.extend(c1);
+            out.extend(c2);
+        }
     }
     Ok(())
 }

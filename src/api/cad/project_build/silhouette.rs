@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{ensure, Context, Result};
+pub(crate) mod views;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -155,7 +156,7 @@ impl Target {
         // long straight sides where there are no vertices at the sample height.
         let mut mesh = Packet(packet);
         ensure!(mesh.word()? == 1, "Unknown mesh version");
-        mesh.node(0, &mut |a, b| {
+        let mut edge_hit = |a: [f64;3], b: [f64;3]| {
             let y0 = (a[v] - metrics[v]) / h;
             let y1 = (b[v] - metrics[v]) / h;
             if y0 == y1 {
@@ -168,6 +169,11 @@ impl Target {
                     *x = if low { x.min(hit) } else { x.max(hit) };
                 }
             }
+        };
+        mesh.node(0, &mut |[a,b,c]| {
+            edge_hit(a,b);
+            edge_hit(b,c);
+            edge_hit(c,a);
         })?;
         ensure!(
             mesh.0.is_empty() && edge.iter().all(|x| x.is_finite()),
@@ -373,7 +379,7 @@ impl<'a> Packet<'a> {
         }
         Ok(())
     }
-    fn node(&mut self, depth: usize, edge: &mut impl FnMut([f64; 3], [f64; 3])) -> Result<()> {
+    fn node(&mut self, depth: usize, triangle: &mut impl FnMut([[f64; 3];3])) -> Result<()> {
         ensure!(depth <= 128, "Mesh depth");
         self.name()?;
         while self.word()? != 0 {
@@ -394,15 +400,12 @@ impl<'a> Packet<'a> {
                             *x = f32::from_le_bytes(b.try_into()?) as f64;
                         }
                     }
-                    let [a, b, c] = vertices;
-                    edge(a, b);
-                    edge(b, c);
-                    edge(c, a);
+                    triangle(vertices);
                 }
             }
         }
         for _ in 0..self.word()? {
-            self.node(depth + 1, edge)?;
+            self.node(depth + 1, triangle)?;
         }
         Ok(())
     }

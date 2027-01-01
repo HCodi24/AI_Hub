@@ -1,8 +1,8 @@
 import { Input } from "@/components/input/input";
 import {useMemo,useState,type ReactNode} from "react";
 import {Check,Maximize2,ZoomIn,ZoomOut} from "lucide-react";
-import {useAppearance} from "../preview/model-pane";
-import modelStyles from "../preview/model-pane.module.css";
+import {useAppearance} from "../preview/cad/model-pane";
+import modelStyles from "../preview/cad/model-pane.module.css";
 import {Button} from "@/components/button/button";
 import {pageFor,type Page} from "@/lib/cad/technical";
 import {middle,useDrawing} from "./use-drawing";

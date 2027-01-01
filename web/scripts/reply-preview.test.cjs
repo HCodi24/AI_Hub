@@ -36,10 +36,10 @@ test("reopening Activity restores CAD results but never a running job",t=>{
 
 test("reopening an incomplete CAD proposal restores the draft without scheduling an AI replay", async t => {
   const session = {};
-  const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad-session.ts"), "utf8");
+  const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad/cad-session.ts"), "utf8");
   const js = ts.transpileModule(code, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
   const cad = require("../src/lib/cad/mscad/index.ts");
-  new Function("exports","require",js.outputText)(session, name=>name==="./preview-file-store"?lib:cad);
+  new Function("exports","require",js.outputText)(session, name=>name==="../preview-file-store"?lib:cad);
   const chat=crypto.randomUUID(), token=crypto.randomUUID(), focus=crypto.randomUUID();
   const original=cad.start({name:"Complete",parts:[]});
   const doc={name:"Draft",parts:[{id:focus,name:"Rim",xyz:[0,0,0],color:"#ffffff",folder:"",yaw:0,
@@ -81,11 +81,23 @@ function loadIcon(name){
   iconModules.set(name,exports);
   return exports;
 }
+const modelPaneParts=new Set(["./display-tools","./model-inspector","./model-tree-panel","./orientation-overlay"]);
 function load(file,imports){
-  const source=fs.readFileSync(path.join(__dirname,"../src/components/features",file),"utf8");
+  const full=path.join(__dirname,"../src/components/features",file);
+  const source=fs.readFileSync(full,"utf8");
   const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
   const exports={};
-  new Function("exports","require",js.outputText)(exports,name=>imports[name]??controls[name]??(name.startsWith("@/components/icons/")?loadIcon(name):{}));
+  new Function("exports","require",js.outputText)(exports,name=>{
+    if(name in imports)return imports[name];
+    if(name in controls)return controls[name];
+    if(name.startsWith("@/components/icons/"))return loadIcon(name);
+    if(name.endsWith(".module.css"))return {default:{}};
+    if(modelPaneParts.has(name)){
+      const sibling=path.join(path.dirname(full),name+".tsx");
+      if(fs.existsSync(sibling))return load(path.relative(path.join(__dirname,"../src/components/features"),sibling),imports);
+    }
+    return {};
+  });
   return exports;
 }
 
@@ -93,7 +105,7 @@ test("MSCAD folders keep clean labels and reveal matching nested groups",()=>{
   const React=require("react");
   const {renderToStaticMarkup}=require("react-dom/server");
   const assembly=require("../src/lib/cad/assembly-parts.ts");
-  const {AssemblyTree}=load("preview/assembly-tree.tsx",{
+  const {AssemblyTree}=load("preview/cad/assembly-tree.tsx",{
     react:React,"react/jsx-runtime":require("react/jsx-runtime"),
     "lucide-react":require("lucide-react"),"./model-pane.module.css":{default:{}},
     "@/components/icons/cad-file-icon":{CadFileIcon:()=>null},
@@ -117,7 +129,7 @@ test("MSCAD folders keep clean labels and reveal matching nested groups",()=>{
 
 test("mechanical tree selects a branch, toggles all children and submits only local group fields",async t=>{
   const hooks=paneHooks(),assembly=require("../src/lib/cad/assembly-parts.ts");
-  const {AssemblyTree}=load("preview/assembly-tree.tsx",{
+  const {AssemblyTree}=load("preview/cad/assembly-tree.tsx",{
     react:{...hooks.react,useMemo:fn=>fn()},"react/jsx-runtime":require("react/jsx-runtime"),
     "lucide-react":require("lucide-react"),"./model-pane.module.css":{default:{}},
     "@/lib/cad/assembly-parts":assembly,
@@ -177,11 +189,11 @@ test("MSCAD history expands by project ID and edits the requested part even befo
   function SketchEditor(){}
   const imports={react:{...hooks.react,useMemo:f=>f()},"react/jsx-runtime":require("react/jsx-runtime"),
     "lucide-react":require("lucide-react"),"./project-pane.module.css":{default:{}},"./model-pane.module.css":{default:{}},
-    "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},"./feature-dialog":{FeatureDialog},
+    "../preview/preview-file-store":lib,"../preview/cad/model-pane":{ModelPane},"./feature-dialog":{FeatureDialog},
     "./sketch-editor":{SketchEditor},"@/lib/cad/mscad":cad,"@/lib/cad/sketch":{planes:[]},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts")};
   const {ProjectPane}=load("cad-editor/project-pane.tsx",imports);
-  const {SinglePartRow}=load("preview/assembly-tree.tsx",imports);
+  const {SinglePartRow}=load("preview/cad/assembly-tree.tsx",imports);
   function nodes(el){
     if(Array.isArray(el))return el.flatMap(nodes);
     return el?.props?[el,...nodes(el.props.children)]:[];
@@ -237,7 +249,7 @@ function paneHooks(){
 
 test("clicking an unsaved gallery card restores the pictured model even with an empty session or tab",async t=>{
   const cad=require("../src/lib/cad/mscad/index.ts"),hooks=paneHooks();
-  const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
+  const session=load("preview/cad/cad-session.ts",{"../preview-file-store":lib,"@/lib/cad/mscad":cad});
   const chat=crypto.randomUUID(),path=lib.cadDraftPath(chat,crypto.randomUUID());
   const empty=cad.start({name:"Thiết kế mới",parts:[]});
   const doc=cad.start({name:"Hộp đèn",parts:[{id:crypto.randomUUID(),name:"Hộp",xyz:[0,0,0],
@@ -285,7 +297,7 @@ test("clicking an unsaved gallery card restores the pictured model even with an 
 });
 
 test("outline repair recompiles the original command with its original token and stops on refusal",async t=>{
-  const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":{projectSchema:{parse:v=>v}}});
+  const session=load("preview/cad/cad-session.ts",{"../preview-file-store":lib,"@/lib/cad/mscad":{projectSchema:{parse:v=>v}}});
   const id=crypto.randomUUID(),token=crypto.randomUUID(),file={path:lib.cadDraftPath(id,token),sessionRevision:crypto.randomUUID()};
   const command={op:"program"},patch={op:"outlineRepair",feature:5,stroke:1};
   const calls=[];
@@ -310,7 +322,7 @@ test("outline repair recompiles the original command with its original token and
 
 test("gallery recovery respects revisions, drafts, newer geometry, undo and closed tabs",async t=>{
   const cad=require("../src/lib/cad/mscad/index.ts");
-  const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
+  const session=load("preview/cad/cad-session.ts",{"../preview-file-store":lib,"@/lib/cad/mscad":cad});
   const empty=cad.start({name:"Thiết kế mới",parts:[]});
   const doc=cad.start({name:"Hộp đèn",parts:[{id:crypto.randomUUID(),name:"Hộp",xyz:[0,0,0],
     color:"#ffffff",folder:"",yaw:0,shape:{kind:"box",length:68,width:68,height:60}}]}).current;
@@ -409,7 +421,7 @@ test("the loading viewport keeps view controls and blocks export with either liv
   const react=require("react"),{renderToStaticMarkup}=require("react-dom/server");
   const {ProjectStream}=require("../src/lib/cad/geometry-cache.ts");
   let live=false;
-  const {ModelPane}=load("preview/model-pane.tsx",{
+  const {ModelPane}=load("preview/cad/model-pane.tsx",{
     "@/components/select/select":load("../select/select.tsx",{
       "react/jsx-runtime":require("react/jsx-runtime"),"./select.module.css":{default:{dropdown:"rounded-menu"}}
     }),
@@ -417,7 +429,7 @@ test("the loading viewport keeps view controls and blocks export with either liv
     zustand:require("zustand"),"zustand/middleware":require("zustand/middleware"),
     "./model-workspace":{ModelWorkspace:react.createContext(null)},
     "./model-pane.module.css":{default:{canvasHost:"viewport"}},
-    "../cad-editor/live-build":{useLiveBuild:()=>live,LiveBuildToggle:()=>"Xem từng chi tiết"},
+    "../../cad-editor/live-build":{useLiveBuild:()=>live,LiveBuildToggle:()=>"Xem từng chi tiết"},
     "@/lib/cad/assembly-parts":{filterGroups:()=>[]},
     "@/components/button/button":{Button:"button"},"@/components/spinner/spinner":{Spinner:()=>null},
     "@/text/preview":{previewText:{model:{fit:"Vừa khung",measure:"Đo"}}}
@@ -454,7 +466,7 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
     append(model,signal,file){events.push(file);}
     dispose(){events.push("dispose");}
   }
-  const {ModelPane,useAppearance}=load("preview/model-pane.tsx",{
+  const {ModelPane,useAppearance}=load("preview/cad/model-pane.tsx",{
     react:{...hooks.react,useRef:current=>refs[index++]??={current},useMemo:f=>f(),useContext:()=>null,useId:()=>"id",
       useEffect(fn,deps){
         if(deps?.some(dep=>dep instanceof cache.ProjectStream))loadProject=fn;
@@ -464,7 +476,7 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
     "react/jsx-runtime":require("react/jsx-runtime"),"lucide-react":require("lucide-react"),
     zustand:{create:()=>init=>{const state=init(()=>{});return Object.assign(()=>state,{getState:()=>state});}},
     "zustand/middleware":{persist:init=>init},
-    "../cad-editor/live-build":{useLiveBuild:()=>true},
+    "../../cad-editor/live-build":{useLiveBuild:()=>true},
     "./model-pane.module.css":{default:{canvasHost:"viewport"}},
     "@/lib/cad/assembly-parts":require("../src/lib/cad/assembly-parts.ts"),
     "@/lib/cad/local-model-cache":{isLocalModelPath:()=>true},
@@ -507,8 +519,8 @@ test("a live preview and cancellation reuse the same 3D viewer and ignore late p
   canvas.props.onPointerUp(event);
   assert.equal(selectedId,"part");
   const root={open:false},leaf={open:false,parentElement:{closest:()=>root}};
-  const cards=screen.find(n=>n?.type==="aside").props.children.find(n=>n?.props?.ref);
-  cards.props.ref.current={querySelector:selector=>{
+  const cardsRef=screen.find(n=>n?.props?.cardsRef).props.cardsRef;
+  cardsRef.current={querySelector:selector=>{
     assert.equal(selector,'[data-index="0"]');
     return {closest:()=>leaf,scrollIntoView(){}};
   }};
@@ -535,7 +547,7 @@ test("opening eight parts uses the final 3D workspace before the first solid and
   function ModelPane(){}
   const {ProjectPane}=load("cad-editor/project-pane.tsx",{
     react:hooks.react,"react/jsx-runtime":require("react/jsx-runtime"),"./project-pane.module.css":{default:{}},
-    "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},
+    "../preview/preview-file-store":lib,"../preview/cad/model-pane":{ModelPane},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),"@/lib/cad/sketch":{planes:[]},
     "@/lib/cad/mscad":{...require("../src/lib/cad/mscad/index.ts"),serialize:()=>"{}",async buildProject(doc,signal,cache,repair,emit){
       const items=parts.map(part=>({part,solid:{}}));
@@ -588,7 +600,7 @@ test("draft keeps the preview out of the completed count and rechecks dimensions
     react:hooks.react,"react/jsx-runtime":require("react/jsx-runtime"),"./project-pane.module.css":{default:{}},
     "lucide-react":require("lucide-react"),"@/components/button/button":{Button:"button"},
     "./save-name-button":{SaveNameButton:()=>null},"./live-build":{LiveBuildToggle:()=>null},
-    "../preview/preview-file-store":lib,"../preview/model-pane":{ModelPane},
+    "../preview/preview-file-store":lib,"../preview/cad/model-pane":{ModelPane},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),"@/lib/cad/sketch":{planes:[]},
     "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[332,412,170]})},
     "@/lib/cad/cad-program":require("../src/lib/cad/cad-program/index.ts"),
@@ -640,7 +652,7 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
     }},
     "@/lib/cad/geometry-cache":require("../src/lib/cad/geometry-cache.ts"),
     "@/components/button/button":{Button:"button"},"@/components/spinner/spinner":{Spinner:() => null},
-    "../chat/use-chat":{useChat:()=>({})},"../preview/model-pane":{ModelPane:({project,historyTools,cadTools})=>{
+    "../chat/use-chat":{useChat:()=>({})},"../preview/cad/model-pane":{ModelPane:({project,historyTools,cadTools})=>{
       views.push(project);
       return react.createElement(react.Fragment,null,historyTools,cadTools,react.createElement("canvas",{"aria-label":project?.items[0]?.part.name??"Trống"}));
     }}};
@@ -650,8 +662,8 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   const sheetHooks=paneHooks();
   const {TechnicalSheet}=load("cad-editor/technical-sheet.tsx",{
     ...imports,react:{...sheetHooks.react,useMemo:fn=>fn()},
-    "../preview/model-pane":{useAppearance:fn=>fn({background:"dark"})},
-    "../preview/model-pane.module.css":{default:{backdrop:"backdrop"}},
+    "../preview/cad/model-pane":{useAppearance:fn=>fn({background:"dark"})},
+    "../preview/cad/model-pane.module.css":{default:{backdrop:"backdrop"}},
     "./use-drawing":{middle:()=>30,useDrawing:()=>({min:[0,0,0],max:[68,68,60]})},
     "@/lib/cad/technical":{pageFor:()=>({lines:[],texts:[]})},
     "./save-name-button":{SaveNameButton:({label})=>react.createElement("button",null,label)}
@@ -758,7 +770,7 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   assert.match(empty,/editStatus/);
   assert.doesNotMatch(empty,/AI CAD · Chi tiết mới|textarea/);
   const workspace=()=>pane({history:blank,draft}).props.children;
-  const viewport=()=>workspace().find(node=>node?.type===imports["../preview/model-pane"].ModelPane).props;
+  const viewport=()=>workspace().find(node=>node?.type===imports["../preview/cad/model-pane"].ModelPane).props;
   const ai=workspace().find(node=>node?.type===imports["./ai-cad-pane"].AiCadPane);
   const original=viewport().project;
   assert.ok(viewport().cadTools);
@@ -776,12 +788,37 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   lib.clearChatPreview(storeId);
 });
 
+test("four-view review reads only photos belonging to the drawing and marks missing and excess pixels",async t=>{
+  const api=load("cad-editor/view-comparison.ts",{"@/lib/cad/ai-cad":require("../src/lib/cad/ai-cad.ts"),zod:require("zod")});
+  const key=crypto.randomUUID(),other=crypto.randomUUID();
+  const turn=(token,angles)=>[{role:"user",content:"Draw",attachments:angles.map(a=>({id:String(a),name:"goc"+a+".png",mime:"image/png"}))},
+    {role:"assistant",content:"CAD_"+token+"\n{}"}];
+  const angles=[20,110,200,300],messages=[...turn(key,angles),...turn(other,[1,2,3,4])];
+  const calls=[],tiles=[];
+  const ctx={fillRect(){},drawImage(){},getImageData:()=>({data:new Uint8Array(128*128*4)}),
+    createImageData:()=>({data:new Uint8Array(128*128*4)}),putImageData:tile=>tiles.push(tile.data)};
+  const prior=[global.document,global.createImageBitmap];
+  t.after(()=>{[global.document,global.createImageBitmap]=prior;});
+  global.document={createElement:()=>({getContext:()=>ctx,toDataURL:()=>"data:image/webp;base64,test"})};
+  global.createImageBitmap=async()=>({width:1000,height:800,close(){}});
+  t.mock.method(global,"fetch",async url=>{calls.push(url);return new Response("photo");});
+  const signal=new AbortController().signal;
+  assert.equal(await api.referenceViews("chat",turn(key,[1,2,3]),[key],signal),undefined);
+  const photos=await api.referenceViews("chat",messages,[key],signal);
+  assert.deepEqual(calls,angles.map(a=>"/api/attachments/chat/"+a+".png"));
+  assert.deepEqual(photos.map(p=>p.azimuth),angles);
+  assert.equal(atob(photos[0].rgb).length,128*128*3);
+  assert.equal(api.overlaySheet({overlays:angles.map(()=>btoa("\x01\x02"+"\0".repeat(128*128-2)))}),"test");
+  assert.equal(tiles.length,4);
+  assert.deepEqual([...tiles[0].slice(0,8)],[230,80,32,255,30,116,214,255]);
+});
 test("AI CAD reserves each repair before sending, rejects late answers and never retries on reopen",async t=>{
   // Run the pane's draft callback with real project validation, build loop and session client.
   const cad=require("../src/lib/cad/mscad/index.ts"), ai=require("../src/lib/cad/ai-cad.ts");
-  const session=load("preview/cad-session.ts",{"./preview-file-store":lib,"@/lib/cad/mscad":cad});
+  const session=load("preview/cad/cad-session.ts",{"../preview-file-store":lib,"@/lib/cad/mscad":cad});
   for(const scenario of ["mismatch","third","log-failure","repair-photo-correct","repair-photo-cancel","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
-    "photo-ok","photo-switch","photo-cancel","photo-correct","photo-fail","photo-revision","photo-chat","photo-close"]){
+    "photo-ok","photo-switch","photo-cancel","photo-correct","photo-worse","photo-fail","photo-revision","photo-chat","photo-close"]){
+    const registered=scenario==="photo-correct" || scenario==="photo-worse";
     const photo=scenario.startsWith("photo-");
     const repairPhoto=scenario.startsWith("repair-photo-");
     const id=crypto.randomUUID(),token=crypto.randomUUID(),key=lib.cadDraftPath(id,token);
@@ -860,7 +897,8 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
         if(scenario==="photo-fail")throw new TypeError("offline");
         const marker=/CAD_[a-f0-9-]{36}/.exec(prompt)[0];
         const correction={op:"program",parts:[{id:part.id,color:"#112233"}]};
-        state.messages.push({role:"assistant",content:(scenario==="photo-correct" || scenario==="repair-photo-correct") && picSends===1?marker+"\n"+JSON.stringify(correction):"OK"});
+        if(registered)assert.match(prompt,/MSCAD silhouette overlay/);
+        state.messages.push({role:"assistant",content:(registered || scenario==="repair-photo-correct") && picSends===1?marker+"\n"+JSON.stringify(correction):"OK"});
         return true;
       }
       if(scenario==="cancel"){
@@ -887,8 +925,18 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       "@/lib/cad/cad-program":require("../src/lib/cad/cad-program/index.ts"),
       "@/lib/cad/technical":{projections:()=>({min:[0,0,0],max:[20,20,10]})},
       "./drawing-thumbnail":{reviewShot:async()=>"image"},
+      "./view-comparison":{
+        referenceViews:async()=>registered?[1,2,3,4]:undefined,
+        compareViews:async(_doc,photos,_signal,previous)=>{
+          assert.equal(photos.length,4);
+          if(previous)assert.equal(previous.mean,0.8);
+          const mean=previous?(scenario==="photo-worse"?0.7:0.9):0.8;
+          return {mean,improved:mean>=0.8,views:photos.map(()=>({iou:mean}))};
+        },
+        overlaySheet:()=>"image",scores:result=>String(result.mean)
+      },
       "@/lib/http":{http:{request:async()=>Response.json({id:"image",mime:"image/webp"})}},
-      "@/lib/cad/spacesift":{spaceMode:()=>"off"},"../preview/cad-session":session,
+      "@/lib/cad/spacesift":{spaceMode:()=>"off"},"../preview/cad/cad-session":session,
       "../preview/preview-file-store":lib,"../chat/use-chat":{useChat:()=>({send,stop(){stops++;}})},
       "../chat/chat-store":{useChatStore:{getState:()=>state}}
     });
@@ -948,6 +996,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       assert.deepEqual(writes,interrupted?["stage"]:scenario==="photo-correct"?["stage","stage","apply"]:["stage","apply"],scenario);
       assert.equal(applied,interrupted?0:1);
       assert.equal(proposal.doc.parts[0].color,scenario==="photo-correct"?"#112233":part.color);
+      if(registered)assert.match(turn.text,scenario==="photo-worse"?/0\.8 → 0\.7 .*80\.0%/:/0\.8 → 0\.9 .*90\.0%/);
       if(scenario==="photo-switch"){
         await start();
         assert.deepEqual(writes,["stage","apply"]);
@@ -999,9 +1048,9 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
 
 test("CAD deletion waits for confirmation, closes all copies and blocks old chat replies", async t => {
   const session = {};
-  const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad-session.ts"), "utf8");
+  const code = fs.readFileSync(path.join(__dirname, "../src/components/features/preview/cad/cad-session.ts"), "utf8");
   const js = ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
-  new Function("exports", "require", js.outputText)(session, name => name === "./preview-file-store" ? lib : {});
+  new Function("exports", "require", js.outputText)(session, name => name === "../preview-file-store" ? lib : {});
   const chat = crypto.randomUUID(), token = crypto.randomUUID(), edit = crypto.randomUUID();
   const key = lib.cadDraftPath(chat, token), other = "mscad:v1:" + crypto.randomUUID();
   const project = {current:{name:"QA", parts:[]}, past:[], future:[]};

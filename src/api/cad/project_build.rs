@@ -56,6 +56,7 @@ async fn finish_recovery() {
 #[cfg(feature="native-step")]
 mod linked;
 pub(super) mod silhouette;
+pub(crate) use silhouette::views::compare_views;
 #[cfg(all(test,feature="native-step"))]
 mod replay;
 pub(crate) use assembly::inspect;
@@ -63,6 +64,8 @@ pub(crate) use assembly::inspect;
 #[derive(Clone, Deserialize)]
 pub(crate) struct Input {
     parts: Vec<Value>,
+    #[serde(rename="primaryPart")]
+    primary_part: Option<String>,
     #[serde(default)]
     groups: Vec<Value>,
     #[serde(default)]
@@ -101,6 +104,14 @@ impl Input {
             && list(&s["strokes"])
                 .iter()
                 .all(|l| l["grid"].is_null() && l["construction"] != true)
+    }
+    // Client cache keys omit bindings, outlines and usage by other parts.
+    fn protected_revolve(&self, i: usize) -> bool {
+        list(&self.parts[i]["features"]).iter().any(|f| {
+            let id = &f["sketch"];
+            f["kind"] == "revolve" && (self.bound(id) || !self.unique(id)
+                || self.sketch(id).is_some_and(|s| !list(&s["outline"]).is_empty()))
+        })
     }
     fn sketch(&self, id: &Value) -> Option<&Value> {
         self.sketches.iter().find(|s| s["id"] == *id)
@@ -165,7 +176,16 @@ impl Input {
                 let s = self.sketch(&f[*key]).ok_or_else(
                     || json!({"code":"MISSING_SKETCH","step":step+1,"sketch":slot+1}),
                 )?;
-                let profile = json!({"plane":s["plane"],"strokes":s["strokes"],"constraints":s.get("constraints").unwrap_or(&json!([]))});
+                let mut profile = json!({"plane":s["plane"],"strokes":s["strokes"],"constraints":s.get("constraints").unwrap_or(&json!([]))});
+                if f["kind"] == "revolve" {
+                    let bindings = self.bindings.iter().filter(|b| b["id"] == s["id"]);
+                    if !self.unique(&s["id"]) || !list(&s["outline"]).is_empty()
+                        || bindings.clone().any(|b| !b["field"].is_string()) {
+                        profile["preserve_profile"] = json!(true);
+                    } else {
+                        profile["bound_fields"] = Value::Array(bindings.map(|b| b["field"].clone()).collect());
+                    }
+                }
                 budget = budget
                     .checked_sub(profile.to_string().len())
                     .ok_or_else(|| json!({"code":"PROFILE_LIMIT","step":step+1}))?;
@@ -201,12 +221,13 @@ pub(crate) async fn collisions(Json(input):Json<Input>)->Result<Json<Value>,Stat
 }
 
 pub(super) struct Quality {
+    solids: HashMap<String,usize>,
     pub deviation:f64,
     pub contours:HashMap<String,Vec<(String,f64)>>,
 }
 impl Quality {
     pub fn preserves(&self, old:&Self)->bool {
-        self.deviation<=old.deviation && old.contours.iter().all(|(id,previous)|
+        self.solids == old.solids && self.deviation<=old.deviation && old.contours.iter().all(|(id,previous)|
             self.contours.get(id).is_some_and(|next|next.len()==previous.len() &&
                 next.iter().zip(previous).all(|((warning,delta),(prior,base))|
                     (!prior.is_empty() || warning.is_empty()) && *delta<=base+0.001)))
@@ -220,16 +241,18 @@ pub(super) async fn verify(proposal: &Value) -> Result<Quality,StatusCode> {
         groups: list(&doc["groups"]).to_vec(),
         parts: parts.clone(), sketches: list(&doc["sketches"]).to_vec(),
         bindings: list(&doc["bindings"]).to_vec(),
-        cached: vec![], repair: false, preview: false, only: None,
+        cached: vec![], repair: false, preview: false, only: None, primary_part: None,
     };
     if parts.len()>1 && !assembly::check(&input,false).await?["issues"].as_array().ok_or(bad)?.is_empty(){
         return Err(bad)
     }
     let mut measured = Vec::new();
+    let mut solids = HashMap::new();
     let mut contours=HashMap::new();
     for (i,p) in parts.iter().enumerate() {
         let request = serde_json::from_value(input.request(i).map_err(|_|bad)?).map_err(|_|bad)?;
         let (data,start,metrics) = native_step::generate(request).await.map_err(|(status,_)|status)?;
+        solids.insert(p["id"].as_str().ok_or(bad)?.to_owned(), metrics[7] as usize);
         let scores=silhouette::verify_mesh(p,data.get(start..).ok_or(bad)?,&metrics).map_err(|_|bad)?;
         if !scores.is_empty(){contours.insert(p["id"].as_str().ok_or(bad)?.to_owned(),scores);}
         measured.push(json!({"id":p["id"],"bounds":&metrics[..6]}));
@@ -243,7 +266,7 @@ pub(super) async fn verify(proposal: &Value) -> Result<Quality,StatusCode> {
     let data = json!({"parts":measured,"expected":proposal["expected"],"expectedPart":proposal["expectedPart"]});
     let result = super::dimensions::check(Json(serde_json::from_value(data).map_err(|_|bad)?)).await?;
     if result.0["status"] != "built" { return Err(bad); }
-    Ok(Quality{deviation:result.0["deviation"].as_f64().ok_or(bad)?,contours})
+    Ok(Quality{deviation:result.0["deviation"].as_f64().ok_or(bad)?,contours,solids})
 }
 async fn run(request: Value) -> Result<Solid, Value> {
     let req = serde_json::from_value(request).map_err(|_| json!({"code":"INVALID_REQUEST"}))?;
@@ -257,7 +280,7 @@ async fn run(request: Value) -> Result<Solid, Value> {
                     detail
                 }
             })?;
-    let meta = json!({"stepSize":step_size,"volume":metrics[6],"bounds":&metrics[..6]});
+    let meta = json!({"stepSize":step_size,"volume":metrics[6],"bounds":&metrics[..6],"solidCount":metrics[7] as usize});
     Ok(Solid {
         meta,
         data: Bytes::from(data),
@@ -434,7 +457,11 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
     // Keep dependency order inside each group, including mounted ancestors.
     let mut primary=vec![false;n];
     for (i,p) in input.parts.iter().enumerate(){
-        if p.get("profileLocks").is_some() || input.parts.iter().any(|q|
+        // Prefer the scoped measurement target. A revolved base is only a fallback.
+        let body = input.primary_part.as_ref().map_or_else(
+            || input.repair && p["features"][0]["kind"]=="revolve",
+            |id| p["id"]==id.as_str());
+        if body || p.get("profileLocks").is_some() || input.parts.iter().any(|q|
             list(&q["fits"]).iter().any(|f|f["host"]==p["id"])) {
             let mut cursor=Some(i);
             while let Some(j)=cursor {
@@ -473,7 +500,7 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
             let mut meta=if let Some(e)=invalid.get(&i){json!({"error":e})}
             else if let Some(k)=parent.filter(|&k|!ready[k]){json!({"waiting":k})}
             else if let Some(s)=corrected.remove(&i){ready[i]=true;data=s.data;s.meta}
-            else if input.cached[i] && input.parts[i].get("profileLocks").is_none() && input.parts[i]["mount"].is_null() && parent.is_none_or(|k|reused[k]){
+            else if input.cached[i] && !input.protected_revolve(i) && input.parts[i].get("profileLocks").is_none() && input.parts[i]["mount"].is_null() && parent.is_none_or(|k|reused[k]){
                 ready[i]=true;reused[i]=true;json!({"cached":true})
             }else{
                 match build_part(&input,i).await {
@@ -517,6 +544,7 @@ pub(crate) async fn build(Json(input): Json<Input>) -> Result<Body, StatusCode> 
                 meta["treePath"] = json!(tree_paths[i]);
             }
             meta["index"]=json!(i);
+            if primary[i] { meta["primary"]=json!(true); }
             meta["bytes"]=json!(data.len());
             let header=meta.to_string();
             yield Ok::<Bytes,std::io::Error>(Bytes::copy_from_slice(&(header.len() as u32).to_le_bytes()));

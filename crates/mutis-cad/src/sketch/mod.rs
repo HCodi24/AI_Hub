@@ -6,6 +6,10 @@ pub use repair::Repair;
 
 #[derive(Deserialize)]
 pub struct Sketch {
+    #[serde(default)]
+    pub(crate) preserve_profile: bool,
+    #[serde(default)]
+    pub(crate) bound_fields: std::collections::HashSet<String>,
     pub(crate) plane: Plane,
     pub(crate) strokes: Vec<Stroke>,
     #[serde(default)]
@@ -25,6 +29,7 @@ pub(crate) enum Kind {
     Rect,
     Circle,
     Arc,
+    Bezier,
     Polygon,
     Slot,
 }
@@ -36,6 +41,8 @@ pub(crate) struct Stroke {
     pub(crate) kind: Kind,
     pub(crate) a: [f64; 2],
     pub(crate) b: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) controls: Option<[[f64; 2]; 2]>,
     pub(crate) width: f64,
     pub(crate) sides: u8,
     pub(crate) sweep: f64,
@@ -93,13 +100,15 @@ impl Stroke {
             && self.sweep.abs() <= 360.
             && self.grid.is_none_or(|[columns, rows, u, v]| {
                 // Only a stroke that is a contour by itself keeps the copies apart.
-                !matches!(self.kind, Kind::Line | Kind::Arc)
+                !matches!(self.kind, Kind::Line | Kind::Arc | Kind::Bezier)
                     && [columns, rows]
                         .iter()
                         .all(|n| n.fract() == 0. && (1. ..=100.).contains(n))
                     && columns * rows <= 1000.
                     && [u, v].iter().all(|n| n.abs() <= 1e6)
             })
+            && (self.kind == Kind::Bezier) == self.controls.is_some()
+            && self.controls.is_none_or(|c| c.iter().flatten().all(|n| n.abs() <= 1e7))
             && match self.kind {
                 Kind::Rect => dx != 0. && dy != 0.,
                 Kind::Arc => self.sweep != 0.,

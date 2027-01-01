@@ -5,7 +5,7 @@ import { ChevronRight, Eye, EyeOff, Folder, Move } from "lucide-react";
 import type { Project } from "@/lib/cad/mscad";
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { partTree, type Part, type PartBranch } from "@/lib/cad/assembly-parts";
-import styles from "./model-pane.module.css";
+import styles from "./model-tree.module.css";
 
 type Group = NonNullable<Project["groups"]>[number];
 export type GroupControls = {

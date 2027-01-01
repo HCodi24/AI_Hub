@@ -1,6 +1,60 @@
 use super::*;
 
 #[tokio::test]
+async fn quality_detects_split_and_size_mismatch() {
+    let rect = |x,y| json!({"kind":"rect","a":[x,0],"b":[y,10],"width":1,"sides":6,"sweep":90});
+    let mut proposal = json!({"expected":[30,10,5],"doc":{
+        "parts":[{"id":"p","name":"Panel","xyz":[0,0,0],"yaw":0,
+                  "features":[{"kind":"extrude","value":5,"sketch":"s"}]}],
+        "sketches":[{"id":"s","plane":{"origin":[0,0,0],"normal":[0,0,1]},
+                     "strokes":[rect(0,30)]}]
+    }});
+    let whole = verify(&proposal).await.unwrap();
+    assert_eq!(whole.solids["p"], 1);
+    proposal["doc"]["sketches"][0]["strokes"] = json!([rect(0,10),rect(20,30)]);
+    let split = verify(&proposal).await.unwrap();
+    assert_eq!(split.solids["p"], 2);
+    assert!(split.preserves(&split));
+    assert!(!whole.preserves(&split));
+    assert!(!split.preserves(&whole));
+    proposal["expected"] = json!([40,10,5]);
+    assert!(matches!(verify(&proposal).await, Err(StatusCode::UNPROCESSABLE_ENTITY)));
+}
+
+#[tokio::test]
+#[ignore = "local four-part teapot snapshot from the image benchmark"]
+async fn replay_revolve_teapot() {
+    let raw = std::fs::read("target/test-reports/cad-3way/result-mscad-spacesift.json").unwrap();
+    let snapshot: Value = serde_json::from_slice(&raw).unwrap();
+    let mut input: Input = serde_json::from_value(snapshot["doc"].clone()).unwrap();
+    assert_eq!(input.parts.len(), 4);
+    for i in 0..4 {
+        let solid = build_part(&input, i).await.unwrap();
+        assert_eq!(solid.meta["solidCount"], 1);
+        assert!(solid.meta["volume"].as_f64().unwrap() > 0.);
+        let bounds = &solid.meta["bounds"];
+        println!("{} {bounds}", input.parts[i]["name"]);
+        if i == 0 {
+            let diameter = bounds[4].as_f64().unwrap() - bounds[1].as_f64().unwrap();
+            assert!((diameter - 140.).abs() < 1e-5);
+        }
+    }
+    assert_eq!(input.sketches, snapshot["doc"]["sketches"].as_array().unwrap().clone());
+    let mut primitive = input.request(0).unwrap();
+    primitive["features"][0]["sketch"].as_object_mut().unwrap().remove("bound_fields");
+    assert!(run(primitive).await.is_ok());
+    assert!(input.protected_revolve(0));
+    input.bindings.push(json!({"id":input.sketches[0]["id"],"field":"strokes.4.a.0"}));
+    assert_eq!(build_part(&input,0).await.err().unwrap()["code"], "DISCONNECTED_STROKE");
+    input.bindings.pop();
+    input.sketches[0]["strokes"][4]["a"][0] = json!(43.206);
+    let error = build_part(&input,0).await.err().unwrap();
+    assert_eq!(error["code"], "DISCONNECTED_STROKE");
+    assert_eq!(error["stroke"], 5);
+    assert!(error["errorMm"].as_f64().unwrap() > 0.19);
+}
+
+#[tokio::test]
 #[ignore = "local diagnostic: MSCAD_DRAFT is a read-only session snapshot"]
 async fn replay_box_draft() {
     let Some(file) = std::env::var_os("MSCAD_DRAFT") else {

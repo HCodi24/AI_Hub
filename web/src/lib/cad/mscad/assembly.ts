@@ -30,7 +30,7 @@ const assemblyIssue=z.object({
   bounds:z.array(z.number()).length(6),outside:z.boolean(),locked:z.boolean(),
   targets:z.array(z.object({id:z.string().uuid()}).passthrough())
 });
-export type PartIssue = {part:Part; status:"failed"|"waiting"; assembly?:z.infer<typeof assemblyIssue>; error:Error & {diagnostic?:ReturnType<typeof geometryError>["diagnostic"];fixedCut?:boolean}};
+export type PartIssue = {part:Part; primary?:boolean; status:"failed"|"waiting"; assembly?:z.infer<typeof assemblyIssue>; error:Error & {diagnostic?:ReturnType<typeof geometryError>["diagnostic"];fixedCut?:boolean}};
 
 const roleIds=z.array(z.string().uuid()).max(100);
 export const traceRoles=z.object({filters:roleIds,pipes:roleIds,vents:roleIds});

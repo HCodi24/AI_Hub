@@ -196,6 +196,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/cad/assembly", post(crate::api::cad::project_build::inspect).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/group-travel", post(crate::api::cad::project_build::group_travel).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/collisions", post(crate::api::cad::project_build::collisions).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/api/cad/compare-views", post(crate::api::cad::project_build::compare_views).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/build-project", post(crate::api::cad::project_build::build).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/cad/build-plan", post(crate::api::cad::build_plan::plan).layer(DefaultBodyLimit::max(64 * 1024)))
         .route("/api/cad/preview-step", post(crate::api::cad::native_step::preview_step))

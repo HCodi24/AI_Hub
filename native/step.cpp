@@ -112,9 +112,19 @@ extern "C" const char* mutis_primitive(const double* p, size_t count, double* me
         Bnd_Box bounds;
         BRepBndLib::AddOptimal(shape,bounds,false,false);
         bounds.Get(metrics[0],metrics[1],metrics[2],metrics[3],metrics[4],metrics[5]);
-        GProp_GProps props;
-        BRepGProp::VolumeProperties(shape,props);
-        metrics[6] = props.Mass();
+        for(int i=0;i<3;++i)
+            if(!std::isfinite(metrics[i]) || !std::isfinite(metrics[i+3]) || metrics[i+3]<=metrics[i])
+                return "INVALID_SOLID";
+        TopTools_IndexedMapOfShape solids;
+        TopExp::MapShapes(shape,TopAbs_SOLID,solids);
+        metrics[7]=solids.Extent();
+        metrics[6]=0;
+        for(int i=1;i<=solids.Extent();++i) {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(solids(i),props);
+            if(!(props.Mass()>0) || !std::isfinite(props.Mass())) return "INVALID_SOLID";
+            metrics[6]+=props.Mass();
+        }
         if (!(metrics[6]>0) || !std::isfinite(metrics[6])) return "INVALID_SOLID";
         STEPControl_Writer writer;
         std::ostringstream stream;

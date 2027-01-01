@@ -12,7 +12,7 @@ import { configApi } from "@/apis/config.api";
 import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
-import { cadAction, cadIntent } from "../preview/cad-session";
+import { cadAction, cadIntent } from "../preview/cad/cad-session";
 import { CAD_COMMAND, drawBrief, cadPrompt, cadInspection, drawingTurns, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";

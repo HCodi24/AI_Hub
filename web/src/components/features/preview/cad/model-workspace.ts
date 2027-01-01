@@ -1,5 +1,5 @@
 import { createContext, useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { previewStoreFor } from "./preview-file-store";
+import { previewStoreFor } from "../preview-file-store";
 
 type Mode = "split" | "model" | "history" | "collapsed";
 export const ModelWorkspace = createContext<{
@@ -17,15 +17,15 @@ export function useModelWorkspace(chatId: string | null) {
     const exit = () => setMode("split");
     const desktop = window.matchMedia("(min-width: 768px)");
     const store = previewStoreFor(chatId);
-    const unsubscribe = store.subscribe((next, prev) => {
-      if (!next.open || next.active !== prev.active) exit();
+    const unsubscribe = store.subscribe((next) => {
+      if (!next.open) exit();
     });
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       exit();
     };
-    if (!store.getState().open || !store.getState().active || !desktop.matches) exit();
+    if (!store.getState().open || !desktop.matches) exit();
     desktop.addEventListener("change", exit);
     window.addEventListener("keydown", escape);
     return () => {

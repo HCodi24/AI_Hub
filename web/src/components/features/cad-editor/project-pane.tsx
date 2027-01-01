@@ -16,7 +16,7 @@ import { buildProject, buildWithRepair, canSaveFitDraft, deserialize, maxFile, p
   type Feature, type History, type Part, type PartIssue, type Project, type Solid } from "@/lib/cad/mscad";
 import { drawDrawing } from "./drawing-thumbnail";
 import { SaveNameButton } from "./save-name-button";
-import { cadAction, compileCad, deleteCadDrawing } from "../preview/cad-session";
+import { cadAction, compileCad, deleteCadDrawing } from "../preview/cad/cad-session";
 import { blankCadHistory, cadDeleted, drawingName, onCadDeleted, openCadFile, previewStoreFor, takeTab, thumbKey, updateCadFile } from "../preview/preview-file-store";
 import { PrimitiveDialog } from "./primitive-dialog";
 import { FeatureDialog } from "./feature-dialog";
@@ -25,7 +25,7 @@ import { LiveBuildToggle } from "./live-build";
 import { AssemblyTools } from "./assembly-tools";
 import { TechnicalSheet } from "./technical-sheet";
 import { sideCutCandidate, solidRequest } from "@/lib/cad/mscad";
-import { ModelPane } from "../preview/model-pane";
+import { ModelPane } from "../preview/cad/model-pane";
 import { GeometryCache, ProjectStream } from "@/lib/cad/geometry-cache";
 import { DimensionMismatch, formatMeasurement, measureGeometry } from "@/lib/cad/cad-program";
 import { SketchEditor } from "./sketch-editor";

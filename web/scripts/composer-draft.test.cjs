@@ -249,7 +249,7 @@ test("retries only the latest failed turn in the same chat with its original att
     } } },
     "@/apis/config.api": {}, "@/lib/http": {}, "./chat-store": storeModule,
     "../preview/preview-file-store": preview, "@/text/chat": text, "@/apis/mutis.api": {}, "./card-actions": {cancelActiveCard:()=>false},
-    "../preview/cad-session": { cadIntent: async (_id,_file,text) => ({
+    "../preview/cad/cad-session": { cadIntent: async (_id,_file,text) => ({
       action:text.includes("bản vẽ mới")?"new":text.endsWith("?")?"context":text.includes("phần tròn")?"edit":"chat",context:{pending:false}
     }) }, "@/lib/cad/spacesift": { spaceMode: () => "off" },
     "@/lib/cad/mscad": { start: current => ({ current, past: [], future: [] }) },

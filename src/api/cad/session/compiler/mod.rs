@@ -183,6 +183,20 @@ pub(super) fn compile_with_repairs(
         }
         let moves = list(&patch["moves"])?;
         ensure!(moves.len() <= 16, "Too many endpoint changes");
+        // All views reference the same body. Reuse an index correction only
+        // for identical references to that edge, never for geometry edits.
+        if moves.is_empty() && patch["feature"] == edge["feature"]
+            && patch["stroke"] != edge["stroke"] && edge.get("end").is_none()
+        {
+            let fixed = target.clone();
+            for view in cmd["construction"]["views"].as_array_mut().context("Missing views")? {
+                if let Some(edges) = view["edges"].as_array_mut() {
+                    for other in edges.iter_mut().filter(|other| **other == *edge) {
+                        *other = fixed.clone();
+                    }
+                }
+            }
+        }
         let source_line = profile.and_then(|i| {
             let stroke = edge["stroke"].as_u64()?.checked_sub(1)? as usize;
             cmd["sketches"][i]["strokes"].get(stroke).cloned()

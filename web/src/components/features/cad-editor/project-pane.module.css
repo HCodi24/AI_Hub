@@ -337,7 +337,7 @@ form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color:
   background: var(--selection-bg);
   color: var(--selection-ink);
 }
-.history { border-right: 1px solid var(--border); padding-right: 6px; margin-right: 3px; }
+.toolbar[data-sheet] .history { border-right: 1px solid var(--border); padding-right: 6px; margin-right: 3px; }
 .history > button, .direct > button, .group > button, .more > button {
   gap: 6px;
   padding-inline: 9px;
@@ -427,5 +427,10 @@ form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color:
 @container cad (max-width: 420px) {
   .group > button > span { display: none; }
   .group > button { padding-inline: 5px; gap: 2px; }
-  .group .dropdown { left: 8px; }
+  .group .dropdown,
+  .toolbar:not([data-sheet]) .dropdown {
+    left: 8px;
+    transform: none;
+    width: min(244px, 100cqw - 16px);
+  }
 }

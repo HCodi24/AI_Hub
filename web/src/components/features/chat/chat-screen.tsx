@@ -23,7 +23,7 @@ import { Toast, useToast } from "@/components/toast/toast";
 import { SettingsDialog } from "@/components/features/settings/settings-dialog";
 import { DashboardDialog } from "./dashboard/dashboard-dialog";
 import { PreviewPanel } from "@/components/features/preview/preview-panel";
-import { ModelWorkspace, useModelWorkspace } from "@/components/features/preview/model-workspace";
+import { ModelWorkspace, useModelWorkspace } from "@/components/features/preview/cad/model-workspace";
 import { TerminalPanel, TerminalToggle } from "@/components/features/terminal/terminal-panel";
 import { DevBanner, RESUME_KEY } from "@/components/features/dev/dev-banner";
 import { openDevChat } from "@/components/features/dev/dev-chat";

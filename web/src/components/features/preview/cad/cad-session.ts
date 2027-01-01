@@ -1,5 +1,5 @@
 import {historySchema,projectSchema,type Project} from "@/lib/cad/mscad";
-import {blankCadHistory,forgetCadDrawing,previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "./preview-file-store";
+import {blankCadHistory,forgetCadDrawing,previewStoreFor,updateCadFile,type PreviewFile,type CadReview} from "../preview-file-store";
 
 type Action =
   | {op:"compile";command:unknown;outlinePatches?:unknown[];token?:string;selected?:string}

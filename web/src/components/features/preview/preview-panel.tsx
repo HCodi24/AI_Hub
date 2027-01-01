@@ -1,6 +1,6 @@
 import { Input } from "@/components/input/input";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Box, FlaskConical, Minus, MousePointerClick, PanelRight, Play, Plus, RotateCw } from "lucide-react";
+import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { Box, ExternalLink, FlaskConical, Fullscreen, Minimize, Minus, Monitor, MousePointerClick, PanelRight, Play, Plus, RotateCw, Smartphone, Tablet, X } from "lucide-react";
 import { z } from "zod";
 import { useStore } from "zustand";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +19,8 @@ import { ProjectList, ProjectPane, openProjectFile, projectsPath } from "../cad-
 import { previewText as t } from "@/text/preview";
 import { authorPreview } from "@/lib/preview-author";
 import { isComponentPreview } from "@/lib/component-preview";
-import { FilePane } from "./file-pane";
+import { FilePane } from "./browser/file-pane";
+import { ModelWorkspace } from "./cad/model-workspace";
 import { previewStoreFor, safePreviewUrl } from "./preview-file-store";
 import { PreviewTabs } from "./preview-tabs";
 import styles from "./preview-panel.module.css";
@@ -32,6 +33,12 @@ const DEFAULT_WIDTH = 560;
 const KEY_STEP = 24;
 const ZOOM_KEY = "ai-hub-preview-zoom";
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+type ViewportMode = "desktop" | "tablet" | "mobile";
+const VIEWPORTS: { id: ViewportMode; label: string; icon: typeof Monitor }[] = [
+  { id: "desktop", label: t.viewportDesktop, icon: Monitor },
+  { id: "tablet", label: t.viewportTablet, icon: Tablet },
+  { id: "mobile", label: t.viewportMobile, icon: Smartphone },
+];
 // Consecutive "not running" polls (~3s each) before the server counts as really down and the frame reloads on the next up.
 const DOWN_POLLS_BEFORE_RELOAD = 3;
 
@@ -133,17 +140,19 @@ function ServerStatus({ address, folder, dev, onUp }: { address: URL | null; fol
   const canStop = owned || running === true;
   const label = server.isError ? t.serverUnknown : running === undefined ? t.serverChecking
     : managed && owned && !running ? t.starting : running ? t.serverRunning : t.serverStopped;
-  return <div className={styles.serverGroup}>
-    <span className={styles.dot} data-on={running || undefined} aria-hidden="true" />
-    <span role="status">{address ? `${hostname}:${port}` : t.server(7880)}
-      {running ? <span className="sr-only"> · {label}</span> : ` · ${label}`}
-    </span>
-    <IconButton size="sm" className={styles.serverAction} aria-label={canStop ? t.stop : t.start} title={managed ? (canStop ? t.stop : t.start) : t.serverControlUnavailable}
+  const hostLabel = address ? `${hostname}:${port}` : t.server(7880);
+  const actionLabel = canStop ? t.stop : t.start;
+  const title = managed ? `${hostLabel} · ${label} — ${actionLabel}` : `${hostLabel} · ${label} — ${t.serverControlUnavailable}`;
+  return <>
+    <span className="sr-only" role="status">{hostLabel} · {label}</span>
+    <Button variant="plain" type="button" className={styles.serverBtn} data-on={running || undefined}
+      aria-label={`${hostLabel} · ${label}. ${actionLabel}`} title={title}
       disabled={!managed || !server.data || run.isPending}
       onClick={() => run.mutate(canStop ? "stop" : "start")}>
-      {canStop ? <span className={styles.stopIcon} data-running={running || undefined} /> : <Play size={14} fill="currentColor" />}
-    </IconButton>
-  </div>;
+      {canStop ? <span className={styles.stopIcon} data-running={running || undefined} /> : <Play size={13} fill="currentColor" />}
+    </Button>
+    <span className={`${styles.dot} ${styles.serverDot}`} data-on={running || undefined} title={`${hostLabel} · ${label}`} aria-hidden="true" />
+  </>;
 }
 
 /** Preview of the page being edited. */
@@ -204,6 +213,7 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
   const [pickingModel, setPickingModel] = useState(false);
   const [draggingModel, setDraggingModel] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [viewport, setViewport] = useState<ViewportMode>("desktop");
   // The test mode shows the chat's hidden /web-test browser in place of the iframe; frames are fetched only in this mode.
   const webTest = useWebTestActive();
   const [watchTest, setWatchTest] = useState(false);
@@ -309,6 +319,10 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
     if (!next) setPicking(false);
   };
   const storeId = standalone ? null : chatId;
+  const workspace = useContext(ModelWorkspace);
+  const expanded = !!workspace && workspace.mode !== "split";
+  const effectiveViewport: ViewportMode = expanded ? viewport : "desktop";
+  const screenLabel = expanded ? "Thoát toàn màn hình (Esc)" : "Toàn màn hình";
   const openModelDialog = useCallback(async () => {
     if (pickingModel) return;
     setPickingModel(true);
@@ -389,34 +403,53 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
           if (event.key === "ArrowLeft") { event.preventDefault(); resize(panelWidth + KEY_STEP); }
           else if (event.key === "ArrowRight") { event.preventDefault(); resize(panelWidth - KEY_STEP); }
         }} />
-      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog} onProject={() => previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" })} />
+      <PreviewTabs files={files} active={active} setActive={setActive} closeFile={closeFile} onOpenModel={openModelDialog}
+        onProject={() => previewStoreFor(storeId).getState().openFile({ path: projectsPath, name: "MSCAD" })}
+        trailing={workspace && <IconButton type="button" size="sm" aria-label={screenLabel} title={screenLabel} aria-pressed={expanded}
+          onClick={() => workspace.setMode(expanded ? "split" : "model")}>
+          {expanded ? <Minimize size={15} /> : <Fullscreen size={15} />}
+        </IconButton>} />
       <div className={styles.page} hidden={active !== null}>
         <form data-glass="preview-chrome" className={styles.bar} onSubmit={submit}>
           <div className={styles.address}>
+            <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
             <Input aria-label={t.url} value={draft} placeholder={t.placeholder} title={draft || t.urlExamples} onChange={event => setDraft(event.target.value)} spellCheck={false} />
             <IconButton type="submit" size="sm" className={styles.reload} aria-label={t.reload}><RotateCw size={16} /></IconButton>
           </div>
+          {folder && demoFiles && demoFiles.files > 0 && <Button variant="plain" type="button" className={styles.demoChip}
+            disabled={removeDemo.isPending}
+            title={`${t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}\n${demoFiles.dirs.map(dir => dir.path).join("\n")}\n${t.removeDemo}`}
+            aria-label={`${t.removeDemo} (${t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))})`}
+            onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>
+            <span>Demo {demoFiles.files}</span>
+            <X size={12} aria-hidden="true" />
+          </Button>}
           <div className={styles.barControls}>
+            {expanded && <div className={styles.viewportSwitch} role="group" aria-label={t.viewportGroup}>
+              {VIEWPORTS.map(item => {
+                const Icon = item.icon;
+                const selected = viewport === item.id;
+                return <IconButton key={item.id} type="button" size="sm" className={styles.viewportBtn}
+                  aria-label={item.label} title={item.label} aria-pressed={selected}
+                  onClick={() => setViewport(item.id)}>
+                  <Icon size={15} />
+                </IconButton>;
+              })}
+            </div>}
             <div className={styles.zoom} role="group" aria-label={t.zoomReset}>
               <IconButton type="button" size="sm" className={styles.zoomBtn} aria-label={t.zoomOut} title={t.zoomOut} disabled={zoom <= ZOOM_STEPS[0]} onClick={() => zoomBy(-1)}><Minus size={14} /></IconButton>
               <Button variant="plain" type="button" className={styles.zoomValue} aria-label={t.zoomReset} title={t.zoomReset} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</Button>
               <IconButton type="button" size="sm" className={styles.zoomBtn} aria-label={t.zoomIn} title={t.zoomIn} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomBy(1)}><Plus size={14} /></IconButton>
             </div>
-            {webTest && <IconButton type="button" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
+            <IconButton type="button" aria-label={t.openExternal} title={t.openExternal} disabled={!safe}
+              onClick={() => { if (safe) window.open(safe, "_blank", "noopener,noreferrer"); }}>
+              <ExternalLink size={16} />
+            </IconButton>
+            {webTest && <IconButton type="button" data-bar-mode="" aria-label={testing ? t.ownPage : t.testView} title={testing ? t.ownPage : t.testView}
               aria-pressed={testing} onClick={() => { setPicking(false); setWatchTest(!testing); }}><FlaskConical size={18} /></IconButton>}
-            <IconButton type="button" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
+            <IconButton type="button" data-bar-mode="" aria-label={t.pick} aria-pressed={picking} disabled={!pickerReady} title={pickerReady ? (picking ? t.picking : t.pick) : t.noPicker} onClick={pick}><MousePointerClick size={18} /></IconButton>
           </div>
         </form>
-        <div data-glass="preview-chrome" className={styles.metaBar}>
-          <ServerStatus key={address?.origin} address={address} folder={folder} dev={dev} onUp={() => setVersion(v => v + 1)} />
-          {folder && demoFiles && demoFiles.files > 0 && <div className={styles.demoGroup}>
-            <span title={demoFiles.dirs.map(dir => dir.path).join("\n")}>
-              {t.demoFiles(demoFiles.files, demoSize(demoFiles.bytes))}
-            </span>
-            <Button variant="plain" type="button" className={styles.demoBtn} disabled={removeDemo.isPending}
-              onClick={() => removeDemo.mutate({ folder, files: demoFiles.files })}>{t.removeDemo}</Button>
-          </div>}
-        </div>
         {testing && testFrame?.url && <div data-glass="preview-chrome" className={styles.server} role="status">{t.testing(testFrame.url)}</div>}
         {testing ? <div className={styles.frameViewport}>
           {testFrame?.image
@@ -424,12 +457,14 @@ export function PreviewPanel({ standalone = false }: { standalone?: boolean }) {
             ? <img className={styles.testImage} src={`data:image/jpeg;base64,${testFrame.image}`} alt={t.testAlt} />
             : <p className={styles.note}>{t.testIdle}</p>}
         </div>
-        : safe && src ? <div className={styles.frameViewport}>
-          <iframe ref={attachFrame} key={`${src}|${version}`} onLoad={() => {
-            setPicking(false);
-            if (pickerOrigin) frame.current?.contentWindow?.postMessage({ type: "mutis-picker-ping" }, pickerOrigin);
-          }} className={styles.frame} style={{ "--preview-zoom": zoom } as CSSProperties} src={src} title={t.toggle}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />
+        : safe && src ? <div className={styles.frameViewport} data-device={effectiveViewport}>
+          <div className={styles.frameStage}>
+            <iframe ref={attachFrame} key={`${src}|${version}`} onLoad={() => {
+              setPicking(false);
+              if (pickerOrigin) frame.current?.contentWindow?.postMessage({ type: "mutis-picker-ping" }, pickerOrigin);
+            }} className={styles.frame} style={{ "--preview-zoom": zoom } as CSSProperties} src={src} title={t.toggle}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />
+          </div>
         </div>
           : <div className={styles.emptyState}>
             <p className={styles.note}>{url ? t.invalid : t.empty}</p>

@@ -86,10 +86,55 @@
   /* Keep the same viewer, message scroller and composer mounted. */
   .shell[data-model-mode] { --model-chat-width: clamp(420px, 34%, 480px); }
   .shell[data-model-mode] > :is([data-glass="sidebar"], [data-glass="terminal-toggle"], [data-glass="preview-toggle"]),
-  .shell[data-model-mode] > [data-preview] > :is([role="separator"], [role="tablist"]),
+  .shell[data-model-mode] > [data-preview] > [role="separator"],
   .shell[data-model-mode] .main > :not(.chatFrame, .error),
   .shell[data-model-mode] :is(.companionStrip, .dashboard, .dockBoard) {
     display: none;
+  }
+  .shell[data-model-mode] > [data-glass="menu-labels"] {
+    left: 16px;
+  }
+  .shell[data-model-mode] > [data-preview] > [role="tablist"] {
+    position: fixed;
+    top: 0;
+    left: 164px;
+    right: 92px;
+    z-index: 6;
+    height: var(--titlebar-height);
+    min-height: var(--titlebar-height);
+    padding: 5px 0 0 12px;
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    pointer-events: none;
+  }
+  .shell[data-model-mode] > [data-preview] > [role="tablist"]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+  }
+  .shell[data-model-mode]:has(> [data-glass="menu-labels"]:empty) > [data-preview] > [role="tablist"] {
+    left: 16px;
+    padding-left: 0;
+  }
+  .shell[data-model-mode]:has(> [data-glass="menu-labels"]:empty) > [data-preview] > [role="tablist"]::before {
+    display: none;
+  }
+  .shell[data-model-mode]:not(:has(> [data-glass="window-controls"])) > [data-preview] > [role="tablist"] {
+    right: 16px;
+  }
+  .shell[data-model-mode] > [data-preview] > [role="tablist"] :is([role="tab"], button, [popover]) {
+    pointer-events: auto;
+  }
+  .shell[data-model-mode] > [data-preview] > [role="tablist"] [role="tab"] {
+    height: 35px;
+    min-height: 35px;
   }
   .shell[data-model-mode] > [data-preview] {
     width: 100%;

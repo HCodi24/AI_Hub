@@ -68,12 +68,13 @@ export function betterDraft(now:ReturnType<typeof repairProgress> & {warnings:nu
   return better || now.warnings<old.warnings;
 }
 
-function nextRepair(doc:Project,failures:PartIssue[],advanced:Set<string>){
+function nextRepair(doc:Project,failures:PartIssue[],advanced:Set<string>,declined:Set<string>){
   // Traverse mounts and fit hosts before their consumers. Document order breaks
   // ties and the visited set also bounds cyclic or malformed references.
   const parts=new Map(doc.parts.map(p=>[p.id,p]));
   const failed=new Map(failures.map(i=>[i.part.id,i]));
   const seen=new Set<string>();
+  const blocked=new Set([...declined].filter(id=>failed.has(id)));
   const ordered:PartIssue[]=[];
   function visit(id:string){
     const part=parts.get(id);
@@ -81,11 +82,15 @@ function nextRepair(doc:Project,failures:PartIssue[],advanced:Set<string>){
     seen.add(id);
     if(part.mount?.parent)visit(part.mount.parent);
     for(const fit of part.fits??[])visit(fit.host);
+    if((part.mount?.parent && blocked.has(part.mount.parent)) || part.fits?.some(f=>blocked.has(f.host)))
+      blocked.add(id);
     const issue=failed.get(id);
     if(issue)ordered.push(issue);
   }
+  for(const part of doc.parts)if(failed.get(part.id)?.primary)visit(part.id);
   for(const part of doc.parts)visit(part.id);
   for(const issue of ordered){
+    if(blocked.has(issue.part.id))continue;
     if(issue.error.fixedCut || issue.assembly?.code==="UNVERIFIED_FIT")continue;
     try{
       const scope=repairScope(doc,issue,!advanced.has(issue.part.id));
@@ -95,31 +100,46 @@ function nextRepair(doc:Project,failures:PartIssue[],advanced:Set<string>){
       if(e!==issue.error)throw e;
     }
   }
-  throw (ordered[0]??failures[0]).error;
+  if(!declined.size)throw (ordered[0]??failures[0]).error;
 }
 
 export async function reviewProgram<T extends Built>(doc:Project,build:(candidate:unknown)=>Promise<T>,
   ask:((data:RepairData,attempt:number,error:PartIssue["error"],failures:number)=>Promise<unknown>)|undefined,check:()=>void){
   let candidate:unknown=doc;
   const advanced=new Set<string>();
-  for(let attempt=1;;attempt++){
+  const declined=new Set<string>();
+  let attempt=0;
+  for(;;){
     check();
     const result=await build(candidate);
     check();
     if(!result.issues.length)return result;
     const failures=result.issues.filter(i=>i.status==="failed");
     if(!ask || !failures.length)throw (failures[0]??result.issues[0]).error;
-    const {issue,scope}=nextRepair(result.doc,failures,advanced);
     const progress=repairProgress(failures);
-    if(issue.assembly && Object.keys(progress.fitMetrics).length)
-      Object.assign(scope.data.diagnostic,{fitMetrics:progress.fitMetrics});
-    const patch=await ask(scope.data,attempt,issue.error,progress.failures);
-    check();
-    const next=scope.apply(patch);
-    if("fitRepair" in scope.data && next.parts.find(p=>p.id===issue.part.id)?.xyz!==issue.part.xyz){
-      if(advanced.has(issue.part.id))throw issue.error;
-      advanced.add(issue.part.id);
+    for(;;){
+      const selected=nextRepair(result.doc,failures,advanced,declined);
+      if(!selected)throw Error("AI không có phương án sửa phù hợp. "+failures[0].error.message);
+      const {issue,scope}=selected;
+      if(issue.assembly && Object.keys(progress.fitMetrics).length)
+        Object.assign(scope.data.diagnostic,{fitMetrics:progress.fitMetrics});
+      if(failures.length>1)Object.assign(scope.data,{otherFailures:failures.filter(f=>f!==issue).map(f=>({
+        partId:f.part.id,name:f.part.name,code:f.error.diagnostic?.code??f.assembly?.code,
+        step:f.error.diagnostic?.step,stroke:f.error.diagnostic?.stroke
+      }))});
+      const patch=await ask(scope.data,++attempt,issue.error,progress.failures);
+      check();
+      if(patch===null){
+        declined.add(issue.part.id);
+        continue;
+      }
+      const next=scope.apply(patch);
+      if("fitRepair" in scope.data && next.parts.find(p=>p.id===issue.part.id)?.xyz!==issue.part.xyz){
+        if(advanced.has(issue.part.id))throw issue.error;
+        advanced.add(issue.part.id);
+      }
+      candidate=next;
+      break;
     }
-    candidate=next;
   }
 }

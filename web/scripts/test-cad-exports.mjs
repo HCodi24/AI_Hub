@@ -8,6 +8,56 @@ import {cadRepairPrompt,cadPrompt,cadPayload} from "../src/lib/cad/ai-cad.ts";
 import {pack,projectSchema} from "../src/lib/cad/mscad/index.ts";
 import {projections,pageFor,dxf} from "./drawing-reference.ts";
 const base=process.env.MUTIS_CAD_TEST_URL;
+test("OCCT isolates two broken profiles, repairs the body first and keeps good parts",{skip:!base},async t=>{
+  const native=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",(path,init)=>native(new URL(path,base),init));
+  const make=(name,x)=>({id:crypto.randomUUID(),name,folder:"",color:"#112233",xyz:[x,0,0],yaw:0,shape:null});
+  const line=(a,b)=>({kind:"line",a,b,sides:6,width:1,sweep:90,construction:false});
+  const profile=name=>({id:crypto.randomUUID(),name,plane:{label:"XY",origin:[0,0,0],normal:[0,0,1]},
+    strokes:[line([0,0],[70,0]),line([70,0],[70,10]),line([70,10],[0,10]),line([0,10],[0,1])]});
+  const lid=profile("Lid"),body=profile("Body");
+  const feature=(s,kind,value)=>[{kind,value,axis:1,count:2,sketch:s.id}];
+  const box={kind:"box",length:5,width:5,height:5};
+  const doc=projectSchema.parse({name:"QA",sketches:[lid,body],parts:[
+    {...make("Lid",100),features:feature(lid,"extrude",5)},
+    {...make("Handle",200),shape:box},{...make("Spout",250),shape:box},
+    {...make("Body",0),features:feature(body,"revolve",360)}
+  ]});
+  for(const decline of [false,true]){
+    const calls=[],builds=[];
+    const result=reviewProgram(doc,async candidate=>{
+      const built=await buildProject(projectSchema.parse(candidate),AbortSignal.timeout(15000),builds.at(-1)?.cache??new Map(),true);
+      builds.push(built);
+      return built;
+    },async (data,attempt)=>{
+      calls.push(data.part.name);
+      const id=data.editableSketch;
+      if(attempt===1){
+        assert.equal(id,body.id);
+        assert.equal(data.otherFailures[0].partId,doc.parts[0].id);
+        assert.match(cadRepairPrompt(data,attempt,"qa"),/otherFailures/);
+        if(decline)return null;
+      }
+      const strokes=structuredClone(data.sketches.find(s=>s.id===id).strokes);
+      strokes[3].b=[0,0];
+      return {op:"repair",partId:data.part.id,step:1,sketch:{id,strokes}};
+    },()=>{});
+    if(decline){
+      await assert.rejects(result,/AI không có phương án/);
+      assert.deepEqual(builds.at(-1).issues.map(i=>i.part.name),["Body"]);
+    }else{
+      const completed=await result;
+      assert.equal(completed.items.length,4);
+      const bounds=completed.items.find(i=>i.part.name==="Body").solid.bounds;
+      assert.ok(Math.abs(bounds[3]-bounds[0]-140)<1e-5);
+    }
+    assert.deepEqual(calls,["Body","Lid"]);
+    assert.deepEqual(builds.map(b=>b.items.length),decline?[2,3]:[2,3,4]);
+    for(const good of builds[0].items){
+      assert.equal(builds.at(-1).items.find(i=>i.part.id===good.part.id).solid,good.solid);
+    }
+  }
+});
 test("nested MSCAD program moves one assembly, preserves IDs and reopens at its new position",
   {skip:!base || !process.env.MSCAD_LOCAL},async t=>{
   const native=globalThis.fetch;
@@ -141,6 +191,12 @@ test("failed hosts precede dependent parts regardless of report order",async()=>
   const doc={parts:[pin,child,host]};
   const failed=part=>({part,status:"failed",error:Object.assign(Error("bad"),{
     diagnostic:{code:"CUT_NO_EFFECT",partId:part.id,step:1}})});
+  const calls=[];
+  await assert.rejects(reviewProgram(doc,async()=>({doc,issues:doc.parts.map(failed)}),async data=>{
+    calls.push(data.part.id);
+    return null;
+  },()=>{}),/AI không có phương án/);
+  assert.deepEqual(calls,[host.id]);
   for(const issues of [doc.parts.map(failed),doc.parts.map(failed).reverse()]){
     await assert.rejects(reviewProgram(doc,async()=>({doc,issues}),async data=>{
       assert.equal(data.part.id,host.id);

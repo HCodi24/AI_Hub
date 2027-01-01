@@ -1,4 +1,6 @@
 #pragma once
+#include <Geom_BezierCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
@@ -51,6 +53,19 @@ struct BuildFailure : FailureLocation {
 };
 struct ProfileError { const char* code; };
 
+static double endpointGap(const TopoDS_Wire& wire, const TopoDS_Edge* edge=nullptr) {
+    TopoDS_Vertex a,b;
+    TopExp::Vertices(wire,a,b);
+    if(a.IsNull() || b.IsNull()) return 0;
+    const auto x=BRep_Tool::Pnt(a), y=BRep_Tool::Pnt(b);
+    if(!edge) return x.Distance(y);
+    TopoDS_Vertex c,d;
+    TopExp::Vertices(*edge,c,d);
+    if(c.IsNull() || d.IsNull()) return 0;
+    const auto u=BRep_Tool::Pnt(c), v=BRep_Tool::Pnt(d);
+    return std::min({x.Distance(u),x.Distance(v),y.Distance(u),y.Distance(v)});
+}
+
 // Same local basis as web/src/lib/cad/sketch.ts.
 struct Profile {
     gp_Ax2 axes;
@@ -83,9 +98,13 @@ struct Profile {
             segments.push_back({start,mid,finish});
         };
         auto add=[&](const TopoDS_Edge& e) {
+            const auto previous=w ? w->Wire() : TopoDS_Wire();
             if(!w) w.emplace();
             w->Add(e);
-            if(!w->IsDone()) throw ProfileError{"DISCONNECTED_STROKE"};
+            if(!w->IsDone()) {
+                if(!previous.IsNull()) failure.gap=endpointGap(previous,&e);
+                throw ProfileError{"DISCONNECTED_STROKE"};
+            }
             if(w->Wire().Closed()) { loops.push_back(w->Wire()); w.reset(); }
         };
         auto line=[&](gp_Pnt a,gp_Pnt b){
@@ -96,6 +115,7 @@ struct Profile {
             add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(a,m,b).Value()).Edge());
         };
         for(int k=0;k<count;k++,p+=8) {
+            if(end-p<8) throw std::invalid_argument("stroke");
             if(!w) starts.push_back(k+1);
             failure.stroke=k+1;
             failure.contour=loops.size()+1;
@@ -105,6 +125,16 @@ struct Profile {
             int kind=int(p[0]);
             if(kind==1 && std::abs(p[7])>=2*3.141592653589793-1e-10) kind=2;
             switch(kind) {
+                case 6: {
+                    if(end-p<12) throw std::invalid_argument("bezier");
+                    TColgp_Array1OfPnt poles(1,4);
+                    poles(1)=a; poles(2)=pt(p[8],p[9]);
+                    poles(3)=pt(p[10],p[11]); poles(4)=b;
+                    Handle(Geom_BezierCurve) curve=new Geom_BezierCurve(poles);
+                    add(BRepBuilderAPI_MakeEdge(curve).Edge());
+                    p+=4;
+                    break;
+                }
                 case 0:
                     checkSegment(a,gp_Pnt((a.XYZ()+b.XYZ())*0.5),b);
                     line(a,b); break;
@@ -139,7 +169,7 @@ struct Profile {
         failure.stroke=0;
         if(w) {
             // Only a lone open chain is a path.
-            if(!loops.empty()) throw ProfileError{"OPEN_PROFILE"};
+            if(!loops.empty()) { failure.gap=endpointGap(w->Wire()); throw ProfileError{"OPEN_PROFILE"}; }
             loops.push_back(w->Wire());
         }
         wire=loops.front();
@@ -153,7 +183,7 @@ struct Profile {
         std::vector<std::pair<double,size_t>> order;
         for(size_t i=0;i<n;i++) {
             failure.contour=i+1;
-            if(!loops[i].Closed()) throw ProfileError{"OPEN_PROFILE"};
+            if(!loops[i].Closed()) { failure.gap=endpointGap(loops[i]); throw ProfileError{"OPEN_PROFILE"}; }
             disks[i]=BRepBuilderAPI_MakeFace(gp_Pln(axes),loops[i],true).Face();
             if(!BRepCheck_Analyzer(disks[i]).IsValid()) {
                 TopoDS_Edge first,second;
@@ -383,7 +413,7 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 failure.sketch=2;
                 Profile b(p,end,failure);
                 if(op==6) {
-                    if(!b.wire.Closed()) return failure.fail("OPEN_PROFILE");
+                    if(!b.wire.Closed()) { failure.gap=endpointGap(b.wire); return failure.fail("OPEN_PROFILE"); }
                     b.face(failure);
                     failure.contour=0;
                     if(a.loops.size()!=1 || b.loops.size()!=1) {

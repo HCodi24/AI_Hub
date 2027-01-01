@@ -1,6 +1,7 @@
 use super::{evaluate, fields, list, Map, Result, V};
 use anyhow::{ensure, Context};
 use serde_json::json;
+mod path;
 
 // Keep generated coordinates as expressions until Bindings::resolve assigns final paths.
 fn term(v: &V) -> Result<String> {
@@ -69,6 +70,10 @@ fn rounded(s: &V, vars: &Map<String, V>) -> Result<Vec<V>> {
 }
 
 pub(super) fn expand(strokes: &mut Vec<V>, vars: &Map<String, V>, constrained: bool) -> Result<()> {
+    if strokes.iter().any(path::command) {
+        ensure!(!constrained, "Use explicit contours with sketch constraints");
+        *strokes = path::expand(strokes)?;
+    }
     if !strokes.iter().any(|s| {
         s["kind"] == "hole"
             || s["kind"] == "roundedRect"

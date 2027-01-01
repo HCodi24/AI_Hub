@@ -95,7 +95,7 @@ export function StepExportDialog({ groups, visible, initialName, close }: Props)
         return { name: group.partName || group.file.replace(/\.ste?p$/i, ""), group: labels[group.file], visible: mask };
       }) };
       const bytes = await new Promise<Uint8Array>((resolve, reject) => {
-        const writer = new Worker(new URL("../../../lib/cad/step-export.worker.ts", import.meta.url));
+        const writer = new Worker(new URL("../../../../lib/cad/step-export.worker.ts", import.meta.url));
         worker = writer;
         writer.onerror = writer.onmessageerror = () => reject(new Error("Không khởi động được bộ xuất STEP."));
         writer.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.bytes);

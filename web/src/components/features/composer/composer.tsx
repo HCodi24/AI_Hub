@@ -5,7 +5,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { z } from "zod";
 import { X, FileEdit, MousePointerClick, Folder, MessageSquare, Minus } from "lucide-react";
 import { IconButton } from "@/components/icon-button/icon-button";
-import { ModelWorkspace } from "@/components/features/preview/model-workspace";
+import { ModelWorkspace } from "@/components/features/preview/cad/model-workspace";
 import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput, ChatSummary } from "@/schema/chat.schema";
 import { useQuery } from "@tanstack/react-query";

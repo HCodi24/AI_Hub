@@ -52,6 +52,7 @@ const cutChange=z.object({id:z.string(),step:z.number().int().positive().max(32)
   strokeIndex:z.number().int().nonnegative().optional(),center:point.optional(),end:point.optional(),
   value:axis,origin:vector,removedMm3:z.number().positive()});
 const buildFrame=z.object({
+  primary:z.boolean().optional(),
   treePath:z.array(z.string()).max(100).optional(),
   preview:z.object({step:z.number().int().min(0).max(31),bounds:z.array(z.number()).length(6),volume:z.number().positive()}).optional(),
   grooveCorrection:z.object({id:z.string().uuid(),step:z.number().int().positive().max(32),
@@ -121,7 +122,7 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
     try{return previous.get(solidRequest(p,doc.sketches));}catch{return;}
   });
   const response=await fetch("/api/cad/build-project",{method:"POST",signal,headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({parts,groups:doc.groups,sketches:doc.sketches,bindings:doc.bindings,cached:hits.map(Boolean),repair,only,preview:!!onReady})});
+    body:JSON.stringify({parts,groups:doc.groups,sketches:doc.sketches,bindings:doc.bindings,primaryPart:doc.dimensionTarget?.part,cached:hits.map(Boolean),repair,only,preview:!!onReady})});
   let preview:ProjectBuild["preview"];
   if(!response.ok || !response.body)throw Error("Không dựng được dự án ("+response.status+"). Kiểm tra backend MutiS.",{cause:"service"});
   const seen=new Set<number>();
@@ -149,7 +150,7 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
           solid:{step:new ArrayBuffer(0),packet:data.buffer.slice(0),volume,bounds},
           sketch:!part.mount && !part.shape?doc.sketches?.find(s=>s.id===part.features?.[step]?.sketch):undefined};
       }
-      issues.push({part,status:"failed",error});
+      issues.push({part,status:"failed",error,primary:m.primary});
       continue;
     }
     const solid=m.cached?hits[i]:m.stepSize && m.stepSize<data.length && m.volume && m.bounds?
@@ -233,7 +234,7 @@ export async function buildProject(project:Project,signal:AbortSignal,previous:M
       const profileLock=m.profileErrorLock!==undefined?part.profileLocks?.[m.profileErrorLock]:undefined;
       const error=geometryError(part,doc.sketches??[],step,"PROFILE_MISMATCH","native",
         {errorMm:m.profileErrorMm,profileError:m.profileError,profileLock,bounds:solid.bounds},m.profileError);
-      issues.push({part,status:"failed",error});
+      issues.push({part,status:"failed",error,primary:m.primary});
     }else if(!part.mount)cache.set(solidRequest(part,doc.sketches),solid);
     // Identical solids can share a cache entry while belonging to different folders.
     const item:BuiltItem={part,solid};

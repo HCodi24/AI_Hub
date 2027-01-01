@@ -1,0 +1,423 @@
+.tree {
+  grid-column: 1;
+  grid-row: 2;
+  place-self: start;
+  z-index: 2;
+  max-height: 100%;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-edge);
+  font-size: 13px;
+}
+
+.treeHeader {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.tree[data-open] .treeHeader {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  min-height: 40px;
+}
+
+.tree[data-open] .treeHeader + .cards {
+  border-top: 1px solid var(--border);
+}
+
+.tree .treeToggle,
+.tree .exportStep,
+.tree > .warningBtn,
+.tree summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 8px 10px;
+}
+
+.tree .treeToggle,
+.tree .exportStep,
+.tree > .warningBtn {
+  flex: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  min-height: 36px;
+}
+
+.tree .treeToggle:disabled,
+.tree .exportStep:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.tree:not([data-open]) .treeToggle,
+.tree:not([data-open]) .exportStep,
+.tree:not([data-open]) > .warningBtn {
+  width: 38px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.tree:not([data-open]) .exportStep {
+  border-top: 1px solid var(--border);
+}
+
+.tree[data-open] .treeToggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 7px;
+  gap: 7px;
+  justify-content: flex-start;
+  border-radius: 8px;
+}
+
+.treeTitle {
+  white-space: nowrap;
+}
+
+.treeCount {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tree[data-open] .exportStep {
+  flex: none;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 8px;
+  gap: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tree > .warningBtn {
+  position: relative;
+  border-top: 1px solid var(--border);
+  color: var(--color-warning);
+}
+
+.tree[data-open] > .warningBtn {
+  width: 100%;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  gap: 7px;
+  justify-content: flex-start;
+  background: color-mix(in srgb, var(--color-warning) 9%, transparent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.tree > .warningBtn:hover,
+.tree > .warningBtn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+}
+
+.tree > .warningBtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.warningBadge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 18%, var(--surface));
+  color: var(--color-warning);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.warningCount {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+  color: var(--color-warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.warningPopover {
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(360px, calc(100vw - 16px));
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 32%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: var(--font-13);
+}
+
+.warningPopover:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.warningHeader {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+}
+
+.warningTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-13);
+  font-weight: 600;
+  color: var(--color-warning);
+}
+
+.warningClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.warningClose:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.warningClose:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.warningNote {
+  flex: none;
+  margin: 0;
+  padding: 8px 12px 0;
+  font-size: var(--font-12);
+  color: var(--muted);
+}
+
+.warningList {
+  margin: 0;
+  padding: 8px 12px 12px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.warningList li {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--color-warning);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tools, .cards {
+  box-sizing: border-box;
+  width: min(85cqw, clamp(238px, 28cqw, 292px));
+}
+
+.tools {
+  flex: none;
+  padding: 6px 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.tools input[type="search"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 9px;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: inherit;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.branchActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.branchActions button {
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  font: inherit;
+  font-size: 12px;
+  min-height: 30px;
+}
+
+.tree .actions button, .tree .cards button:where(:not([data-history] button)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  min-width: 32px;
+  min-height: 32px;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.tree .actions button:disabled { opacity: .45; cursor: default; }
+
+.cards {
+  min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px 8px;
+}
+
+.cards details, .tree .cards .singleFile {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.fileGroup { position: relative; }
+.projectBranch { position: relative; margin-top: 5px; }
+.projectBranch:first-child { margin-top: 0; }
+.tree .projectBranch > details > summary { min-height: 38px; box-sizing: border-box; font-weight: 600; }
+.projectBranch small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.projectBranch summary:focus-visible, .projectBranch button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.projectBranch:has(.singleFile[aria-pressed="true"]) > details > summary {
+  background: var(--selection-hover);
+}
+.projectBranch .subgroup { margin-left: 14px; }
+.projectBranch .subgroup summary { box-sizing: border-box; }
+.projectBranch .singleFile[aria-pressed="false"][data-hidden="true"] { color: var(--muted); }
+.tree .cards .singleFile {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 40px 0 10px;
+  gap: 8px;
+  justify-content: flex-start;
+  font-weight: 500;
+  text-align: left;
+}
+.singleFile svg { flex: none; }
+.singleFile span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fileGroup + .fileGroup { margin-top: 6px; }
+.tree .groupToggle { position: absolute; top: 3px; right: 4px; }
+.tree .cards summary { font-weight: 500; list-style: none; padding-right: 38px; }
+.cards summary::-webkit-details-marker { display: none; }
+.cards summary svg { flex: none; }
+.cards details[open] > summary svg:last-child { transform: rotate(90deg); }
+.cards details[open] > summary { border-bottom: 1px solid var(--border); }
+.subgroup { position: relative; margin-left: 7px; border-left: 1px solid var(--border); }
+.subgroup .subgroup .subgroup .subgroup { margin-left: 0; }
+.cards .subgroup details { border: 0; border-radius: 0; }
+.tree .cards .subgroup summary { min-height: 34px; padding: 4px 36px 4px 7px; gap: 5px; font-size: 12px; }
+.subgroup small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tree .subgroup > .groupToggle { top: 1px; right: 1px; }
+.tree .cards [data-movable="true"] > details > summary { padding-right: 70px; }
+.tree .moveGroup { position: absolute; top: 2px; right: 35px; width: 30px; height: 30px; }
+.groupPosition { display: grid; gap: 7px; padding: 10px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.groupPosition label, .groupPosition div { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.groupPosition input { min-width: 0; flex: 1; width: 0; padding: 5px; background: transparent; color: inherit; border: 1px solid var(--border); border-radius: 4px; }
+.tree .groupPosition button { width: auto; padding: 0 8px; }
+.groupPosition [role="alert"] { overflow-wrap: anywhere; }
+.partColor { flex: none; width: 10px; height: 10px; border: 1px solid var(--border); border-radius: 3px; }
+
+.tree .cards .subgroup .singleFile {
+  min-height: 34px;
+  padding: 0 36px 0 7px;
+  gap: 5px;
+  font-size: 12px;
+  border: 0;
+}
+.tree .partHistory > summary[aria-current=true] { background: var(--selection-bg); color: var(--selection-ink); }
+.tree .partHistory > summary[data-hidden=true] { color: var(--muted); }
+.cards span:where(:not([data-history] span)) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree :is(button:enabled, summary):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.warning { color: var(--danger); padding: 4px 8px; }

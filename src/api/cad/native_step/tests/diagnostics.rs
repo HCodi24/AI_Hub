@@ -270,6 +270,10 @@ async fn primitive_reports_native_diagnostics() {
             .await
             .unwrap();
         let mut diagnostic = serde_json::from_slice::<Value>(&body).unwrap();
+        if matches!(code, "OPEN_PROFILE" | "DISCONNECTED_STROKE") {
+            let gap = diagnostic.as_object_mut().unwrap().remove("errorMm").unwrap();
+            assert!((gap.as_f64().unwrap() - 10_f64.hypot(10.)).abs() < 1e-6);
+        }
         if code == "CUT_NO_EFFECT" {
             let gap = diagnostic.as_object_mut().unwrap().remove("errorMm").unwrap();
             assert!((gap.as_f64().unwrap()-10.).abs()<1e-6);

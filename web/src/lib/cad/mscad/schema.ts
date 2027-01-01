@@ -62,12 +62,14 @@ export const partSchema = z.object({
 export const point = z.tuple([axis,axis]);
 export const vector = z.tuple([axis,axis,axis]);
 export const stroke = z.object({
-  kind: z.enum(["line","rect","circle","arc","polygon","slot"]),
+  kind: z.enum(["line","rect","circle","arc","polygon","slot","bezier"]),
+  controls: z.tuple([point,point]).optional(),
   a: point, b: point, construction: z.boolean(),
   sides: z.number().int().min(3).max(64), width: mm, sweep: z.number().min(-360).max(360),
   // [columns, rows, step u, step v]: this closed stroke repeated over a lattice.
   grid: z.tuple([z.number().int().min(1).max(100),z.number().int().min(1).max(100),axis,axis]).optional(),
-}).strict().refine(s => !s.grid || (s.kind !== "line" && s.kind !== "arc" && s.grid[0]*s.grid[1] <= 1000)).refine(s => Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1]) >= 0.0001 &&
+}).strict().refine(s => s.kind==="bezier" ? !!s.controls && !s.grid : !s.controls)
+  .refine(s => !s.grid || (s.kind !== "line" && s.kind !== "arc" && s.grid[0]*s.grid[1] <= 1000)).refine(s => Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1]) >= 0.0001 &&
   (s.kind !== "rect" || (s.a[0] !== s.b[0] && s.a[1] !== s.b[1])) && (s.kind !== "arc" || s.sweep !== 0));
 const index = z.number().int().min(0).max(999);
 const constraint = z.object({

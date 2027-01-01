@@ -90,7 +90,7 @@ async fn load_and_eviction() {
     }
     assert_eq!(CACHE.lock().unwrap().len(), COUNT);
     assert!(get(&p).is_none());
-    let large = (vec![0; CAP / 2], 0, [0.; 7]);
+    let large = (vec![0; CAP / 2], 0, [0.; 8]);
     insert(program(800.), &large);
     insert(program(801.), &large);
     assert!(get(&program(800.)).is_none());

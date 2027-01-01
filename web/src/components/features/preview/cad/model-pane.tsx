@@ -2,27 +2,26 @@
 
 import { Input } from "@/components/input/input";
 import { Toolbar } from "@/components/surface/surface";
-import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { Compass, Fullscreen, Minimize, MoreHorizontal } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeftRight, Box, Compass, Eye, EyeOff, Focus, Group, Layers, Maximize2, RotateCcw, RotateCw, Ruler, ScanEye, Scissors, Send } from "lucide-react";
 import { ModelWorkspace } from "./model-workspace";
 import { ContextMenu } from "@/components/sidebar/context-menu";
 import { Dropdown } from "@/components/select/select";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { AlertTriangle, Box, ChevronRight, Download, Eye, EyeOff, Focus, Layers, Maximize2, PanelLeft, RotateCw, Ruler, ScanEye, Scissors, Send, X, ZoomIn } from "lucide-react";
-import { CadFileIcon } from "@/components/icons/cad-file-icon";
 import { configApi } from "@/apis/config.api";
 import { stepCache } from "@/lib/cad/step-cache";
 import { GeometryCache, decodeParts, type ProjectStream } from "@/lib/cad/geometry-cache";
-import { useLiveBuild } from "../cad-editor/live-build";
+import { useLiveBuild } from "../../cad-editor/live-build";
 import { stepConcurrency } from "@/lib/cad/load-model";
 import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
 import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
-import { StepExportDialog } from "./step-export-dialog";
-import { AssemblyTree, SinglePartRow, type GroupControls } from "./assembly-tree";
+import { type GroupControls } from "./assembly-tree";
+import { DisplayTools } from "./display-tools";
+import { ModelInspector, fmt, fmtNormal } from "./model-inspector";
+import { ModelTreePanel } from "./model-tree-panel";
+import { OrientationOverlay } from "./orientation-overlay";
 import { Button } from "@/components/button/button";
-import { IconButton } from "@/components/icon-button/icon-button";
 import { Spinner } from "@/components/spinner/spinner";
 import { notify } from "@/components/toast/toast";
 import { ApiError } from "@/lib/http";
@@ -47,9 +46,6 @@ type LoadState =
   | { status: "cancelled" }
   | { status: "error"; message: string }
   | { status: "ready"; parts: number; size: [number, number, number]; unit: "mm" | null; brep: boolean };
-
-const fmt = (value: number) => Number(value.toFixed(2)).toString();
-const fmtNormal = (value: number) => Number((Math.abs(value) < 1e-4 ? 0 : value).toFixed(3)).toString();
 
 function loadErrorMessage(error: unknown) {
   if (error instanceof StepReferenceError) return error.message;
@@ -99,79 +95,6 @@ async function loadAssembly(folder: string, signal: AbortSignal, reader: ModelRe
   return { groups: roots, count };
 }
 
-function SelectionCard({ children }: { children: ReactNode }) {
-  const workspace = useContext(ModelWorkspace);
-  const card = <div className={styles.inspector}>{children}</div>;
-  if (!workspace || workspace.mode === "split") return card;
-  return workspace.inspectorSlot && createPortal(card, workspace.inspectorSlot);
-}
-
-function focusSelector(node: HTMLDivElement | null) {
-  node?.focus({ preventScroll: true });
-}
-
-const quickDirections: ViewDirection[] = [[0, 0, 1], [0, 0, -1], [-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]];
-
-function directionName([x, y, z]: ViewDirection) {
-  return [z && (z > 0 ? "Trước" : "Sau"), x && (x > 0 ? "Phải" : "Trái"), y && (y > 0 ? "Trên" : "Dưới")].filter(Boolean).join(" · ");
-}
-
-function DisplayTools({ mode, background, detail, measure, section, reload, fullscreen, cad }: {
-  cad?: boolean;
-  mode: ReactNode; background: ReactNode; detail: ReactNode; measure: ReactNode;
-  section: ReactNode; reload: ReactNode; fullscreen: ReactNode;
-}) {
-  const space = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const menuId = useId();
-  const [width, setWidth] = useState(470);
-  useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      menu.current?.hidePopover();
-      setWidth(entry.contentRect.width);
-    });
-    observer.observe(space.current!);
-    return () => observer.disconnect();
-  }, []);
-
-  // Measure only the space left after the view controls have collapsed.
-  const compact = cad || width < 470;
-  const hideMode = width < 350;
-  const hideDetail = width < 240;
-  const hideSection = width < 180;
-  const hideMeasure = width < 120;
-  return <div className={styles.toolSpace} ref={space}>
-    <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.measure}>
-      {!hideMode && mode}
-      {!compact && background}
-      {!hideMode && <span className={styles.divider} aria-hidden="true" />}
-      {!hideDetail && detail}
-      {!hideMeasure && measure}
-      {!hideSection && section}
-      {!hideMeasure && <span className={styles.divider} aria-hidden="true" />}
-      {compact ? <IconButton className={styles.reloadBtn} aria-label={cad ? "Tùy chọn hiển thị" : "Thêm công cụ"} popoverTarget={menuId}
-        onClick={event => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          if (menu.current) {
-            menu.current.style.top = rect.bottom + 6 + "px";
-            menu.current.style.right = Math.max(4, Math.min(window.innerWidth - rect.right, window.innerWidth - 200)) + "px";
-            menu.current.style.maxHeight = Math.max(0, window.innerHeight - rect.bottom - 10) + "px";
-          }
-        }}><MoreHorizontal size={16} /></IconButton> : reload}
-      {fullscreen}
-    </div>
-    {compact && <div id={menuId} ref={menu} popover="auto" className={styles.toolMenu}
-      onClick={event => { if ((event.target as Element).closest("button")) menu.current?.hidePopover(); }}>
-      {hideMode && mode}
-      {background}
-      {hideDetail && detail}
-      {hideMeasure && measure}
-      {hideSection && section}
-      {reload}
-    </div>}
-  </div>;
-}
-
 export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, historyTools }: {
   cadTools?: ReactNode;
   historyTools?: ReactNode;
@@ -195,50 +118,10 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const workspace = useContext(ModelWorkspace);
   const live=useLiveBuild();
   const expanded = workspace && workspace.mode !== "split";
-  const screenLabel = expanded ? "Thoát toàn màn hình (Esc)" : "Toàn màn hình";
   const [groups, setGroups] = useState<StepGroup[]>([]);
   const [treeOpen, setTreeOpen] = useState(()=>useAppearance.getState().treeOpen??true);
   const [exportOpen, setExportOpen] = useState(false);
-  const [warningOpen, setWarningOpen] = useState(false);
-  const warningMenuId = useId();
-  const warningMenuRef = useRef<HTMLDivElement>(null);
-  const warningBtnRef = useRef<HTMLButtonElement>(null);
   const warningCount = warnings?.length ?? 0;
-  useEffect(() => {
-    const el = warningMenuRef.current;
-    if ((tabHidden || !warningCount) && el?.matches(":popover-open")) el.hidePopover();
-  }, [tabHidden, warningCount]);
-  useEffect(() => {
-    if (!warningOpen || !hostRef.current) return;
-    let first = true;
-    const observer = new ResizeObserver(() => {
-      if (first) { first = false; return; }
-      if (warningMenuRef.current?.matches(":popover-open")) warningMenuRef.current.hidePopover();
-    });
-    observer.observe(hostRef.current);
-    return () => observer.disconnect();
-  }, [warningOpen]);
-  const positionWarningPopover = () => {
-    const btn = warningBtnRef.current;
-    const el = warningMenuRef.current;
-    if (!btn || !el) return;
-    const rect = btn.getBoundingClientRect();
-    const popWidth = Math.min(360, window.innerWidth - 16);
-    const spaceRight = window.innerWidth - rect.right - 16;
-    if (spaceRight >= Math.min(260, popWidth)) {
-      const top = Math.max(8, Math.min(rect.top, window.innerHeight - 180));
-      el.style.left = `${rect.right + 8}px`;
-      el.style.top = `${top}px`;
-      el.style.maxWidth = `${Math.min(360, spaceRight)}px`;
-      el.style.maxHeight = `${Math.max(140, window.innerHeight - top - 12)}px`;
-    } else {
-      const top = Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 200));
-      el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8))}px`;
-      el.style.top = `${top}px`;
-      el.style.maxWidth = `${popWidth}px`;
-      el.style.maxHeight = `${Math.max(140, window.innerHeight - top - 12)}px`;
-    }
-  };
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [isolated, setIsolated] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -249,9 +132,6 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const solo = parts.find(part => part.id === isolated);
   const visible = (part: Part) => isVisible(part, hidden, solo);
   const cardsRef = useRef<HTMLDivElement>(null);
-  const setBranchesOpen = (open: boolean) => {
-    cardsRef.current?.querySelectorAll("details").forEach(branch => { branch.open = open; });
-  };
   const [reveal, setReveal] = useState<Part | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelViewer | null>(null);
@@ -737,132 +617,45 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     <div className={styles.wrap}>
       <div className={`${styles.stage} ${styles.backdrop}`} data-background={background}>
         {(loadingProject || (state.status === "ready" && (groups.length > 0 || warningCount > 0))) && (
-          <aside className={styles.tree} aria-label={project!==undefined?"Chi tiết MSCAD":"Cấu trúc cụm STEP"}>
-            <Button variant="plain" type="button" disabled={loadingProject} aria-expanded={treeOpen} title={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
-              aria-label={treeOpen ? "Thu gọn danh sách chi tiết" : "Mở danh sách chi tiết"}
-              onClick={() => {
-                setTreeOpen(!treeOpen);
-                useAppearance.setState({ treeOpen: !treeOpen });
-              }}>
-              <PanelLeft size={16} />
-              {treeOpen && <>Chi tiết · {fallback?`${project!.items.length-1} + 1 tạm`:state.status==="ready"?state.parts:project?.total??"…"}</>}
-              {groups.some(g => !g.parts.length) && <span className={styles.warning} title="Có file lỗi">!</span>}
-            </Button>
-            {!emptyProject && <Button variant="plain" type="button" className={styles.exportStep} disabled={loadingProject || exportBlocked} onClick={() => setExportOpen(true)}
-              aria-label="Xuất STEP" title={exportBlocked?"Hoàn tất bản nháp trước khi xuất STEP":"Xuất STEP"}>
-              <Download size={16} />
-              {treeOpen && "Xuất STEP"}
-            </Button>}
-            {!loadingProject && warningCount > 0 && (
-              <>
-                <Button variant="plain"
-                  type="button"
-                  ref={warningBtnRef}
-                  className={styles.warningBtn}
-                  popoverTarget={warningMenuId}
-                  aria-expanded={warningOpen}
-                  aria-label={`Cảnh báo tham chiếu (${warningCount})`}
-                  title={`Cảnh báo tham chiếu (${warningCount}) · Không chặn lưu hoặc xuất`}
-                  onClick={positionWarningPopover}
-                >
-                  <AlertTriangle size={16} aria-hidden="true" />
-                  {treeOpen ? (
-                    <>
-                      <span>Cảnh báo tham chiếu</span>
-                      <span className={styles.warningCount}>{warningCount}</span>
-                    </>
-                  ) : (
-                    <span className={styles.warningBadge} aria-hidden="true">{warningCount}</span>
-                  )}
-                </Button>
-                <div
-                  id={warningMenuId}
-                  ref={warningMenuRef}
-                  popover="auto"
-                  className={styles.warningPopover}
-                  role="region"
-                  aria-label="Cảnh báo tham chiếu"
-                  onToggle={event => setWarningOpen(event.currentTarget.matches(":popover-open"))}
-                >
-                  <div className={styles.warningHeader}>
-                    <span className={styles.warningTitle}>
-                      <AlertTriangle size={14} aria-hidden="true" />
-                      Cảnh báo tham chiếu ({warningCount})
-                    </span>
-                    <Button variant="plain"
-                      type="button"
-                      className={styles.warningClose}
-                      aria-label="Đóng cảnh báo"
-                      title="Đóng"
-                      onClick={() => warningMenuRef.current?.hidePopover()}
-                    >
-                      <X size={14} />
-                    </Button>
-                  </div>
-                  <p className={styles.warningNote}>Không chặn lưu hoặc xuất STEP.</p>
-                  <ul className={styles.warningList}>
-                    {warnings!.map((warning, i) => <li key={i}>{warning}</li>)}
-                  </ul>
-                </div>
-              </>
-            )}
-            {!loadingProject && !exportBlocked && exportOpen && <StepExportDialog groups={groups} visible={visible}
-              initialName={project ? projectName || "Bản vẽ" : localModelDisplayName(path)}
-              close={() => setExportOpen(false)} />}
-            {treeOpen && !loadingProject && !emptyProject && <div className={styles.tools}>
-              <Input type="search" value={query} onChange={e => setQuery(e.target.value)}
-                aria-label="Tìm cụm, file hoặc chi tiết" placeholder="Tìm cụm hoặc chi tiết…" />
-              <div className={styles.actions}>
-                <Button variant="plain" type="button" title="Hiện tất cả" aria-label="Hiện tất cả" onClick={() => toggleParts(parts, true)}><Eye size={16}/></Button>
-                <Button variant="plain" type="button" title="Ẩn tất cả" aria-label="Ẩn tất cả" onClick={() => toggleParts(parts, false)}><EyeOff size={16}/></Button>
-                <Button variant="plain" type="button" disabled={!chosen && !solo} aria-pressed={!!solo}
-                  onClick={() => setIsolated(solo ? null : chosen?.id ?? null)}>
-                  <Focus size={15}/>{solo ? "Khôi phục" : "Cô lập"}
-                </Button>
-                <Button variant="plain" type="button" disabled={!chosen} title="Phóng tới chi tiết" aria-label="Phóng tới chi tiết"
-                  onClick={() => {
-                    if (!chosen) return;
-                    viewerRef.current?.zoomToPart(chosen.index);
-                    if (hostRef.current && hostRef.current.clientWidth < 620) setTreeOpen(false);
-                  }}><ZoomIn size={16}/></Button>
-              </div>
-              {project && (outline || parts.some(p => p.ancestors.length)) && <div className={styles.branchActions}>
-                <Button variant="plain" type="button" onClick={() => setBranchesOpen(true)}>Mở tất cả</Button>
-                <Button variant="plain" type="button" onClick={() => setBranchesOpen(false)}>Thu gọn tất cả</Button>
-              </div>}
-            </div>}
-            <div className={styles.cards} ref={cardsRef} hidden={!treeOpen}>
-              {!filtered.length ? <p>Không tìm thấy chi tiết.</p> :
-              project ? <AssemblyTree project openMenu={openMenu} outline={outline} groupControls={groupControls} parts={parts} matches={query.trim() ? filtered.flatMap(g => g.matches) : parts}
-                chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} /> :
-              filtered.map(({ group, matches }) => {
-                const items = group.parts;
-                if (items.length === 1) return <SinglePartRow key={group.file} file={group.file} label={group.file}
-                  part={items[0]} openMenu={openMenu} chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} />;
-                const show = !items.every(visible);
-                const action = (show ? "Hiện cả nhóm " : "Ẩn cả nhóm ") + group.file;
-                return (
-                  <div className={styles.fileGroup} key={group.file}>
-                    <details open key={query.trim() ? "filtered" : "all"}>
-                      <summary title={group.file} aria-haspopup={items.length ? "menu" : undefined}
-                        onContextMenu={e => openMenu(e, group.file, items)}>
-                        <CadFileIcon kind="step" size={20} aria-hidden="true" />
-                        <span>{group.file}</span>
-                        <ChevronRight size={14} aria-hidden="true" />
-                      </summary>
-                      {!items.length && <div className={styles.warning}>{group.error ?? "Không đọc được file"}</div>}
-                      <AssemblyTree openMenu={openMenu} parts={items} matches={matches} chosen={chosen} visible={visible} toggle={toggleParts}
-                        select={selectPart} />
-                    </details>
-                    {!!items.length && <Button variant="plain" type="button" className={styles.groupToggle} title={action}
-                      aria-label={action} onClick={() => toggleParts(items, show)}>
-                      {show ? <EyeOff size={15}/> : <Eye size={15}/>}
-                    </Button>}
-                  </div>
-                );
-              })}
-            </div>
-          </aside>
+          <ModelTreePanel
+            path={path}
+            project={project}
+            projectName={projectName}
+            loadingProject={loadingProject}
+            emptyProject={emptyProject}
+            readyParts={state.status === "ready" ? state.parts : undefined}
+            groups={groups}
+            filtered={filtered}
+            parts={parts}
+            chosen={chosen}
+            solo={solo}
+            hasFallback={!!fallback}
+            treeOpen={treeOpen}
+            onToggleTree={() => {
+              setTreeOpen(!treeOpen);
+              useAppearance.setState({ treeOpen: !treeOpen });
+            }}
+            exportOpen={exportOpen}
+            setExportOpen={setExportOpen}
+            exportBlocked={exportBlocked}
+            warnings={warnings}
+            tabHidden={tabHidden}
+            hostRef={hostRef}
+            cardsRef={cardsRef}
+            query={query}
+            setQuery={setQuery}
+            visible={visible}
+            toggleParts={toggleParts}
+            setIsolated={setIsolated}
+            selectPart={selectPart}
+            openMenu={openMenu}
+            onZoomToPart={(index) => {
+              viewerRef.current?.zoomToPart(index);
+              if (hostRef.current && hostRef.current.clientWidth < 620) setTreeOpen(false);
+            }}
+            outline={outline}
+            groupControls={groupControls}
+          />
         )}
         <div
           ref={hostRef}
@@ -879,42 +672,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           onWheel={() => setSendMenu(null)}
         />
         {orientation && (
-          <div className={styles.orientation} role="dialog" aria-label="Chọn hướng nhìn"
-            tabIndex={-1} ref={focusSelector}>
-            <svg viewBox="-2 -2 4 4" aria-hidden="true" onClick={event => {
-              if (event.target === event.currentTarget) closeOrientation();
-            }}>
-              {orientation.faces.filter(face => face.visible).sort((a, b) => Number(b.wing) - Number(a.wing)).map(({ points, direction, wing }) => (
-                <polygon key={direction.join()} points={points} data-wing={wing} data-axes={direction.filter(Boolean).length} onClick={() => closeOrientation(direction)}
-                  onPointerEnter={() => setPreviewDirection(direction)}>
-                  <title>{directionName(direction)}</title>
-                </polygon>
-              ))}
-            </svg>
-            <div className={styles.viewPreview}>
-              <strong>{directionName(previewDirection)}</strong>
-              <canvas ref={previewCanvas} width={512} height={512} aria-label="Xem trước hướng nhìn" />
-              <span>Bấm vào mặt để đổi hướng nhìn</span>
-            </div>
-            <div className={styles.viewPalette}>
-              <div>
-                <strong>Hướng nhìn</strong>
-                <Button variant="plain" type="button" className={styles.chipBtn} title="Đóng (Esc)" aria-label="Đóng (Esc)" onClick={() => closeOrientation()}><X size={16} /></Button>
-              </div>
-              <div>
-                {quickDirections.map(direction => (
-                  <Button variant="plain" type="button" key={direction.join()} className={styles.chipBtn} onPointerEnter={() => setPreviewDirection(direction)}
-                    onFocus={() => setPreviewDirection(direction)} onClick={() => closeOrientation(direction)}>{directionName(direction)}</Button>
-                ))}
-                <Button variant="plain" type="button" className={styles.chipBtn} onPointerEnter={() => setPreviewDirection([1, 1, 1])}
-                  onFocus={() => setPreviewDirection([1, 1, 1])} onClick={() => closeOrientation([1, 1, 1])}>Đẳng trục</Button>
-              </div>
-              <Dropdown aria-label="Tất cả hướng nhìn" defaultValue="" onChange={event => closeOrientation(orientation.faces[Number(event.target.value)].direction)}>
-                <option disabled value="">Tất cả 26 hướng</option>
-                {orientation.faces.map(({ direction }, index) => <option key={index} value={index}>{directionName(direction)}</option>)}
-              </Dropdown>
-            </div>
-          </div>
+          <OrientationOverlay
+            orientation={orientation}
+            previewDirection={previewDirection}
+            setPreviewDirection={setPreviewDirection}
+            previewCanvas={previewCanvas}
+            onClose={closeOrientation}
+          />
         )}
         {!tabHidden && treeOpen && treeMenu && (
           <ContextMenu x={treeMenu.x} y={treeMenu.y} label={treeMenu.label} onClose={() => setTreeMenu(null)}
@@ -955,6 +719,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               <span className={styles.divider} data-collapse="fit" aria-hidden="true" />
             </>}
             {historyTools}
+            {historyTools && <span className={styles.divider} aria-hidden="true" />}
             <Button variant="plain" type="button" className={styles.chipBtn} data-collapse={onBack ? "fit" : undefined} title={t.model.fit} onClick={() => setView("iso")}>
               <Maximize2 size={13} aria-hidden="true" />
               <span>{t.model.fit}</span>
@@ -1035,11 +800,6 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
             >
               <RotateCw size={14} aria-hidden="true" /><span>Tải lại</span>
             </Button>}
-            fullscreen={workspace && <IconButton type="button" size="sm" className={styles.reloadBtn}
-              aria-label={screenLabel} title={screenLabel}
-              onClick={() => workspace.setMode(expanded ? "split" : "model")}>
-              {expanded ? <Minimize size={16} /> : <Fullscreen size={16} />}
-            </IconButton>}
           />
         </Toolbar>
         {tool && state.status === "ready" && (
@@ -1049,11 +809,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 <Button variant="plain" key={a} type="button" className={styles.chipBtn} aria-pressed={axis === a}
                   onClick={() => { setAxis(a); setPicked([]); }}>{a.toUpperCase()}</Button>
               ))}
-              <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={reverse}
-                onClick={() => { setReverse(!reverse); setPicked([]); }}>Đảo hướng</Button>
+              <Button variant="plain" type="button" className={`${styles.chipBtn} ${styles.viewIconBtn}`} aria-pressed={reverse}
+                title="Đảo hướng mặt cắt" aria-label="Đảo hướng mặt cắt"
+                onClick={() => { setReverse(!reverse); setPicked([]); }}><ArrowLeftRight size={14} aria-hidden="true" /></Button>
             </> : clusters.length > 1 && (
-              <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={byGroup}
-                onClick={() => setByGroup(!byGroup)}>Theo nhóm</Button>
+              <Button variant="plain" type="button" className={`${styles.chipBtn} ${styles.viewIconBtn}`} aria-pressed={byGroup}
+                title="Tách theo nhóm" aria-label="Tách theo nhóm"
+                onClick={() => setByGroup(!byGroup)}><Group size={14} aria-hidden="true" /></Button>
             )}
             <label>
               <Input type="range" min={0} max={100} value={tool === "section" ? cut : spread}
@@ -1065,7 +827,9 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 }} />
               <output>{tool === "section" ? cut : spread}%</output>
             </label>
-            <Button variant="plain" type="button" className={styles.chipBtn} onClick={() => changeTool(null)}>Hoàn nguyên</Button>
+            <Button variant="plain" type="button" className={`${styles.chipBtn} ${styles.viewIconBtn}`}
+              title="Hoàn nguyên" aria-label="Hoàn nguyên"
+              onClick={() => changeTool(null)}><RotateCcw size={14} aria-hidden="true" /></Button>
           </div>
         )}
 
@@ -1111,62 +875,21 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       </div>
 
       {!tabHidden && picked.length > 0 && (
-        <SelectionCard>
-          <div className={styles.inspectorMeta}>
-            {single && (
-              <>
-                <span className={styles.inspectorTitle} title={single.part}>
-                  {single.surface?.diameter && <>Ø{fmt(single.surface.diameter)}{unitSuffix} · B-Rep · </>}
-                  {expanded ? <>{t.model.faceLabel(single.brep, single.face)} · {single.part}</>
-                    : <>{single.part} · {t.model.faceLabel(single.brep, single.face)}</>}
-                </span>
-                <span className={styles.inspectorDetail}>
-                  {t.model.area((single.surface?.area != null ? "" : "≈ ") + fmt(single.area), unit)}
-                  {single.surface?.area != null && " (B-Rep)"} ·{" "}
-                  {single.normal
-                    ? t.model.normal(fmtNormal(single.normal.x), fmtNormal(single.normal.y), fmtNormal(single.normal.z))
-                    : t.model.curved}
-                  {" · ≈ "}
-                  {fmt(single.size.x)} × {fmt(single.size.y)} × {fmt(single.size.z)}{unitSuffix}
-                </span>
-              </>
-            )}
-            {pairMeasure && (
-              <>
-                <span className={styles.inspectorTitle}>
-                  {pairMeasure.planeDist !== null
-                    ? t.model.planeDistance((pairMeasure.analytic ? "" : "≈ ") + fmt(pairMeasure.planeDist), unit) + (pairMeasure.analytic ? " (B-Rep)" : "")
-                    : t.model.distance("≈ " + fmt(pairMeasure.dist), unit)}
-                </span>
-                <span className={styles.inspectorDetail}>
-                  {pairMeasure.planeDist !== null && `${t.model.distance("≈ " + fmt(pairMeasure.dist), unit)} · `}
-                  ≈ ΔX {fmt(pairMeasure.dx)} · ΔY {fmt(pairMeasure.dy)} · ΔZ {fmt(pairMeasure.dz)}{unitSuffix}
-                </span>
-              </>
-            )}
-          </div>
-          <div className={styles.inspectorActions}>
-            {onSketch && single?.normal && single.brep && !spread && <Button size="sm" onClick={() => {
-              const face=viewerRef.current?.sketchFace(single);
-              if (face) onSketch(face);
-            }}>Vẽ trên mặt</Button>}
-            {expanded ? <IconButton type="button" size="sm" onClick={sendToChat}
-              aria-label={t.model.sendToChat} title={t.model.sendToChat}>
-              <Send size={15} />
-            </IconButton> : <Button size="sm" onClick={sendToChat}>
-              <Send size={13} aria-hidden="true" /> {t.model.sendToChat}
-            </Button>}
-            <IconButton
-              type="button"
-              size="sm"
-              aria-label={t.model.clearPick}
-              title={t.model.clearPick}
-              onClick={() => setPicked([])}
-            >
-              <X size={14} />
-            </IconButton>
-          </div>
-        </SelectionCard>
+        <ModelInspector
+          single={single}
+          pairMeasure={pairMeasure}
+          unit={unit}
+          unitSuffix={unitSuffix}
+          expanded={expanded}
+          spread={spread}
+          canSketch={!!onSketch}
+          onSketchFace={(face) => {
+            const target = viewerRef.current?.sketchFace(face);
+            if (target) onSketch?.(target);
+          }}
+          onSendToChat={sendToChat}
+          onClear={() => setPicked([])}
+        />
       )}
     </div>
   );

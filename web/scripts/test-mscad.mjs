@@ -1,10 +1,20 @@
 import frames from "./cad-frames.cjs";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { pathPoints, mirror } from "../src/lib/cad/sketch.ts";
 import { unzipSync } from "fflate";
 import { start, change, serialize, deserialize, pack, unpack, buildSolid, buildWithRepair, buildProject } from "../src/lib/cad/mscad/index.ts";
 
 const baseUrl=process.env.MUTIS_CAD_TEST_URL??"http://127.0.0.1:7878";
+test("Bezier controls survive save, reopen and preview",()=>{
+  const curve={kind:"bezier",a:[10,0],b:[0,0],controls:[[10,8],[0,8]],width:1,sides:6,sweep:90,construction:false};
+  const sketch={id:crypto.randomUUID(),name:"Cap",plane:{origin:[0,0,0],normal:[0,0,1],label:"XY"},strokes:[curve]};
+  const history=start({name:"QA",parts:[],sketches:[sketch]});
+  const saved=deserialize(serialize(history)).current.sketches[0].strokes[0];
+  assert.deepEqual(saved,curve);
+  assert.deepEqual(pathPoints(saved)[64],[5,6]);
+  assert.deepEqual(pathPoints(mirror(saved,0))[64],[5,-6]);
+});
 const part = {
   id: crypto.randomUUID(), name: "Đế", folder: "Khung", color: "#26735b",
   xyz: [10,20,30], yaw: Math.PI / 2,

@@ -47,7 +47,8 @@ impl Request {
     }
 }
 
-pub(super) type Output = (Vec<u8>, usize, [f64; 7]);
+// OCCT bounds, volume in mm³, distinct solid count. Matches mutis_primitive.
+pub(super) type Output = (Vec<u8>, usize, [f64; 8]);
 
 // Matches native/modeling/features.hxx. Zero means the location is unknown.
 #[repr(C)]
@@ -118,6 +119,7 @@ pub(crate) async fn create(
     Ok(([
         ("x-step-size", size.to_string()),
         ("x-volume-mm3", metrics[6].to_string()),
+        ("x-solid-count", (metrics[7] as usize).to_string()),
         ("x-bounds-mm", metrics[..6].iter().map(f64::to_string).collect::<Vec<_>>().join(",")),
     ], data).into_response())
 }
@@ -226,7 +228,7 @@ fn build(p: Vec<f64>) -> Result<Output, BuildFailure> {
         }
     }
     let mut location = FailureLocation::default();
-    let mut metrics = [0.; 7];
+    let mut metrics = [0.; 8];
     let mut out = (Vec::<u8>::new(), 0usize);
     // Length-delimited feature program, seven outputs. No pointers escape the call.
     let error = unsafe {

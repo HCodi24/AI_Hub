@@ -260,7 +260,9 @@ pub(super) fn guide_photos(message: &mut ChatMessage) {
         rule.push_str(" Keep all original profileLocks, signed transitions and body IDs. Correct the generating geometry before dependent parts. Never flatten or reverse a confirmed contour to pass a repair.");
         rule.push_str(r#" Compare the original silhouette against the matching orthographic projection first. Align the base and ribs, compensate for camera roll and perspective. Inspect leading/trailing slopes, tapered walls, feet, stepped edges and curved cutouts. For a clear mismatch, correct the local profile now using existing IDs and preserve unrelated geometry. Include a top-level photoReview in the correction command. For an outline correction use {"photoReview":{"photo":1,"part":"existing part UUID","plane":"YZ","side":"min","samples":[[0.1,0.02],[0.5,0.10],[0.9,0.18]]}}. Replace example values with 3–16 visible samples from ONE original photo (1-based, never the render), ordered by increasing second axis, spaced at least 0.01. Each pair is [second-axis fraction, first-axis boundary fraction] in that part's full projected bounding box, 0 at world minimum and 1 at maximum. XY, XZ or YZ; min/max selects the first-axis edge. Include unchanged anchors. Do not sample occlusions, ruler, reflections or uncertain perspective. If no reliable samples exist, do not change the silhouette. Only for non-outline corrections such as internal holes use "photoReview":"detail". Never output a correction just to match the example."#);
     }
-    if review {
+    if review && message.content.contains("MSCAD silhouette overlay.") {
+        rule.push_str(" The last attachment is a registered CAD comparison in original photo order, not a source photo. Orange marks missing area, blue excess and dark shared area. Treat camera poses as estimates. Preserve verified dimensions and joints. If no reliable correction exists, answer briefly without CAD commands.");
+    } else if review {
         rule.push_str(" Last attachment is a CAD render for comparison only, never an original. Four views, Z up, front at -Y: top left front above, top right front, bottom left right side, bottom right rear oblique. Compare each original with the closest view. Check silhouette, openings, gaps, detached ribs, alignment, proportions and missing details. Never infer a gap from occlusion alone. Preserve verified dimensions and joints. Only correct clear discrepancies using existing IDs in the current project. Otherwise answer in one short sentence in the user's language without CAD commands. Do not claim the drawing is saved.");
     }
     if n>0 && !review && !message.content.contains("\nRequest: Repair CAD step ") {
@@ -304,7 +306,7 @@ pub(super) fn inject(content: &mut String, prompt: &str, servers: &[McpServerCon
             protocol.push_str(DETAIL);
         }
         protocol.push_str("\nStudy the original first. SpaceSift is optional. Discard conflicting hints and continue from the original photos on failure. Preserve silhouette, curves, trim, openings, part counts and proportions. Use depth only for uncertain overlaps. Keep scale assumptions explicit within the CAD format.");
-        if content.contains(REVIEW) {
+        if content.contains(REVIEW) && !content.contains("MSCAD silhouette overlay.") {
             protocol.push_str("\nCross-check visible openings, repeated slots, mating faces and drain axes against at least two supporting photos when available. The occupancy grids use independent axis ranges, not a scale. Missing points do not prove a hole. Preserve locked dimensions and working joints. Never move a filter to a different drain based only on proximity. Leave ambiguous features unchanged.");
             protocol.push_str("\nThe last image is a four-view render, never a depth reference. review_2d lists projected width/height changes (%) and mean edge gaps (% of span) vs original. Check the top-down bands against the closest camera visually. Perspective, shadows and background can mislead. Fix only confirmed errors in one review, otherwise use the no-change reply.");
         }
@@ -391,7 +393,7 @@ pub(super) fn scope(
                 .extend(["--image".into(), image.id.clone(), image.path.clone()]);
         }
     }
-    if latest.content.contains(REVIEW) {
+    if latest.content.contains(REVIEW) && !latest.content.contains("MSCAD silhouette overlay.") {
         if let Some(render) = latest.attachments.last().filter(|f| f.is_image()) {
             server.args.extend(["--review".into(), render.path.clone()]);
         }
