@@ -285,7 +285,8 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     return () => cancelAnimationFrame(frame);
   }, [orientation, previewDirection, tabHidden]);
   const pointerDown = useRef<{ x: number; y: number; button: number; id: number } | null>(null);
-  const [sendMenu, setSendMenu] = useState<{ x: number; y: number; selection: PickedFace[] } | null>(null);
+  const [sendMenu, setSendMenu] = useState<{ x: number; y: number; selection: PickedFace[]; mesh?: number } | null>(null);
+  const menuPart = sendMenu?.mesh === undefined ? undefined : parts[sendMenu.mesh];
 
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [edges, setEdges] = useState(true);
@@ -637,12 +638,16 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     if (!viewer || previewing || fallback || state.status !== "ready") return;
     const hit = viewer.pick(event.clientX, event.clientY);
     if (event.button === 2) {
-      if (!hit || exploded) return;
+      if (!hit) {
+        if (solo || hidden.size) setSendMenu({ x: event.clientX, y: event.clientY, selection: picked });
+        return;
+      }
+      if (exploded) return;
       const selection = picked.length === 2 && picked.some(face => face.mesh === hit.mesh && face.face === hit.face)
         ? picked : [hit];
       setSelected(parts[hit.mesh]?.id ?? null);
       setPicked(selection);
-      setSendMenu({ x: event.clientX, y: event.clientY, selection });
+      setSendMenu({ x: event.clientX, y: event.clientY, selection, mesh: hit.mesh });
       return;
     }
     if (!hit) {
@@ -920,9 +925,24 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
             }]} />
         )}
         {!tabHidden && sendMenu?.selection === picked && (
-          <ContextMenu x={sendMenu.x} y={sendMenu.y} label={t.model.sendToChat}
+          <ContextMenu x={sendMenu.x} y={sendMenu.y} label={menuPart?.name ?? "Hiển thị vật thể"}
             onClose={() => setSendMenu(null)}
-            items={[{ id: "send-to-chat", label: t.model.sendToChat, icon: <Send size={15} />, onSelect: sendToChat }]} />
+            items={[
+              ...(sendMenu.mesh !== undefined ? [
+                { id: "send-to-chat", label: t.model.sendToChat, icon: <Send size={15} />, onSelect: sendToChat },
+              ] : []),
+              ...(menuPart ? [
+                { id: "hide", label: "Ẩn vật thể", icon: <EyeOff size={16}/>, onSelect: () => toggleParts([menuPart], false) },
+              ] : []),
+              ...(solo ? [
+                { id: "restore", label: "Khôi phục hiển thị", icon: <Focus size={16}/>, onSelect: () => setIsolated(null) },
+              ] : menuPart ? [
+                { id: "isolate", label: "Chỉ hiện vật thể này", icon: <Focus size={16}/>, onSelect: () => setIsolated(menuPart.id) },
+              ] : []),
+              ...(hidden.size ? [
+                { id: "show-all", label: "Hiện tất cả", icon: <Eye size={16}/>, onSelect: () => toggleParts(parts, true) },
+              ] : []),
+            ]} />
         )}
 
         <Toolbar className={styles.floatingBar} data-cad={!!cadTools || undefined}>

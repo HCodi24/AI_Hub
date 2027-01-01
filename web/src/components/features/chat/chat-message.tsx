@@ -1,5 +1,5 @@
 import { Button } from "@/components/button/button";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, MousePointerClick, RotateCcw, X } from "lucide-react";
 import type { ChatMessage as Message, StreamData } from "@/schema/chat.schema";
 import { MarkdownView } from "@/components/markdown-view/markdown-view";
@@ -19,7 +19,7 @@ import { AttachmentCard } from "./attachment-card";
 import { CadFaceIcon, CadFileIcon, CadMeasureIcon, parseCadSelectionLabel } from "@/components/icons/cad-file-icon";
 import { SolidcraftIcon } from "@/components/icons/solidcraft-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
-import { ChatActivity, type CadActivity } from "./activity/chat-activity";
+import { activityTimeline, ChatActivity, type CadActivity } from "./activity/chat-activity";
 import { FileChanges } from "./file_changes/file-changes";
 import { TaskBoardView } from "./task_board/task-board";
 import { splitTaskBlock } from "@/lib/task-block";
@@ -159,7 +159,13 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     const url = `/api/attachments/${encodeURIComponent(chatId)}/${encodeURIComponent(`${attachment.id}.${ext}`)}`;
     return [{ id: attachment.id, kind: "image", src: url, name: attachment.name || chatText.attachments, externalUrl: url }];
   }), [chatId, message.attachments]);
-  const previewImageIndex = previewImageId ? imageItems.findIndex(item => item.id === previewImageId) : -1;
+  const timeline = useMemo(() => user ? [] : activityTimeline(message, folder), [user, message, folder]);
+  const previews = useMemo(() => new Map(timeline.flatMap(group => group.paths).map(path => {
+    const src = "/api/folder-image?" + new URLSearchParams({ folder, chat: chatId, path });
+    return [path, { id: src, kind: "image" as const, name: path.split("/").pop() || path, src, externalUrl: src }] as const;
+  })), [timeline, folder, chatId]);
+  const gallery = previews.size ? [...imageItems, ...previews.values()] : imageItems;
+  const previewImageIndex = previewImageId ? gallery.findIndex(item => item.id === previewImageId) : -1;
   /** Single-model chats: the board comes from the task list the model wrote itself (MutiS replies carry their own). */
   const own = useMemo(() => user ? null : splitTaskBlock(message.content, !streaming), [user, message.content, streaming]);
   /** DeepSeek token logs already live inside the collapsed activity disclosure, so they are not repeated here. */
@@ -207,7 +213,24 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {imported.files.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
         {imported.files.map((file, index) => <AttachmentCard key={`${index}:${file.name}`} name={file.name} />)}
       </section>}
-    </> : <AiMessageText chatId={chatId} content={own?.text ?? message.content} streaming={streaming} hideQuestion={hideQuestion} />}
+    </> : timeline.map(({text, logs, paths}, index) => {
+      const active = streaming && index === timeline.length - 1;
+      return <Fragment key={index}>
+        {text && <AiMessageText chatId={chatId} content={splitTaskBlock(text, !active).text} streaming={active} hideQuestion={hideQuestion} />}
+        {(logs.length > 0 || paths.length > 0) && <div className={styles.activityRow}>
+          {logs.length > 0 && <ChatActivity logs={logs} running={active} inline={!!message.log_offsets?.length} groupCommands />}
+          {paths.length > 0 && <div className={styles.activityImages}>
+            {paths.slice(-3).map(path => {
+              const image = previews.get(path)!;
+              return <Button key={image.id} variant="plain" className={styles.thumbButton}
+                title={image.name} aria-label={chatText.imagePreview.open(image.name)} onClick={() => setPreviewImageId(image.id)}>
+                <img src={image.src} alt="" loading="lazy" onError={event => { event.currentTarget.parentElement!.hidden = true; }} />
+              </Button>;
+            })}
+          </div>}
+        </div>}
+      </Fragment>;
+    })}
     {cadAction}
     {message.attachments.length > 0 && <section className={styles.attachments} aria-label={chatText.attachedFiles}>
       {message.attachments.map((attachment, index) => {
@@ -237,7 +260,7 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
       {status?.elapsed_s !== undefined && ` · ${formatElapsed(status.elapsed_s)}`}
       {status?.idle_s !== undefined && ` · ${chatText.idle}: ${formatElapsed(status.idle_s)}`}
     </StreamStatus>}
-    {!user && <ChatActivity logs={message.logs} provider={message.provider} running={streaming} cad={cadActivity} groupCommands />}
+    {!user && cadActivity && <ChatActivity logs={[]} cad={cadActivity} />}
     {tokenLine && <div className={styles.tokens}>{tokenLine}</div>}
     {!streaming && <div className={styles.fileResults}><FileChanges files={message.files} diff={message.diff} onUndo={message.undo ? onUndo : undefined} /></div>}
     {message.checks && <CheckBoard result={message.checks} onFix={onFix} />}
@@ -245,6 +268,6 @@ export const ChatMessage = memo(function ChatMessage({ message, chatId, streamin
     {taskBoardEnabled && !(streaming && latest) && message.tasks && <div className={styles.archivedTaskBoard}><TaskBoardView tasks={message.tasks} /></div>}
     {message.error && <div className={styles.error} role="alert">{message.error}</div>}
     {replies}
-    {previewImageIndex >= 0 && <ImageLightbox items={imageItems} initialIndex={previewImageIndex} onClose={() => setPreviewImageId(null)} />}
+    {previewImageIndex >= 0 && <ImageLightbox items={gallery} initialIndex={previewImageIndex} onClose={() => setPreviewImageId(null)} />}
   </article>;
 });

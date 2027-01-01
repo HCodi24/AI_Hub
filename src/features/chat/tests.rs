@@ -192,6 +192,7 @@ mod message_model_tests {
             attachments: Vec::new(),
             reasoning: String::new(),
             logs: Vec::new(),
+            log_offsets: Vec::new(),
             diff: String::new(),
             files: Vec::new(),
             tasks: None,

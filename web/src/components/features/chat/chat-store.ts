@@ -281,6 +281,9 @@ const createChatState: StateCreator<ChatState> = (set, get) => ({
     const message = { ...last };
     if (event === "delta") message.content += data.text || "";
     if (event === "reasoning") message.reasoning += data.text || "";
+    if (event === "log" || event === "memory") {
+      message.log_offsets = [...(message.log_offsets ?? message.logs.map(() => message.content.length)), message.content.length];
+    }
     if (event === "log") message.logs = [...message.logs, data.text || ""];
     if (event === "memory") message.logs = [...message.logs, [data.scope, data.status, data.action].filter(Boolean).join(" · ")];
     if (event === "diff") message.diff = data.text || "";

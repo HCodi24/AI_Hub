@@ -58,6 +58,8 @@ fn chronological_turns_persist_and_route_worker_errors_without_mixing_content() 
     send("turn", serde_json::json!({"provider_kind":"invalid"}));
     let saved = store.get(&id).unwrap().unwrap();
     assert_eq!(saved.messages.len(), 4);
+    assert_eq!(saved.messages[2].log_offsets, [0]);
+    assert_eq!(saved.messages[3].log_offsets, [6]);
     assert_eq!(
         saved
             .messages

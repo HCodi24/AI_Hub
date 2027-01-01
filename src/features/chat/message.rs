@@ -66,6 +66,9 @@ pub struct ChatMessage {
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logs: Vec<String>,
+    /// Position in the original reply for each log, in JavaScript UTF-16 units.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log_offsets: Vec<usize>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub diff: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -99,6 +102,7 @@ impl ChatMessage {
             attachments: Vec::new(),
             reasoning: String::new(),
             logs: Vec::new(),
+            log_offsets: Vec::new(),
             diff: String::new(),
             files: Vec::new(),
             tasks: None,

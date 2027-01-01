@@ -91,6 +91,15 @@ pub(super) async fn run(
                     if crate::config::SPACE_TOOLS.contains(&tool) {
                         crate::providers::emit_text(events, "log", format!("MCP spacesift › {tool}")).await?;
                     }
+                } else if item["type"] == "imageView" || item["type"] == "imageGeneration" {
+                    let (label, path) = if item["type"] == "imageView" {
+                        ("Đọc ảnh", &item["path"])
+                    } else {
+                        ("Đã tạo ảnh", &item["savedPath"])
+                    };
+                    if let Some(path) = path.as_str().filter(|p| !p.is_empty() && !p.starts_with(r"\\")) {
+                        crate::providers::emit_text(events, "log", format!("{label}: {path}")).await?;
+                    }
                 } else if item["type"] == "commandExecution" {
                     let command = item["command"].as_str().unwrap_or("");
                     crate::providers::emit_text(events,"log",format!("Command: {}",crate::core::text::truncate_chars(command,220))).await?;

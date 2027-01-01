@@ -160,7 +160,7 @@
   .collapsed .content { clip-path: inset(0 100% 0 0); opacity: 0; visibility: hidden; pointer-events: none; transition: clip-path 450ms cubic-bezier(.2, .8, .2, 1), opacity 350ms ease, visibility 0s 450ms; }
   .collapsed .resizeHandle { display: none; }
   .collapsed::after { display: none; }
-  .collapsed + :global(main) { border-left: 1px solid var(--border); border-radius: var(--workspace-radius); }
+  .collapsed ~ :global(main) { border-left: 1px solid var(--border); border-radius: var(--workspace-radius); }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
   .sidebar, .content, .collapsed .content { transition: none; }

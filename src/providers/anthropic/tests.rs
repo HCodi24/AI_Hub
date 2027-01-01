@@ -52,6 +52,7 @@ fn anthropic_builder_places_image_before_text() {
         }],
         reasoning: String::new(),
         logs: vec![],
+        log_offsets: Vec::new(),
         diff: String::new(),
         files: Vec::new(),
         tasks: None,

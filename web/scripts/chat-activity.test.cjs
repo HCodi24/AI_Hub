@@ -46,7 +46,8 @@ const { providerDisplayLabel } = loadSource("lib/model-display-label.ts", {
   "./antigravity-models": { antigravityModel: model => ({ id: model }) },
 });
 
-const { ChatActivity, describeLog, describeCadActivity } = loadSource("components/features/chat/activity/chat-activity.tsx", {
+const { ChatActivity, describeLog, describeCadActivity, activityImages, activityTimeline } = loadSource("components/features/chat/activity/chat-activity.tsx", {
+  "@/lib/task-block": loadSource("lib/task-block.ts"),
   "lucide-react": lucide,
   "@/components/icons/activity-icon": { ActivityIcon: activityIcon },
   "@/components/icons/command-icon": { CommandIcon: commandIcon },
@@ -59,6 +60,43 @@ const { ChatActivity, describeLog, describeCadActivity } = loadSource("component
 
 const labelHtml = label => renderToStaticMarkup(React.createElement(React.Fragment, null, label));
 const render = (logs, props = {}) => renderToStaticMarkup(React.createElement(ChatActivity, { logs, ...props }));
+
+test("a restored long reply keeps each thumbnail beside its own commands", () => {
+  const a = "🫖 Mẫu đầu tiên.\n\n", b = "Đoạn tiếp theo. ".repeat(300);
+  const message = {content:a+b+"Kết luận", logs:["Command: render", "Đã tạo ảnh: a.png", "Đọc ảnh: b.png"],
+    log_offsets:[a.length,a.length,a.length+b.length], files:[{path:"a.png"}]};
+  const rows = activityTimeline(JSON.parse(JSON.stringify(message)), "");
+  assert.deepEqual(rows.map(row => row.text), [a,b,"Kết luận"]);
+  assert.deepEqual(rows.map(row => row.paths), [["a.png"],["b.png"],[]]);
+  assert.match(render(rows[0].logs,{inline:true}), /Đã chạy 1 lệnh, Tạo 1 ảnh/);
+  assert.equal(activityTimeline({...message, log_offsets:undefined},"")[0].text, message.content);
+});
+
+test("hidden task updates do not separate adjacent activities, visible text still does", () => {
+  const board = "\n\n```mutis-tasks\n- [~] Tạo ảnh\n```\n\n";
+  const content = board + "Ảnh tiếp theo";
+  const logs = ["Token: 12", "Command: render", "Đã tạo ảnh: a.png", "Đã tạo ảnh: b.png"];
+  const rows = activityTimeline({content, logs, log_offsets:[0, board.length, board.length, content.length], files:[]}, "");
+  assert.deepEqual(rows.map(row => row.logs), [logs.slice(0,3), logs.slice(3)]);
+  assert.deepEqual(rows.map(row => row.paths), [["a.png"], ["b.png"]]);
+  assert.equal(rows[1].text, "Ảnh tiếp theo");
+});
+
+test("activity keeps task fences intact and preserves all logs", () => {
+  const block = "```mutis-tasks\n- [~] Vẽ ảnh\n```";
+  const rows = activityTimeline({content:block+"\n\nXong",logs:["Command: draw"],log_offsets:[15],files:[]}, "");
+  assert.equal(rows[0].text,block);
+  assert.deepEqual(rows[0].logs,["Command: draw"]);
+  assert.equal(rows[1].text,"\n\nXong");
+});
+
+test("activity images include live previews and changed files once, excluding deleted and remote images", () => {
+  const logs = ["Đã tạo ảnh: C:\\project\\tea pot.png", "Đọc ảnh: C:/project/tea pot.png",
+    "Read file old.gif", "Read file https://example.org/private.jpg", "Command: echo fake.png"];
+  assert.deepEqual(activityImages(logs, [], "C:/project"), ["tea pot.png", "old.gif"]);
+  assert.deepEqual(activityImages(logs, [{path:"old.gif",status:"deleted"}, {path:"tea pot.png"},
+    {path:"out/render.WEBP"}, {path:"notes.md"}], "C:/project"), ["tea pot.png", "out/render.WEBP"]);
+});
 
 test("MSCAD remains visible in collapsed Activity after streaming and adds one row without changing logs",()=>{
   const logs=Object.freeze(["Token: 10","Token: 20","chat-id · active"]);

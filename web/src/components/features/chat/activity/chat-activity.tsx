@@ -8,6 +8,26 @@ import { TokenIcon } from "@/components/icons/token-icon";
 import { providerDisplayLabel } from "@/lib/model-display-label";
 import { chatText } from "@/text/chat";
 import styles from "../chat-message.module.css";
+import type { ChatMessage } from "@/schema/chat.schema";
+import { splitTaskBlock } from "@/lib/task-block";
+
+export function activityImages(logs: string[], files: ChatMessage["files"], folder: string) {
+  const images = new Set<string>();
+  const root = folder.replaceAll("\\", "/").replace(/\/+$/, "");
+  function add(raw: string, deleted = false) {
+    const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(path) || /^(?:\/\/|[a-z]+:\/\/)|[\r\n]/i.test(path)) return;
+    const key = root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
+    images.delete(key);
+    if (!deleted) images.add(key);
+  }
+  for (const log of logs) {
+    const match = /^(?:Đã tạo ảnh: |Đọc ảnh: |Read file |Đọc )(.+)$/i.exec(log);
+    if (match) add(match[1]);
+  }
+  for (const file of files) add(file.path, file.status === "deleted");
+  return [...images];
+}
 
 /** One activity entry per supplied log, in the original order; `Command:`/`Lệnh:`/`Bash:` lines are real shell commands. */
 const COMMAND = /^(?:Command|Lệnh|Bash):\s*([\s\S]*)$/i;
@@ -17,6 +37,43 @@ const FAILURE = /^(?:MCP .* không dùng được|CodeGraph không dùng đượ
 const MCP = /^MCP (\S+) › (.+)$/;
 
 const TOKEN = /^Token:/;
+
+function hasVisibleContent(text: string) {
+  return splitTaskBlock(text, false).text
+    .replace(/<memory\b[^>]*>[\s\S]*?(?:<\/memory\s*>|$)|```mutis-delegate[\s\S]*?(?:\n```|$)/gi, "")
+    .trim().length > 0;
+}
+
+/** Split the raw reply before task cards and other hidden markup change its length. */
+export function activityTimeline({content, logs, log_offsets, files}: Pick<ChatMessage, "content" | "logs" | "log_offsets" | "files">, folder: string) {
+  const groups: {offset: number; text: string; logs: string[]; paths: string[]}[] = [];
+  let start = 0;
+  const deleted = files.filter(file => file.status === "deleted");
+  const seen = new Set<string>();
+  const blocks = [...content.matchAll(/^ *(?:```|~~~)[^\n]*\n[\s\S]*?(?:^ *(?:```|~~~) *$|(?![\s\S]))|<memory\b[^>]*>[\s\S]*?(?:<\/memory>|(?![\s\S]))/gmi)];
+  for (let i = 0; i < logs.length; i++) {
+    let offset = Math.max(start, Math.min(content.length, log_offsets?.[i] ?? content.length));
+    for (const block of blocks) {
+      if (block.index >= offset) break;
+      offset = Math.max(offset, block.index + block[0].length);
+    }
+    const text = content.slice(start, offset);
+    const previous = groups.at(-1);
+    if (previous && !hasVisibleContent(text)) {
+      previous.logs.push(logs[i]);
+    } else groups.push({offset, text, logs: [logs[i]], paths: []});
+    start = offset;
+  }
+  for (const group of groups) {
+    group.paths = activityImages(group.logs, deleted, folder);
+    for (const path of group.paths) seen.add(path);
+  }
+  const remaining = activityImages([], files, folder).filter(path => !seen.has(path));
+  const tail = content.slice(start);
+  if (remaining.length && groups.length && !hasVisibleContent(tail)) groups[groups.length - 1].paths.push(...remaining);
+  else if (tail || remaining.length) groups.push({offset: content.length, text: tail, logs: [], paths: remaining});
+  return groups;
+}
 
 /** A log that reads a SKILL.md of MutiS's built-in or shared store (not a skill file of the project). */
 const SKILL = /(?:builtin-skills|(?:ai-hub|data)[\\/]+skills)[\\/]+([\w-]+)[\\/]+SKILL\.md/i;
@@ -143,7 +200,7 @@ export function describeCadActivity(turn:CadTurn|undefined, building:boolean, de
   return {label:turn.text?"Đã dựng mô hình":"Đã nhận lệnh vẽ",detail:turn.text};
 }
 
-export function ChatActivity({ logs, running, groupCommands = false, cad }: { logs: string[]; provider?: string; running?: boolean; groupCommands?: boolean; cad?:CadActivity }) {
+export function ChatActivity({ logs, running, groupCommands = false, cad, inline }: { logs: string[]; provider?: string; running?: boolean; groupCommands?: boolean; cad?:CadActivity; inline?: boolean }) {
   // Codex reports usage after every model call: show those lines as one entry (the last report, with the call count) that opens to all of them.
   const tokenLogs = logs.filter(text => TOKEN.test(text));
   const lastToken = logs.findLastIndex(text => TOKEN.test(text));
@@ -180,10 +237,18 @@ export function ChatActivity({ logs, running, groupCommands = false, cad }: { lo
   } else {
     for (const entry of entries) items.push({ kind: "entry", entry });
   }
+  const commands = entries.filter(entry => entry.ran).length;
+  const reads = logs.filter(log => /^(Read file |Đọc )/.test(log)).length;
+  const created = logs.filter(log => log.startsWith("Đã tạo ảnh: ")).length;
+  const other = logs.filter(log => !TOKEN.test(log)).length - commands - reads - created;
+  const summary = inline && (commands || reads || created) ? [
+    commands && chatText.ranCommands(commands), reads && `Đọc ${reads} tệp`, created && `Tạo ${created} ảnh`,
+    other > 0 && `${other} hoạt động khác`, failed && "Có lỗi",
+  ].filter(Boolean).join(", ") : "";
   return <details className={styles.activity} open={failed || undefined} data-running={running || cad?.running || undefined}>
     <summary className={styles.activitySummary}>
       <ActivityIcon size={20} aria-hidden="true" className={styles.activityLogo} />
-      <span>{`${chatText.activity} (${entries.length})`}</span>
+      <span className={styles.activityLabel}>{summary || `${chatText.activity} (${entries.length})`}</span>
       {skills.length > 0 && <span className={styles.activityLabel}>· {chatText.usingSkill} <strong>{skills.join(", ")}</strong></span>}
       {latest && <span className={styles.activityCurrent} role={cad?"status":undefined}>
         <span aria-hidden="true">·</span>

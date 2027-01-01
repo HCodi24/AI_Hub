@@ -626,6 +626,11 @@
   cursor: pointer;
 }
 .displaySelect:hover { background: var(--accent-soft); }
+select.displaySelect option {
+  font-size: var(--font-12);
+  min-height: 28px;
+  padding: 4px 8px;
+}
 
 .canvasHost {
   position: absolute;

@@ -57,6 +57,7 @@ pub(super) async fn run_turn(
             attachments: Vec::new(),
             reasoning: String::new(),
             logs: Vec::new(),
+            log_offsets: Vec::new(),
             diff: String::new(),
             files: Vec::new(),
             tasks: None,

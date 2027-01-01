@@ -158,6 +158,9 @@ pub(super) fn persist_event(
             false
         }
         self::LOG => {
+            let offset = message.content.encode_utf16().count();
+            message.log_offsets.resize(message.logs.len(), offset);
+            message.log_offsets.push(offset);
             message.logs.push(text.to_owned());
             // A valid token report is the only log that produces a token observation; the
             // cumulative totals are recorded right away, independent of the event-log settings.

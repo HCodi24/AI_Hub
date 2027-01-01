@@ -69,11 +69,23 @@ const controls={
   "@/components/input/input":{Input:"input",Textarea:"textarea"},
   "@/components/surface/surface":{Toolbar:"div",DialogSurface:"dialog",Card:"div"},
 };
+const iconModules=new Map();
+function loadIcon(name){
+  if(iconModules.has(name))return iconModules.get(name);
+  const file=path.join(__dirname,"../src/components/icons",name.slice("@/components/icons/".length)+".tsx");
+  if(!fs.existsSync(file))return {};
+  const source=fs.readFileSync(file,"utf8");
+  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
+  const exports={};
+  new Function("exports","require",js.outputText)(exports,dep=>dep==="react/jsx-runtime"?require("react/jsx-runtime"):{});
+  iconModules.set(name,exports);
+  return exports;
+}
 function load(file,imports){
   const source=fs.readFileSync(path.join(__dirname,"../src/components/features",file),"utf8");
   const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
   const exports={};
-  new Function("exports","require",js.outputText)(exports,name=>imports[name]??controls[name]??{});
+  new Function("exports","require",js.outputText)(exports,name=>imports[name]??controls[name]??(name.startsWith("@/components/icons/")?loadIcon(name):{}));
   return exports;
 }
 
@@ -688,7 +700,15 @@ test("editing keeps the same 3D model through chat, build and stop until a new v
   }
   const modelTools=history=>pane({history}).props.children.find(n=>n?.props?.cadTools).props.cadTools;
   button(modelTools(next),"Thêm công cụ").props.onClick();
-  button(modelTools(next),"Bản vẽ").props.onClick();
+  const drawingToolbar=modelTools(next).props;
+  const click={target:{closest:selector=>selector==="button:not([aria-expanded])"}};
+  drawingToolbar.onClickCapture?.(click);
+  const drawingButton=button(modelTools(next),"Bản vẽ");
+  assert.ok(drawingButton,"the drawing command must stay mounted until its click runs");
+  assert.equal(drawingButton.props.disabled,false);
+  drawingButton.props.onClick();
+  drawingToolbar.onClick?.(click);
+  assert.ok(!hooks.states.includes("Thêm công cụ"));
   function sheet(){
     sheetHooks.reset();
     const children=pane({history:next}).props.children;

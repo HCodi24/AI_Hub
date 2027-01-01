@@ -3,7 +3,10 @@ import { Dropdown } from "@/components/select/select";
 import { Toolbar } from "@/components/surface/surface";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveSpaceMode, spaceMode, type SpaceMode } from "@/lib/cad/spacesift";
-import { AlertCircle, ArrowLeft, Box, Boxes, ChevronDown, Copy, FileText, FlipHorizontal2, Folder, Layers, MoreHorizontal, Pencil, PencilRuler, Plus, Radius, Redo2, RotateCw, Save, Scissors, Settings, Slash, Spline, Square, Trash2, Undo2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Box, ChevronDown, Copy, FileText, FlipHorizontal2, Folder, Layers, MoreHorizontal, Pencil, Plus, Radius, Redo2, RotateCw, Save, Scissors, Settings, Slash, Spline, Square, Trash2, Undo2 } from "lucide-react";
+import { AssemblyIcon } from "@/components/icons/assembly-icon";
+import { SketchIcon } from "@/components/icons/sketch-icon";
+import { SolidIcon } from "@/components/icons/solid-icon";
 import { Dialog } from "@/components/dialog/dialog";
 import { Spinner } from "@/components/spinner/spinner";
 import { Button } from "@/components/button/button";
@@ -511,7 +514,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   };
   const extra=storeId!==null && !aiPane;
   const commands = <>
-      <Button size="sm" aria-label="Lắp ráp" aria-pressed={panel==="assembly"} onClick={()=>setPanel(panel==="assembly"?null:"assembly")}><Boxes size={15} aria-hidden="true"/>Lắp ráp</Button>
+      <Button size="sm" aria-label="Lắp ráp" aria-pressed={panel==="assembly"} onClick={()=>setPanel(panel==="assembly"?null:"assembly")}><AssemblyIcon size={16} aria-hidden="true"/>Lắp ráp</Button>
   </>;
   const sketchTools = <>
       <Dropdown aria-label="Mặt phẳng" value={planeIndex} onChange={e=>setPlane(Number(e.target.value))}>
@@ -586,7 +589,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
           toolbar.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
           setMenu(null);
         }}
-        onClickCapture={e=>{
+        onClick={e=>{
           if((e.target as Element).closest("button:not([aria-expanded])"))setMenu(null);
         }}>
         {sheet && historyTools}
@@ -595,8 +598,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   }
   const historyTools=<div className={styles.history} role="group" aria-label="Lịch sử và lưu bản vẽ">{common}</div>;
   const cadTools=ready && !showing && commandBar(<>
-        {dropdown("Sketch",<PencilRuler size={15}/>,sketchTools)}
-        {dropdown("Tạo khối",<Box size={15}/>,solidTools)}
+        {dropdown("Sketch",<SketchIcon size={16} aria-hidden="true"/>,sketchTools)}
+        {dropdown("Tạo khối",<SolidIcon size={16} aria-hidden="true"/>,solidTools)}
         <div className={styles.direct}>{commands}</div>
         {dropdown("Thêm công cụ",<MoreHorizontal size={18}/>,<>
           <div className={styles.compact}>{commands}</div>

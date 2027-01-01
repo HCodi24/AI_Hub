@@ -17,6 +17,12 @@
 .message details { margin-top: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-small); padding: var(--space-3); }
 .message summary { cursor: pointer; color: var(--muted); }
 .message .activity { border: 0; padding: 0; }
+.activityRow { display: flex; align-items: flex-start; gap: 8px; margin-block: var(--space-3); }
+.activityRow .activity { flex: 1; min-width: 0; }
+.message .activityRow .activity:not([open]) { margin-top: 0; }
+.activityImages { display: flex; gap: 4px; max-width: 40%; flex-wrap: wrap; justify-content: flex-end; }
+.activityImages button[hidden] { display: none; }
+.activityImages img { width: 40px; height: 36px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .message .activitySummary { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; min-height: 36px; list-style: none; border-radius: 6px; white-space: nowrap; }
 .message .activity:not([open]) { margin-top: var(--space-3); }
 .activity:not([open]) > .activitySummary { font-size: var(--font-12); }

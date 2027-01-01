@@ -15,6 +15,7 @@ export const ChecksSchema = z.object({ ok: z.boolean(), unverified: z.boolean().
 export const ChatMessageSchema = z.object({
   role: z.enum(["user", "assistant", "system"]), content: z.string(),
   reasoning: z.string().default(""), logs: z.array(z.string()).default([]), diff: z.string().default(""), files: z.array(FileChangeSchema).default([]),
+  log_offsets: z.array(z.number().int().nonnegative()).optional(),
   error: z.string().nullish(), debate_id: z.string().nullish(), plan_id: z.string().nullish(), provider: z.string().default(""),
   model: z.string().default(""),
   tasks: z.array(TaskRowSchema).optional(),
