@@ -94,7 +94,7 @@ pub(crate) async fn group_travel(
         let requests = (0..n)
             .map(|i| serde_json::from_value(input.request(i).map_err(|_| bad)?).map_err(|_| bad))
             .collect::<Result<Vec<_>, _>>()?;
-        let (_, contacts, _) = native_step::contacts(requests, vec![]).await?;
+        let (_, contacts, ..) = native_step::contacts(requests, vec![]).await?;
         for i in 0..n {
             if !moving[i] {
                 continue;

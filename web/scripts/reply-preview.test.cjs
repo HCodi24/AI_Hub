@@ -81,7 +81,11 @@ function loadIcon(name){
   iconModules.set(name,exports);
   return exports;
 }
-const modelPaneParts=new Set(["./display-tools","./model-inspector","./model-tree-panel","./orientation-overlay"]);
+const siblingParts=new Set([
+  "./display-tools","./model-inspector","./model-tree-panel","./orientation-overlay",
+  "./model-pane-store","./model-loader","./model-selection","./model-toolbar",
+  "./project-list","./part-outline","./project-draft-banner",
+]);
 function load(file,imports){
   const full=path.join(__dirname,"../src/components/features",file);
   const source=fs.readFileSync(full,"utf8");
@@ -92,9 +96,11 @@ function load(file,imports){
     if(name in controls)return controls[name];
     if(name.startsWith("@/components/icons/"))return loadIcon(name);
     if(name.endsWith(".module.css"))return {default:{}};
-    if(modelPaneParts.has(name)){
-      const sibling=path.join(path.dirname(full),name+".tsx");
-      if(fs.existsSync(sibling))return load(path.relative(path.join(__dirname,"../src/components/features"),sibling),imports);
+    if(siblingParts.has(name)){
+      for(const ext of [".tsx",".ts"]){
+        const sibling=path.join(path.dirname(full),name+ext);
+        if(fs.existsSync(sibling))return load(path.relative(path.join(__dirname,"../src/components/features"),sibling),imports);
+      }
     }
     return {};
   });
@@ -816,7 +822,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
   // Run the pane's draft callback with real project validation, build loop and session client.
   const cad=require("../src/lib/cad/mscad/index.ts"), ai=require("../src/lib/cad/ai-cad.ts");
   const session=load("preview/cad/cad-session.ts",{"../preview-file-store":lib,"@/lib/cad/mscad":cad});
-  for(const scenario of ["mismatch","third","log-failure","repair-photo-correct","repair-photo-cancel","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
+  for(const scenario of ["mismatch","still-invalid","null","empty","truncated","invalid-json","log-failure","repair-photo-correct","repair-photo-cancel","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
     "photo-ok","photo-switch","photo-cancel","photo-correct","photo-worse","photo-fail","photo-revision","photo-chat","photo-close"]){
     const registered=scenario==="photo-correct" || scenario==="photo-worse";
     const photo=scenario.startsWith("photo-");
@@ -862,11 +868,12 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
         const {kind,attempt}=body.event;
         events.push(kind);
         if(kind==="repair"){
+          assert.equal(body.event.singlePass,true);
           assert.equal(body.event.failures,1);
           assert.equal(body.event.diagnostic.partId,part.id);
           reserved.push({...body,attempt});
         }
-        return Response.json({revision,token:body.token,action:kind,attempt,limit:kind==="picture"?2:3});
+        return Response.json({revision,token:body.token,action:kind,attempt,limit:kind==="picture"?2:1});
       }
       writes.push(op);
       if(events.at(-1)==="stop")assert.equal(body.run,undefined); // Recover the saved checkpoint separately.
@@ -878,7 +885,7 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       sends++;
       const inPicture=events.at(-1)==="picture";
       assert.equal(view.getState().cadBuild?.token,token);
-      assert.match(view.getState().cadBuild?.progress,inPicture?/xem ảnh bản vẽ [12]\/2/:/tự sửa bản vẽ lần [123]\/3/);
+      assert.match(view.getState().cadBuild?.progress,inPicture?/xem ảnh bản vẽ [12]\/2/:/tự sửa bản vẽ lần 1\/1/);
       if(inPicture){
         const picSends=events.filter(e=>e==="picture").length;
         assert.equal(writes.at(-1),"stage");
@@ -904,14 +911,16 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       if(scenario==="cancel"){
         state.streaming=true;
         state.messages.push({role:"user",content:prompt},{role:"assistant",content:""});
-        clickStop("Đang tự sửa bản vẽ lần 1/3…");
+        clickStop("Đang tự sửa bản vẽ lần 1/1…");
       }
       if(scenario==="switch"){view.getState().setActive("other");view.getState().setActive(key);}
       if(scenario==="revision")lib.updateCadFile(id,key,{sessionRevision:crypto.randomUUID()});
-      if(scenario==="offline")throw new TypeError("offline");
+      if(scenario==="offline"){state.error="Failed to fetch";return true;}
       const marker=scenario==="wrong-token"?crypto.randomUUID():/CAD_([a-f0-9-]{36})/.exec(prompt)[1];
       const patch={op:"repair",partId:scenario==="foreign"?crypto.randomUUID():part.id,step:1,feature:{value:9-sends}};
-      state.messages.push({role:"assistant",content:"CAD_"+marker+"\n"+JSON.stringify(patch)});
+      assert.match(prompt,/"originalCommand":\{"op":"program"/);
+      const raw={empty:"",truncated:'{"op":"repair","feature":{}',"invalid-json":'{"op":}'}[scenario]??JSON.stringify(patch);
+      state.messages.push({role:"assistant",content:scenario==="null"?"null":"CAD_"+marker+"\n"+raw});
       return true;
     };
     const hooks=paneHooks();
@@ -1017,31 +1026,26 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       assert.deepEqual(traces.map(t=>t.frame.result.status),["failed","mismatch"]);
       continue;
     }
-    const success=["third","log-failure"].includes(scenario);
-    assert.equal(sends,success?4:["reopen","conflict"].includes(scenario)?0:1,scenario);
-    assert.equal(traces.length,scenario==="third"?4:scenario==="reopen"?0:1);
+    assert.equal(sends,["reopen","conflict"].includes(scenario)?0:1,scenario);
+    assert.equal(traces.length,scenario==="still-invalid"?2:scenario==="reopen"?0:1);
     assert.ok(traces.every((b,i)=>b.token===token && b.attempt===i && b.chat===id && b.project===token));
-    if(scenario==="third"){
-      assert.deepEqual(events,["repair","repair","repair","picture"]);
-      assert.deepEqual(traces.map(b=>b.frame.result.issues[0]?.code),["INVALID_RADIUS","NO_MATCHING_EDGE","FILLET_FAILED",undefined]);
-      assert.deepEqual(traces.map(b=>b.frame.changes),[[],[part.id],[part.id],[part.id]]);
-      assert.deepEqual(traces[3].frame.result.size,[20,20,10]);
+    if(scenario==="still-invalid"){
+      assert.deepEqual(events,["repair"]);
+      assert.deepEqual(traces.map(b=>b.frame.result.issues[0]?.code),["INVALID_RADIUS","NO_MATCHING_EDGE"]);
+      assert.deepEqual(traces.map(b=>b.frame.changes),[[],[part.id]]);
     }
-    assert.equal(reserved.length,success?3:sends);
+    assert.equal(reserved.length,sends);
     assert.ok(reserved.every((b,i)=>b.token===token && b.attempt===i+1 && b.chat===id && b.project===token));
     assert.equal(stops,scenario==="cancel"?1:0);
     if(["revision","switch","cancel","conflict"].includes(scenario)){
       assert.deepEqual(writes,[],scenario);
       assert.equal(applied,0);
-    }else if(success){
-      assert.deepEqual(writes,["stage","apply"]);
-      assert.equal(proposal.doc.parts[0].features[0].value,6);
-      assert.equal(view.getState().turns[token].repairAttempts,3);
-      assert.equal(view.getState().turns[token].looked,true);
     }else{
       assert.deepEqual(writes,["stage"],scenario);
       assert.equal(proposal.incomplete,true);
       assert.deepEqual(proposal.doc,doc);
+      const error={offline:/Mất kết nối/,empty:/trống/,truncated:/chưa đầy đủ/,"invalid-json":/sai định dạng/}[scenario];
+      if(error)assert.match(Object.values(view.getState().turns).find(turn=>turn.failed)?.text,error);
     }
   }
 });

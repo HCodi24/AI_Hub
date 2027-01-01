@@ -186,7 +186,9 @@ pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -
     let Some((json, request)) = data.split_once("\nRequest: ") else {
         return Ok(content.to_owned());
     };
-    let mut doc: serde_json::Value = serde_json::from_str(json)?;
+    let mut doc: serde_json::Value = serde_json::from_str(json).map_err(|e| {
+        anyhow::anyhow!("JSON dự án CAD không hợp lệ trước khi gửi AI (dòng {}, cột {}).", e.line(), e.column())
+    })?;
     let root = shared_skills_dir(config)?;
     let mut ids = selected(&doc, request);
     let intent = normalize(request);
@@ -277,6 +279,15 @@ pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repair_prompt_rejects_text_in_project_data_before_provider_call() {
+        let raw = r#"Original command (context only): {"op":"program"}"#;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(raw).unwrap_err().to_string(),
+            "expected value at line 1 column 1");
+        let bad = format!("{PREFIX} CAD_abc{PROJECT}{raw}\nRequest: Repair CAD step 1 (INVALID_OPERATION)");
+        let error = expand(Path::new("unused"), &bad, None).unwrap_err().to_string();
+        assert!(error.contains("trước khi gửi AI") && error.contains("dòng 1, cột 1"));
+    }
     #[test]
     fn cad_sections_are_complete_and_selective() {
         let mut total = 0;

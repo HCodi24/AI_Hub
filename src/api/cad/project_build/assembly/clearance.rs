@@ -24,7 +24,7 @@ pub(super) fn fit_request(input: &Input, i: usize, j: usize, f: &Value) -> Optio
     if sliding && f["kind"]!="latch" {return None}
     let kind = match f["kind"].as_str()? {
         "latch" if sliding => match f["slideAxis"].as_str()? {"X"=>6,"Y"=>7,"Z"=>8,_=>return None},
-        "contact" => return Some([i as f64, j as f64, 0., 0., 0., 0., 0.]),
+        "contact" | "embed" => return Some([i as f64, j as f64, 0., 0., 0., 0., 0.]),
         "opening" => 1,
         "slot" | "latch" => 2,
         "through" => 3,

@@ -46,7 +46,7 @@
    Local z-index 1 keeps the visible card above the full-width message scroller (z-index 0),
    so its text, chart and padding receive the pointer events that open the Dashboard dialog.
    pointer-events: auto keeps the card hit-testable even if an ancestor ever disables them. */
-.dashboard { --dashboard-zoom: var(--app-zoom, 1); --dashboard-zoom-extra-width: calc(100vw * (1 - var(--dashboard-zoom))); --dashboard-gutter-width: max(0px, calc((100cqw - 820px) / 2 + var(--space-6))); --dashboard-gutter-width-at-100: max(0px, calc((100cqw - var(--dashboard-zoom-extra-width) - 820px) / 2 + var(--space-6))); --dashboard-min-card-width: calc((1040px - 820px) / 2 + var(--space-6) - 36px); --dashboard-card-width: max(0px, calc(min(max(var(--dashboard-min-card-width), calc(var(--dashboard-gutter-width-at-100) - 36px)), calc(var(--dashboard-gutter-width) - 36px)))); display: none; position: absolute; z-index: 1; top: 12px; left: 12px; height: auto; max-height: calc(100% - 24px - var(--chat-dock-height, 0px)); width: var(--dashboard-card-width); max-width: 360px; min-width: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; pointer-events: auto; }
+.dashboard { --dashboard-zoom: var(--app-zoom, 1); --dashboard-zoom-extra-width: calc(100vw * (1 - var(--dashboard-zoom))); --dashboard-gutter-width: max(0px, calc((100cqw - 820px) / 2 + var(--space-6))); --dashboard-gutter-width-at-100: max(0px, calc((100cqw - var(--dashboard-zoom-extra-width) - 820px) / 2 + var(--space-6))); --dashboard-min-card-width: calc((1040px - 820px) / 2 + var(--space-6) - 36px); --dashboard-card-width: max(0px, calc(min(max(var(--dashboard-min-card-width), calc(var(--dashboard-gutter-width-at-100) - 36px)), calc(var(--dashboard-gutter-width) - 36px)))); display: none; position: absolute; z-index: 1; top: 12px; left: 12px; height: auto; max-height: calc(100% - 24px - var(--chat-dock-height, 0px)); width: var(--dashboard-card-width); max-width: 360px; min-width: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; pointer-events: auto; }
 /* CSS fallback zoom scales <html> instead of the viewport, so 100vw stays at the physical
    width and the extra CSS width is 100vw * (1 / zoom - 1). */
 :global(html[data-app-css-zoom="true"]) .dashboard { --dashboard-zoom-extra-width: calc(100vw * (1 / var(--dashboard-zoom) - 1)); }
@@ -138,6 +138,7 @@
   }
   .shell[data-model-mode] > [data-preview] {
     width: 100%;
+    border-left: 1px solid var(--border);
     border-radius: var(--workspace-radius);
   }
   .shell[data-model-mode] > .main {

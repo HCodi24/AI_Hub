@@ -1,131 +1,29 @@
 import * as THREE from "three";
-import { frame, instances, pathPoints, type Plane, type Point } from "./sketch";
-import type { Sketch } from "./mscad";
+import type { MissingRegion, Sketch } from "./mscad";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
-import type { LoadedModel, ModelMesh, StepSurface } from "./load-model";
+import type { LoadedModel, ModelMesh } from "./load-model";
+import { selectorFaces, viewRotation } from "./viewer/camera-views";
+import {
+  buildHighlightMesh,
+  buildMeshObject,
+  buildMissingRegionOutlines,
+  buildSketchFace,
+  buildSketchLineSegments,
+  measureFaceTriangles,
+  modelEdges,
+} from "./viewer/geometry";
+import {
+  disposeObject,
+  PICK,
+  VIEW_DIRS,
+  type DisplayMode,
+  type PickedFace,
+  type SectionAxis,
+  type ViewDirection,
+  type ViewPreset,
+} from "./viewer/types";
 
-export type ViewPreset = "iso" | "top" | "front" | "right";
-export type SectionAxis = "x" | "y" | "z";
-export type ViewDirection = [number, number, number];
-export type DisplayMode = "Original" | "CAD" | "Studio";
-
-function modelEdges(mesh: ModelMesh, geometry: THREE.BufferGeometry) {
-  const { indices, faces, positions } = mesh;
-  if (!indices || !faces.length) return new THREE.EdgesGeometry(geometry, 30);
-
-  // OCCT shares indices inside a face, but duplicates vertices across faces and seams.
-  const count = positions.length / 3;
-  const boundary = new Set<number>();
-  const unmatched = new Map<string, [number, number]>();
-  const lines: number[] = [];
-  const normal = geometry.getAttribute("normal");
-  const crease = Math.cos(Math.PI / 6);
-  const dot = (a: number, b: number) => normal.getX(a) * normal.getX(b)
-    + normal.getY(a) * normal.getY(b) + normal.getZ(a) * normal.getZ(b);
-  const pointKey = (i: number) => Math.round(positions[i * 3] * 1e4) + ","
-    + Math.round(positions[i * 3 + 1] * 1e4) + "," + Math.round(positions[i * 3 + 2] * 1e4);
-  const line = (a: number, b: number) => lines.push(
-    positions[3*a], positions[3*a+1], positions[3*a+2], positions[3*b], positions[3*b+1], positions[3*b+2]);
-
-  for (const face of faces) {
-    boundary.clear();
-    for (let t = face.first; t <= face.last; t++) {
-      for (let j = 0; j < 3; j++) {
-        const a = indices[3*t+j], b = indices[3*t+(j+1)%3];
-        const key = a < b ? a * count + b : b * count + a;
-        if (!boundary.delete(key)) boundary.add(key);
-      }
-    }
-    for (const key of boundary) {
-      let a = Math.floor(key / count), b = key % count;
-      const p = pointKey(a), q = pointKey(b);
-      if (p === q) continue;
-      if (p > q) [a, b] = [b, a];
-      const id = p < q ? p + ":" + q : q + ":" + p;
-      const other = unmatched.get(id);
-      if (!other) {
-        unmatched.set(id, [a, b]);
-        continue;
-      }
-      unmatched.delete(id);
-      // Compare the surface normals at matching endpoints, not the slopes of skinny triangles.
-      if (dot(a, other[0]) <= crease || dot(b, other[1]) <= crease) line(a, b);
-    }
-  }
-  for (const [a, b] of unmatched.values()) line(a, b);
-  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
-}
-
-// Each signed axis combination defines one plane of a bevelled cube.
-function selectorFaces(rotation: THREE.Quaternion) {
-  const inverse = rotation.clone().invert();
-  const vertices: THREE.Vector3[] = [];
-  const directions: ViewDirection[] = [];
-  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
-    if (x || y || z) directions.push([x, y, z]);
-    if (x && y && z) {
-      const corner = new THREE.Vector3(x, y, z);
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-        if (i !== j) vertices.push(corner.clone().multiplyScalar(.57)
-          .setComponent(i, corner.getComponent(i)).setComponent(j, .82 * corner.getComponent(j)));
-      }
-    }
-  }
-  return directions.map(direction => {
-    const normal = new THREE.Vector3(...direction);
-    const depth = Math.max(...vertices.map(v => v.dot(normal)));
-    const facing = normal.clone().applyQuaternion(inverse).z;
-    const wing = normal.lengthSq() === 1 && facing <= .12 && facing > -.94;
-    const visible = wing || facing > .12;
-    const points = vertices.filter(v => Math.abs(v.dot(normal) - depth) < 1e-6)
-      .map(v => {
-        const p = v.clone();
-        if (wing) p.multiplyScalar(.75).addScaledVector(normal, .52);
-        p.applyQuaternion(inverse);
-        return p.multiplyScalar(1 / (1 - p.z * .12));
-      });
-    const center = points.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(points.length);
-    const angle = (v: THREE.Vector3) => Math.atan2(v.y - center.y, v.x - center.x);
-    points.sort((a, b) => angle(a) - angle(b));
-    return { direction, visible, wing, points: points.map(v => [v.x, -v.y].join(",")).join(" ") };
-  });
-}
-
-function viewRotation([x, y, z]: ViewDirection) {
-  const up = x === 0 && z === 0 ? new THREE.Vector3(0, 0, -y) : new THREE.Vector3(0, 1, 0);
-  return new THREE.Quaternion().setFromRotationMatrix(
-    new THREE.Matrix4().lookAt(new THREE.Vector3(x, y, z), new THREE.Vector3(), up));
-}
-
-export type PickedFace = {
-  mesh: number;
-  part: string;
-  /** B-rep face index, or the triangle index for plain mesh formats. */
-  face: number;
-  brep: boolean;
-  point: THREE.Vector3;
-  area: number;
-  surface?: StepSurface;
-  /** Set when every triangle of the face points the same way. */
-  normal: THREE.Vector3 | null;
-  size: THREE.Vector3;
-};
-
-const BASE = new THREE.Color("#9aa7b4");
-const PICK = new THREE.Color("#f0962b");
-const VIEW_DIRS: Record<ViewPreset, [number, number, number]> = {
-  iso: [1, 0.8, 1.2],
-  top: [0, 1, 0],
-  front: [0, 0, 1],
-  right: [1, 0, 0],
-};
-
-function disposeObject(node: THREE.Object3D) {
-  if (node instanceof THREE.Mesh || node instanceof THREE.LineSegments || node instanceof THREE.Line) {
-    node.geometry.dispose();
-    (Array.isArray(node.material) ? node.material : [node.material]).forEach(material => material.dispose());
-  }
-}
+export type { DisplayMode, PickedFace, SectionAxis, ViewDirection, ViewPreset };
 
 /** A three.js scene with trackball controls, face picking, measurement line and fit-to-view for one loaded model. */
 export class ModelViewer {
@@ -267,63 +165,20 @@ export class ModelViewer {
   }
 
   sketchFace(face: PickedFace) {
-    const mesh = this.meshes[face.mesh], range = mesh.faces[face.face];
-    if (!face.brep || !face.normal || !range) return;
-    const plane: Plane = { label: ("Mặt " + (face.face+1) + " · " + face.part).slice(0,160),
-      normal: face.normal.toArray(), origin: face.point.toArray() };
-    const {local} = frame(plane);
-    const edges = new Map<string,[Point,Point]>();
-    const at = (i:number) => local(new THREE.Vector3().fromArray(mesh.positions,i*3).toArray());
-    for (let i=range.first;i<=range.last;i++) for (let j=0;j<3;j++) {
-      const a=this.vertex(mesh,i*3+j), b=this.vertex(mesh,i*3+(j+1)%3);
-      const key=a<b ? a+":"+b : b+":"+a;
-      if (!edges.delete(key)) edges.set(key,[at(a),at(b)]);
-    }
-    return {plane,outline:Array.from(edges.values()).slice(0,2048)};
+    return buildSketchFace(this.meshes[face.mesh], face);
   }
 
-  showMissingRegions(regions:import("./mscad").MissingRegion[]) {
+  showMissingRegions(regions: MissingRegion[]) {
     // Bounds are in assembly coordinates. Keep them out of picking and model dimensions.
-    for(const edge of [true,false]){
-      const lines:number[]=[];
-      for(const region of regions){
-        if(region.edge!==edge)continue;
-        const corners=region.corners;
-        for(let k=0;k<4;k++)lines.push(...corners[k],...corners[(k+1)%4]);
-      }
-      if(!lines.length)continue;
-      const geometry=new THREE.BufferGeometry();
-      geometry.setAttribute("position",new THREE.Float32BufferAttribute(lines,3));
-      const outline=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({
-        color:edge?0xff2038:0xff9400,depthTest:false,depthWrite:false,
-      }));
-      outline.renderOrder=910;
-      this.group.add(outline);
-    }
+    for (const outline of buildMissingRegionOutlines(regions)) this.group.add(outline);
     this.invalidate();
   }
 
-  showSketches(sketches: Sketch[],color=0x1677ef) {
+  showSketches(sketches: Sketch[], color = 0x1677ef) {
     const sketchOnly = this.box.isEmpty();
-    for (const sketch of sketches) {
-      const {world} = frame(sketch.plane);
-      for (const construction of [false,true]) {
-        const coords:number[]=[];
-        for (const s of sketch.strokes.flatMap(instances)) {
-          if (s.construction !== construction) continue;
-          const points=pathPoints(s).map(world);
-          for (let i=1;i<points.length;i++) coords.push(...points[i-1],...points[i]);
-        }
-        if (!coords.length) continue;
-        const geometry=new THREE.BufferGeometry();
-        geometry.setAttribute("position",new THREE.Float32BufferAttribute(coords,3));
-        const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({
-          color:construction ? 0xda8112 : color,depthTest:false,depthWrite:false,
-        }));
-        lines.renderOrder=900;
-        this.group.add(lines);
-        if (sketchOnly) this.box.expandByObject(lines);
-      }
+    for (const lines of buildSketchLineSegments(sketches, color)) {
+      this.group.add(lines);
+      if (sketchOnly) this.box.expandByObject(lines);
     }
     if (sketchOnly && !this.box.isEmpty()) this.positionCamera("iso");
   }
@@ -384,42 +239,7 @@ export class ModelViewer {
       const i = this.meshes.length;
       this.meshes.push(file ? { ...mesh, name: file + " / " + mesh.name } : mesh);
       this.triangles += (mesh.indices?.length ?? mesh.positions.length / 3) / 3;
-      const color = mesh.color ? new THREE.Color(...mesh.color) : BASE;
-      // OCCT allocates a separate vertex range per face, even along shared edges.
-      const faceAlpha = mesh.faces.some(face => face.opacity != null);
-      const stride = faceAlpha ? 4 : 3;
-      const vertexColors = faceAlpha || mesh.faces.some(face => face.color != null);
-      let geometry = vertexColors ? undefined : this.shared.get(mesh.positions);
-      if (!geometry || geometry.index?.array !== (mesh.indices ?? undefined) ||
-          (mesh.normals && geometry.getAttribute("normal").array !== mesh.normals)) {
-        geometry = new THREE.BufferGeometry();
-        geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
-        if (mesh.indices) geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-        if (mesh.normals) geometry.setAttribute("normal", new THREE.BufferAttribute(mesh.normals, 3));
-        else geometry.computeVertexNormals();
-        if (!vertexColors) this.shared.set(mesh.positions, geometry);
-      }
-      if (vertexColors) {
-        const colors = new Float32Array(mesh.positions.length / 3 * stride);
-        for (let k = 0; k < colors.length; k += stride) {
-          color.toArray(colors, k);
-          if (faceAlpha) colors[k + 3] = mesh.opacity ?? 1;
-        }
-        for (const face of mesh.faces) {
-          if (!face.color && face.opacity == null) continue;
-          for (let k = face.first * 3; k < (face.last + 1) * 3; k++) {
-            const offset = stride * this.vertex(mesh, k);
-            if (face.color) colors.set(face.color, offset);
-            if (face.opacity != null) colors[offset + 3] = face.opacity;
-          }
-        }
-        geometry.setAttribute("color", new THREE.BufferAttribute(colors, stride));
-      }
-      const transparent = (mesh.opacity ?? 1) < 1 || mesh.faces.some(f => (f.opacity ?? 1) < 1);
-      const object = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-        transparent, opacity: faceAlpha ? 1 : mesh.opacity ?? 1, depthWrite: !transparent,
-        color: vertexColors ? 0xffffff : color, vertexColors, metalness: 0.1, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-      }));
+      const object = buildMeshObject(mesh, this.shared);
       object.userData.index = i;
       this.stylePart(object);
       this.objects.push(object);
@@ -451,7 +271,7 @@ export class ModelViewer {
     }
     this.edges = this.objects.map((_, i) => this.edges[i]).filter(keep);
     this.meshes = this.meshes.filter(keep);
-    this.triangles = this.meshes.reduce((n,m)=>n+(m.indices?.length??m.positions.length/3)/3,0);
+    this.triangles = this.meshes.reduce((n, m) => n + (m.indices?.length ?? m.positions.length / 3) / 3, 0);
     this.objects = this.objects.filter(keep);
     this.box.makeEmpty();
     this.objects.forEach((object, i) => {
@@ -668,10 +488,12 @@ export class ModelViewer {
     const mesh = this.meshes[index];
     const brepIndex = mesh.faces.findIndex(face => hit.faceIndex! >= face.first && hit.faceIndex! <= face.last);
     const range = brepIndex >= 0 ? mesh.faces[brepIndex] : { first: hit.faceIndex, last: hit.faceIndex };
-    const measured = this.measure(mesh, range.first, range.last);
+    const measured = measureFaceTriangles(mesh, range.first, range.last);
     const surface = mesh.faces[brepIndex]?.surface;
-    return { ...measured, surface, area: surface?.area ?? measured.area, mesh: index, part: mesh.name,
-      face: brepIndex >= 0 ? brepIndex : hit.faceIndex, brep: brepIndex >= 0, point: hit.point.clone() };
+    return {
+      ...measured, surface, area: surface?.area ?? measured.area, mesh: index, part: mesh.name,
+      face: brepIndex >= 0 ? brepIndex : hit.faceIndex, brep: brepIndex >= 0, point: hit.point.clone(),
+    };
   }
 
   /** Draws the given faces on top of the model in the highlight color. */
@@ -680,19 +502,7 @@ export class ModelViewer {
     this.highlights.clear();
     this.invalidate();
     for (const face of faces) {
-      const mesh = this.meshes[face.mesh];
-      const range = face.brep ? mesh.faces[face.face] : { first: face.face, last: face.face };
-      const positions: number[] = [];
-      for (let t = range.first; t <= range.last; t++) for (let k = 0; k < 3; k++) {
-        const v = this.vertex(mesh, t * 3 + k);
-        positions.push(mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]);
-      }
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-      this.highlights.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-        color: PICK, transparent: true, opacity: 0.72, side: THREE.DoubleSide,
-        depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-      })));
+      this.highlights.add(buildHighlightMesh(this.meshes[face.mesh], face));
     }
   }
 
@@ -745,27 +555,6 @@ export class ModelViewer {
     this.objects.length = this.meshes.length = this.edges.length = 0;
     this.renderer.dispose();
     this.renderer.domElement.remove();
-  }
-
-  private vertex(mesh: ModelMesh, corner: number) { return mesh.indices ? mesh.indices[corner] : corner; }
-
-  private measure(mesh: ModelMesh, first: number, last: number) {
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), cross = new THREE.Vector3();
-    const box = new THREE.Box3();
-    let area = 0, normal: THREE.Vector3 | null = null, planar = true;
-    const at = (target: THREE.Vector3, corner: number) => target.fromArray(mesh.positions, this.vertex(mesh, corner) * 3);
-    for (let t = first; t <= last; t++) {
-      at(a, t * 3); at(b, t * 3 + 1); at(c, t * 3 + 2);
-      box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
-      cross.subVectors(b, a).cross(c.clone().sub(a));
-      const twice = cross.length();
-      area += twice / 2;
-      if (twice < 1e-12) continue;
-      cross.divideScalar(twice);
-      if (!normal) normal = cross.clone();
-      else if (normal.dot(cross) < 0.9999) planar = false;
-    }
-    return { area, normal: planar ? normal : null, size: box.getSize(new THREE.Vector3()) };
   }
 
   private fitCanvas() {

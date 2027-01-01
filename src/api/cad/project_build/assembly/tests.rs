@@ -1,4 +1,25 @@
 use super::*;
+
+#[tokio::test]
+async fn stage5b_host_contact_and_overlap() {
+    let block = |id: &str, x: i32| json!({"id":id,"name":id,"xyz":[x,0,0],"yaw":0,
+        "shape":{"kind":"box","length":10,"width":10,"height":10}});
+    let mut input: Input = serde_json::from_value(json!({
+        "parts":[block("body",0),block("bridge",10),block("tip",20)]
+    })).unwrap();
+    input.parts[2]["fits"] = json!([{"kind":"embed","host":"body"}]);
+    let report = check(&input, false).await.unwrap();
+    assert_eq!(report["issues"][0]["partId"], "tip");
+    assert_eq!(report["issues"][0]["fitErrors"][0]["gapMm"], 10.);
+    input.parts[2]["fits"][0]["host"] = json!("bridge");
+    input.parts[2]["xyz"][0] = json!(19);
+    assert_eq!(check(&input, false).await.unwrap()["issues"], json!([]));
+    input.parts[2]["fits"][0]["kind"] = json!("contact");
+    let report = check(&input, false).await.unwrap();
+    assert_eq!(report["issues"][0]["code"], "SOLID_OVERLAP");
+    let volume = report["issues"][0]["targets"][0]["volumeMm3"].as_f64().unwrap();
+    assert!((volume - 100.).abs() < 1e-6);
+}
 fn part(id: &str, name: &str, x: f64, z: f64) -> Value {
     json!({"id":id,"name":name,"xyz":[x,20,z],"yaw":0,
         "shape":{"kind":"cylinder","radius":5,"height":10}})
@@ -486,7 +507,13 @@ async fn inclined_receiver_uses_cut_coordinates() {
     vented["sketches"].as_array_mut().unwrap().push(sketch("vent",5.,"circle",0.,1.));
     vented["parts"][1]["features"].as_array_mut().unwrap().push(
         json!({"kind":"cut","value":8,"sketch":"vent"}));
+    let mut recessed = vented.clone();
+    recessed["parts"][1]["features"][1]["value"] = json!(4);
+    assert_eq!(verify(recessed).await, json!([]));
     let report=verify(vented.clone()).await;
+    assert_eq!(report[0]["fit"]["feature"], 2);
+    assert_eq!(report[0]["fit"]["host"], "base");
+    assert_eq!(report[0]["fit"]["reason"], "COVERAGE");
     let missing=report[0]["fit"]["missingAreaMm2"].as_f64().unwrap();
     assert!((missing-std::f64::consts::PI).abs()<1e-5,"{report}");
     vented["parts"][1]["fits"][0]["ventCuts"]=json!([2]);

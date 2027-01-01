@@ -246,6 +246,10 @@ label.addonSearch { position: relative; display: block; align-self: flex-end; wi
 
 .priceRow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 5.5rem); gap: var(--space-2); align-items: center; }
 .priceRow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-14); }
+@media (max-width: 540px) {
+  .priceRow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .priceRow > span { grid-column: 1 / -1; }
+}
 .sectionHeading { margin: var(--space-2) 0 0; font-size: var(--font-13); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .form label.switchCardRow, .switchCardRow { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; padding: 10px var(--space-3); color: var(--text); font-size: var(--font-14); cursor: pointer; }
 .switchCardRow + .switchCardRow, .switchCardRow + .sliderCardRow, .sliderCardRow + .switchCardRow { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }

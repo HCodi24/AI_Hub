@@ -147,6 +147,31 @@ static uint8_t measureFit(const FitCut& cut,const TopoDS_Shape& host,const TopoD
                     }
                 }
             }
+            // A hollow cover can seal the rim without filling the centre of
+            // this slice. Only discount pockets isolated from the exterior.
+            const double missingVolume=volume(missing);
+            if(missingVolume>expected*1e-5 && missingVolume<expected*(1-1e-5) && enclosed(missing)){
+                const double z=rim+side*(seat+1e-5);
+                const auto low=part.CornerMin(),high=part.CornerMax();
+                const double outer=side>0?b+1:a-1;
+                if(side*(outer-z)>thickness){
+                    auto space=BRepPrimAPI_MakeBox(
+                        gp_Pnt(low.X()-1,low.Y()-1,std::min(z,outer)),
+                        gp_Pnt(high.X()+1,high.Y()+1,std::max(z,outer))).Shape();
+                    BRepAlgoAPI_Cut air(space,insert);
+                    if(!air.IsDone() || air.HasErrors()) return 0;
+                    for(TopExp_Explorer it(air.Shape(),TopAbs_SOLID);it.More();it.Next()){
+                        const auto& pocket=it.Current();
+                        auto ext=box(pocket);
+                        if(ext.CornerMin().X()<low.X()-0.5 || ext.CornerMax().X()>high.X()+0.5 ||
+                           ext.CornerMin().Y()<low.Y()-0.5 || ext.CornerMax().Y()>high.Y()+0.5 ||
+                           (side>0?ext.CornerMax().Z()>b+0.5:ext.CornerMin().Z()<a-0.5)) continue;
+                        BRepAlgoAPI_Cut remaining(missing,pocket);
+                        if(!remaining.IsDone() || remaining.HasErrors()) return 0;
+                        missing=remaining.Shape();
+                    }
+                }
+            }
             GProp_GProps props;
             BRepGProp::VolumeProperties(missing,props);
             const double uncovered=std::abs(props.Mass()),covered=expected-uncovered;

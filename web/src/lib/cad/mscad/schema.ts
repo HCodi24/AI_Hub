@@ -45,7 +45,7 @@ export const partSchema = z.object({
   fits:z.array(z.object({
     ventCuts:z.array(z.number().int().min(1).max(32)).min(1).max(32).optional(),
     slideAxis:z.enum(["X","Y","Z"]).optional(),travel:z.number().refine(n=>Math.abs(n)>=0.001 && Math.abs(n)<=1000).optional(),
-    host:z.string().uuid(),kind:z.enum(["contact","opening","through","clearance","slot","latch","hinge"]),
+    host:z.string().uuid(),kind:z.enum(["contact","opening","through","clearance","slot","latch","hinge","embed"]),
     feature:z.number().int().min(1).max(32).optional(),sketch:z.string().uuid().optional(),
     depth:mm.optional(),clearance:z.number().min(0).max(1e6).optional(),angle:axis.optional()
   }).strict().refine(f=>f.travel===undefined && f.slideAxis===undefined ||

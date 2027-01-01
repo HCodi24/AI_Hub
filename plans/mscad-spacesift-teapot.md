@@ -14,6 +14,47 @@ Mốc ban đầu trong `target/test-reports/cad-3way/` — `result-mscad-spacesi
 | 4 | Đối chiếu 4 góc và sửa sai lệch | Kết xuất cùng góc nhìn, so đường bao từng ảnh, đánh dấu phần thiếu và chạy lại vòng sửa. Ghi điểm trước và sau, giữ kết quả tốt hơn mà vẫn đúng kích thước. | done | teapot_four_views đạt 80,46% → 88,61% IoU trung bình, loại bản thiếu quai khi đảo chiều. Thân Ø140 mm. Vòng sửa dùng phản hồi AI mô phỏng. |
 | 5 | Kiểm thử hồi quy | Dựng mới từ ảnh với SpaceSift bật và tắt, cùng mô hình AI, đề bài và giới hạn lượt sửa. Bản tích hợp phải có đủ 4 khối hợp lệ, thân Ø140 mm, lưu và mở lại được. Báo cáo IoU, sai lệch từng góc và kiểm tra bình hoa, chai, ly không suy giảm so với mốc trước sửa. | partial | Hai cặp AI thật. Phát lại sau sửa BE đạt 4/4, Ø140, lưu và mở lại được. Thiếu mốc trước sửa của ba mẫu khác, chưa xác nhận dữ liệu SpaceSift đến AI và lượt tự lưu trực tiếp trên BE mới. |
 
+## Các đợt bổ sung để hoàn tất đợt 5
+
+Xử lý tại BE theo thứ tự 5A → 5B → 5C → 5D. Trước khi sửa, lưu lệnh lỗi gốc và đo mốc bình hoa, chai, ly trên cùng phiên bản. Ghi rõ phiên bản và dữ liệu đầu vào. Nếu thiếu mốc lịch sử, ghi riêng mốc mới.
+
+| Đợt | Công việc | Tiêu chí hoàn thành | Trạng thái | Bằng chứng |
+|---|---|---|---|---|
+| 5A | Chuẩn hóa lệnh AI | Phát lại Bézier có điểm cuối lặp, thiếu to và trường hợp mơ hồ. Chỉ phục hồi khi xác định duy nhất điểm cuối. Kiểm tra integral, uncertain, sequence và báo đúng đường dẫn từng trường thiếu hoặc sai kiểu. Giữ nguyên lệnh hợp lệ và dữ liệu gốc. | done | packed_bezier_endpoint, repeated_bezier_endpoint, construction_list_paths và replay_stage5a_commands đạt. Hai lệnh gốc biên dịch thành 4 và 2 chi tiết. Xem nhật ký 5A bên dưới. |
+| 5B | Kiểm tra hình học và lắp ghép | Trong cùng lượt, báo mọi lỗi kiểm tra được kèm chi tiết, nét hoặc bước và số đo. Phát hiện quai, vòi chồng thân và nắp không che kín miệng. Phân biệt gắn liền với tháo rời theo ý đồ thiết kế. Không tự gộp khi chưa rõ. Kiểm tra cả mẫu lắp đúng. | done | OCCT và đối chứng ở mục 5B. Cargo 1.94.1, cargo test --locked --features native-step --bin ai-hub api::cad:: -- --test-threads=1 đạt 89, lỗi 0, bỏ qua 12 (target/test-reports/5b-all.log). Bài phát lại đã chạy riêng và đạt. |
+| 5C | Gọi AI sửa khi BE từ chối | Kiểm tra cả lỗi biên dịch trước khi có khối và lỗi sau dựng. Khi cần, gửi lệnh gốc, ảnh và các lỗi cho AI sửa tối đa một lượt. Dựng và kiểm tra lại, bảo toàn phần đúng và kích thước khóa. Không gọi khi đã đạt. Nếu trả null hoặc vẫn lỗi, giữ bản tốt nhất và báo phần còn thiếu. | done | 01/01/2027. BE giới hạn constructionRepair theo trường lỗi. Web dùng chung một lượt trước và sau dựng, duyệt ảnh đợt 4 riêng. reply-preview kiểm tra null, còn lỗi, sai kích thước và giữ nháp. Hai ca AI thật và đối chứng đạt ở 5C.3. |
+| 5C.1 | Dựng curvedrod sau Revolve và Cut | Phát lại lệnh gốc, kiểm tra giao và liền khối quai, vòi, đường nước và nắp rời. Báo nguyên nhân nếu không ghép được. | done | 01/01/2027. Lệnh phiên 65473eca-ba86-41d1-8aa5-9ea0f241d178 trong target/test-reports/5c1.json. Trước sửa INVALID_OPERATION bước 3 (5c1-red.log). Sau sửa OCCT dựng thân liền quai và vòi cùng nắp rời, mỗi phần một khối, tổng 226,25 × 140 × 150 mm. Kiểm tra lắp không báo lỗi. Năm đoạn trụ Ø2 mm nối từ lòng ra ngoài vòi đều không gặp vật liệu. Ba bài phát lại 5A–5C.1 đạt (5c1-replay.log). CAD mặc định 90 đạt, 13 bỏ qua, gồm kiểm tra thể tích sau ghép và DISCONNECTED_ROD khi rời (5c1-cad.log). Web 36 đạt, 10 bỏ qua, TypeScript đạt. Bài riêng replay_revolve_teapot thiếu doc trong tệp cũ, lệnh thử bản lan1 bị từ chối. Chưa thử giao diện sau build. |
+| 5C.2 | Lỗi JSON khi sửa | Truy nhật ký, phân biệt phản hồi rỗng, ngắt, sai định dạng và lỗi kết nối. Giữ nháp. | done | Phiên 65473eca-ba86-41d1-8aa5-9ea0f241d178 chỉ lưu hai tin gốc. Tái hiện lỗi dòng 1 cột 1 trước khi gọi AI do chữ Original command đứng sau dấu mốc JSON. Web gói originalCommand và chẩn đoán vào một đối tượng cho cả hai nhánh. Rust báo rõ lỗi đầu vào. Kiểm thử repair_prompt_rejects_text_in_project_data_before_provider_call và nhóm skills đạt 9/9 khi đặt TEMP và TMP trong dự án. Web test-ai-cad, test-cad-program, test-cad-exports và reply-preview đạt 83, bỏ qua 13. Bốn ca mô phỏng giữ nguyên nháp, TypeScript đạt. Lệnh thử riêng với tệp ấm gốc bị từ chối trước khi chạy. Nghiệm thu AI thật ở 5C.3. |
+| 5C.3 | Nghiệm thu tự phục hồi | Kiểm tra AI thật tối đa một lượt, token, thời gian, giữ phần đúng, xuất STEP và MSCAD khi đạt. | done | 01/01/2027. Hai ca gọi AI một lần mỗi ca, đối chứng không gọi. Giữ thân và tham số. STEP và MSCAD của cả hai bản mở lại đủ hai chi tiết. Xem nhật ký 5C.3. |
+| 5D | Nghiệm thu trên ứng dụng | Chạy mới cùng ảnh và điều kiện với SpaceSift bật và tắt, xác nhận dữ liệu tới AI. Kiểm tra tự lưu, mở lại, hiển thị và đo kích thước. Mẫu chuẩn Ø140 đạt 4/4 khối. Kiểm tra riêng mẫu thân liền quai và vòi với nắp rời theo hai khối. Báo IoU bốn góc và thể tích, đối chiếu bình hoa, chai, ly với mốc trước sửa theo tiêu chí đợt 5. | todo | Cần nhật ký, tệp mở lại, ảnh và bảng đo trước/sau. |
+
+## Đợt 5C.3 — 01/01/2027
+
+Chạy bộ thử Node 24.15.0 qua API cục bộ cổng 7878 và thư viện Web. Dùng bản sao 5c1.json, tạo lỗi có chủ đích, gpt-6.3-astra low, gửi trực tiếp bốn ảnh gốc. Nhật ký Codex mỗi phiên có bốn input_image. Thời gian từ POST /api/chat đến hết luồng, không tính tải ảnh hoặc dựng hình. Các tệp bên dưới nằm trong target/test-reports.
+
+| Ca | Lượt sửa | Token vào (cache) / ra | Giây | Kết quả |
+|---|---:|---:|---:|---|
+| QA-5C3-compile-525412ee | 1 | 28.571 (0) / 531 | 33,052 | Bổ sung integral, uncertain và sequence rồi biên dịch lại, 2/2. |
+| QA-5C3-build-79a552b3 | 1 | 29.520 (11.904) / 304 | 15,329 | Khép biên dạng nắp bị bỏ close, từ 1/2 lên 2/2. Thân giữ nguyên dữ liệu, kích thước và thể tích. |
+| QA-5C3-control-d913d7de | 0 | 0 / 0 | — | Lệnh nguyên vẹn đạt 2/2. |
+
+- qa5c3.mjs ghi .json gồm quyết định giới hạn, prompt, phản hồi và token. Giữ R=40, Gap=0,5, Lip=6, Seat=112. Kích thước đo 226,25 × 140 × 150 mm. Một lần thử tải ảnh sai định dạng trả 400 trước khi gọi AI, sau sửa cả tám ảnh tải thành công.
+- STEP đọc lại ban đầu mất núm từ Z=128,6893. Ca tối giản revolved_arc_at_pole_survives_step_import thất bại trước sửa (5c3-red.log). Đổi cung chạm trục Revolve sang spline hữu tỉ chính xác. Phát lại hai doc bằng Rust mới, ghi .frames và chạy qa5c3-export.mjs qua bộ xuất và đọc STEP của ứng dụng. Cả hai .verified.json xác nhận lưới đủ hai phần, cao 150 mm, sai số biên dưới 0,2 mm. Mở .mscad và dựng lại đạt sai số biên dưới 0,001 mm và thể tích dưới 0,01 mm³.
+- Cargo 1.94.1 native-step đạt 91 bài CAD, 14 bỏ qua (5c3-cad.log). Hai ca kiểm tra xuất đạt (5c3-export.log). Không khởi động lại ứng dụng đang chạy. Kiểm tra giao diện, tự lưu và so sánh SpaceSift thuộc 5D.
+
+## Đợt 5B — 01/01/2027
+
+- Phát lại bản gốc target/test-reports/cad-3way/reply-mscad2.txt qua bộ biên dịch và API kiểm tra lắp ghép. OCCT đo quai giao thân 1475,9068 mm³ và vòi giao thân 1470,1321 mm³. Cùng lượt, vòi còn có lỗi COVERAGE ở bước khoét 3, thiếu 314,1593 mm² theo quan hệ opening đã khai báo. Không tự đổi quai hoặc vòi thành embed.
+- Sửa kết luận ban đầu về nắp. Lát cắt tại vành chỉ có 16,73% vật liệu vì nắp có vòm rỗng. BE kiểm tra phần không gian bên dưới có thông ra ngoài hay không. Khoang kín không bị tính là lỗ xuyên. Đây là kiểm tra hình học, không chứng nhận độ kín nước.
+- Đối chứng OCCT gồm nắp khoét lõm, lỗ xuyên bán kính 1 mm (báo thiếu π mm² ở bước 2), hở mép và lỗ thông gió. Mối embed phải tiếp xúc trực tiếp với đúng chi tiết đỡ. Mẫu cách chi tiết đỡ 10 mm bị phát hiện dù vẫn chạm khối trung gian. Cùng phần giao 100 mm³ được chấp nhận với embed và báo lỗi với contact.
+- Nhật ký cục bộ target/test-reports/5b-red.log và 5b-green.log. Bốn bài trọng tâm đạt, gồm replay_stage5b_assembly. Web chỉ nhận và hiển thị số đo của BE. TypeScript đạt, Node 24.15.0 chạy web/scripts/test-assembly.mjs đạt 3/3 và thử phản hồi giả có cả thể tích giao lẫn diện tích thiếu.
+
+## Đợt 5A — 01/01/2027
+
+- Mốc mới trước sửa trên cùng BE cổng 7878, target/dev-run/ai-hub.exe SHA-256 8F8787D516D9CD2E3BB6D0D5CB7600BA9434270FA0FBAD0467D531AB54045AAE. Mở và dựng lại ba tệp trong target/test-reports/cad-3way/stage5. Vase.mscad Ø92 × 150 mm, 106045,5072 mm³. Bottle.mscad Ø70 × 190 mm, 114561,3177 mm³. Cup.mscad Ø86 × 95 mm, 79549,3148 mm³. Khớp shapes.json, không thay thế mốc lịch sử trước đợt 5.
+- Cargo 1.94.1, ai-hub 0.1.51, mã nền 78d6092 có thay đổi cục bộ. Hai ca mới thất bại trước sửa (target/test-reports/5a-red.log). Sau sửa, cargo test --locked --features native-step --bin ai-hub api::cad:: -- --test-threads=1 đạt 88, lỗi 0, bỏ qua 11 (5a-tests.log).
+- Chạy riêng replay_stage5a_commands với --ignored --nocapture (5a-replay.log). Đầu vào giữ nguyên trong target/test-reports gồm cad-3way/reply-mscad2.txt (nap, nét 8) và teapot160-command.json (body, nét 3). So khớp toàn bộ nét với khai báo chuẩn, kiểm tra lệnh gốc không đổi. Đây là kiểm tra biên dịch, chưa xác nhận lắp ghép hay giao diện. Không tự suy diễn danh sách cấu tạo.
+
 ## Đợt 5 — 01/01/2027
 
 Thư mục thử riêng `target/test-reports/cad-3way/stage5/`. Mỗi cặp dùng cùng bốn PNG gốc, gpt-6.3-astra low, yêu cầu giống nhau trong cặp, tối đa ba lượt sửa. STEP chuẩn chỉ dùng khi chấm. Không dùng kết quả phát lại thay cho tỷ lệ thành công trực tiếp.

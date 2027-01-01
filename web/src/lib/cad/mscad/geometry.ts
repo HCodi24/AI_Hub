@@ -10,6 +10,7 @@ export const failureReasons = {
   INVALID_STROKE: "Thông số nét vẽ không hợp lệ.",
   INVALID_CONSTRAINTS: "Sketch chưa thỏa mãn các ràng buộc.",
   INVALID_OPERATION: "Kiểm tra loại và thứ tự thao tác dựng hình.",
+  DISCONNECTED_ROD: "Sau khi ghép thanh cong vẫn còn nhiều khối. Kiểm tra vị trí và bán kính tại chỗ nối với thân.",
   INVALID_VALUE: "Thông số dựng hình nằm ngoài phạm vi cho phép.",
   INVALID_RADIUS: "Kích thước bo hoặc vát phải từ 0,001 đến 1.000.000 mm.",
   INVALID_EDGE_SELECTION: "Tổ hợp mặt chọn cạnh bo hoặc vát không hợp lệ.",

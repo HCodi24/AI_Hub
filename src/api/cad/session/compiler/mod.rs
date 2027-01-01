@@ -149,7 +149,30 @@ pub(super) fn compile_with_repairs(
             Err(e) => e,
         };
         let Some(issue) = err.downcast_ref::<construction::OutlineIssue>() else {
-            return Err(err);
+            let message = err.to_string();
+            if cmd["op"] != "program" || !message.starts_with("$.construction.") {
+                return Err(err);
+            }
+            let keys: Vec<_> = ["separate", "integral", "uncertain", "sequence"]
+                .into_iter()
+                .filter(|k| construction::labels(&cmd["construction"], k).is_err())
+                .collect();
+            if keys.is_empty() || !cmd["construction"].is_object() {
+                return Err(err);
+            }
+            let Some(patch) = patches.get(pass) else {
+                let feedback = format!("Return only {{\"op\":\"constructionRepair\",\"lists\":{{...}}}} or null. Supply exactly {keys:?} as arrays of nonempty strings. sequence must contain at least one build step. Preserve all parts and dimensions. Errors: {message}");
+                return Ok(json!({"error":message,"outlineRepair":{"feedback":feedback,
+                    "diagnostic":{"partId":Uuid::nil(),"step":1,"code":"CONSTRUCTION_LISTS"}}}));
+            };
+            fields(patch, "op lists", "$.constructionRepair")?;
+            ensure!(patch["op"] == "constructionRepair", "Expected constructionRepair");
+            fields(&patch["lists"], &keys.join(" "), "$.lists")?;
+            for key in keys {
+                construction::labels(&patch["lists"], key)?;
+                cmd["construction"][key] = patch["lists"][key].clone();
+            }
+            continue;
         };
         let edge = &issue.evidence["required"];
         let profile = issue.profile.filter(|&i| {

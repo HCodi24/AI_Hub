@@ -25,7 +25,12 @@
 
 [data-style="glass"] [data-glass="sidebar-content"] {
   margin-top: 0;
-  width: calc(var(--sidebar-width, 320px) - 64px - var(--space-1));
+}
+
+@media (min-width: 768px) {
+  [data-style="glass"] [data-glass="sidebar-content"] {
+    width: calc(min(var(--sidebar-width, 320px), 33.333333vw) - 64px - var(--space-1));
+  }
 }
 
 [data-style="glass"] [data-glass="sidebar"]::after {

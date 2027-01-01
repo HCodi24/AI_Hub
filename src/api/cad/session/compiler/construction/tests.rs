@@ -2,6 +2,95 @@ use super::profiles::check_edge;
 use super::*;
 
 #[cfg(feature = "native-step")]
+#[tokio::test]
+#[ignore = "requires the local four-part CAD reply"]
+async fn replay_stage5b_assembly() {
+    let raw = std::fs::read_to_string("target/test-reports/cad-3way/reply-mscad2.txt").unwrap();
+    let cmd: V = serde_json::from_str(&raw[raw.find('{').unwrap()..=raw.rfind('}').unwrap()]).unwrap();
+    let doc = compile(&json!({"name":"QA","parts":[]}), &cmd, None).unwrap()["doc"].clone();
+    let input = serde_json::from_value(doc.clone()).unwrap();
+    let axum::Json(report) = crate::api::cad::project_build::inspect(axum::Json(input)).await.unwrap();
+    let issues = list(&report["issues"]).unwrap();
+    for issue in issues {
+        let part = list(&doc["parts"]).unwrap().iter().find(|p| p["id"] == issue["partId"]).unwrap();
+        println!("{} {} fits={} targets={}", part["name"], issue["code"], issue["fitErrors"], issue["targets"]);
+    }
+    for i in [2, 3] {
+        let hit = issues.iter().find(|v| v["partId"] == doc["parts"][i]["id"]).unwrap();
+        assert_eq!(hit["code"], "SOLID_OVERLAP");
+        assert!(list(&hit["targets"]).unwrap().iter().any(|t| t["id"] == doc["parts"][0]["id"]
+            && t["volumeMm3"].as_f64().unwrap_or_default() > 0.));
+    }
+    // The lid has a closed dome above a hollow underside, not a through hole.
+    assert!(!issues.iter().any(|v| v["partId"] == doc["parts"][1]["id"]), "{report}");
+    let spout = issues.iter().find(|v| v["partId"] == doc["parts"][3]["id"]).unwrap();
+    assert!(list(&spout["fitErrors"]).unwrap().iter().any(|f| f["reason"] == "COVERAGE"
+        && f["feature"] == 3 && f["missingAreaMm2"].as_f64().unwrap_or_default() > 0.));
+}
+
+#[test]
+#[ignore = "requires the local raw CAD replies for stage 5A"]
+fn replay_stage5a_commands() {
+    for (file, key, index) in [
+        ("cad-3way/reply-mscad2.txt", "nap", 7),
+        ("teapot160-command.json", "body", 2),
+    ] {
+        let raw = std::fs::read_to_string(format!("target/test-reports/{file}")).unwrap();
+        let cmd: V = serde_json::from_str(&raw[raw.find('{').unwrap()..=raw.rfind('}').unwrap()]).unwrap();
+        let original = cmd.clone();
+        let sketch = list(&cmd["sketches"]).unwrap().iter().find(|s| s["key"] == key).unwrap();
+        let mut strokes = list(&sketch["strokes"]).unwrap().to_vec();
+        let mut standard = strokes.clone();
+        let point = standard[index]["controls"].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(standard[index]["controls"].as_array().unwrap().len(), 2);
+        standard[index]["to"] = point;
+        for input in [&mut strokes, &mut standard] {
+            compact::expand(input, &Default::default(), false).unwrap();
+        }
+        assert_eq!(strokes, standard);
+        let result = compile(&json!({"name":"QA","parts":[]}), &cmd, None);
+        println!("{file}: {:?}", result.map(|p| p["doc"]["parts"].as_array().unwrap().len()));
+        assert_eq!(cmd, original);
+    }
+}
+
+#[test]
+fn construction_list_paths() {
+    let mut cmd = json!({"op":"program","construction":{"body":"Pot","separate":[],"fits":[]},
+        "parts":[{"name":"Pot","shape":{"kind":"box","length":20,"width":20,"height":40}}]});
+    let empty = json!({"name":"QA","parts":[]});
+    for invalid in [false, true] {
+        if invalid {
+            cmd["construction"]["integral"] = json!(null);
+            cmd["construction"]["uncertain"] = json!("unknown");
+            cmd["construction"]["sequence"] = json!([42]);
+        }
+        let original = cmd.clone();
+        let run = |p: &[V]| compile_with_repairs(&empty, cmd.clone(), None, p);
+        let failure = run(&[]).unwrap();
+        assert_eq!(failure["outlineRepair"]["diagnostic"]["code"], "CONSTRUCTION_LISTS");
+        let mut patch = json!({"op":"constructionRepair","lists":{"integral":[],"uncertain":[],"sequence":["Build"]}});
+        assert!(run(&[patch.clone()]).unwrap()["doc"].is_object());
+        patch["lists"]["body"] = json!("Other");
+        assert!(run(&[patch]).is_err());
+        assert!(run(&[V::Null]).is_err());
+        let err = compile(&empty, &cmd, None).unwrap_err().to_string();
+        for key in ["integral","uncertain","sequence"] {
+            assert!(err.contains(&format!("$.construction.{key}")), "{err}");
+        }
+        assert_eq!(cmd, original);
+    }
+    cmd["construction"]["integral"] = json!([]);
+    cmd["construction"]["uncertain"] = json!([]);
+    cmd["construction"]["sequence"] = json!([]);
+    assert!(compile(&empty, &cmd, None).unwrap_err().to_string().contains("$.construction.sequence"));
+    cmd["construction"]["sequence"] = json!(["Build"]);
+    let original = cmd.clone();
+    compile(&empty, &cmd, None).unwrap();
+    assert_eq!(cmd, original);
+}
+
+#[cfg(feature = "native-step")]
 async fn build_body(doc: &V) -> V {
     use axum::{body::to_bytes, Json};
     let mut input = doc.clone();
@@ -432,4 +521,34 @@ async fn profile_mismatch_reports_shape_step_and_recovers_after_cut_depth_fix() 
     assert!(fixed.get("profileErrorStep").is_none(), "{fixed}");
     assert_eq!(fixed["profileWarnings"], json!([]));
     assert!(crate::api::cad::project_build::verify(&json!({"doc": doc})).await.is_ok());
+}
+
+#[tokio::test]
+async fn integral_rod_stays_its_own_part() {
+    let empty = json!({"name":"QA","parts":[]});
+    let mut cmd = json!({"op":"program",
+        "construction":{"body":"Pot","integral":["Handle"],"separate":[],"fits":[],
+            "uncertain":[],"sequence":["Build"]},
+        "parts":[{"name":"Pot","shape":{"kind":"box","length":20,"width":20,"height":40}},
+            {"name":"Handle","features":[{"kind":"curvedrod",
+                "points":[[18,10,10,3],[35,10,20,3],[18,10,30,3]]}]}]});
+    let doc = compile(&empty, &cmd, None).unwrap()["doc"].clone();
+    assert_eq!(doc["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["parts"][1]["fits"], json!([{"kind":"embed","host":doc["parts"][0]["id"]}]));
+    #[cfg(feature = "native-step")]
+    {
+        use crate::api::cad::project_build::verify;
+        // The handle sinks into the pot and that is fine, but only because it is integral.
+        assert!(verify(&json!({"doc": doc})).await.is_ok());
+        let mut bare = doc.clone();
+        bare["parts"][1].as_object_mut().unwrap().remove("fits");
+        assert!(verify(&json!({"doc": bare})).await.is_err());
+        let mut floating = doc.clone();
+        floating["parts"][1]["xyz"] = json!([50, 0, 0]);
+        assert!(verify(&json!({"doc": floating})).await.is_err());
+    }
+    cmd["construction"]["integral"] = json!(["Pot"]);
+    assert!(compile(&empty, &cmd, None).is_err());
+    cmd["construction"]["integral"] = json!([]);
+    assert!(compile(&empty, &cmd, None).is_err());
 }

@@ -6,6 +6,7 @@ const missingRegion=z.object({edge:z.boolean(),corners:z.tuple([vector,vector,ve
 export type MissingRegion=z.infer<typeof missingRegion>;
 
 const fitError=z.object({
+  host:z.string().uuid().optional(),feature:z.number().int().positive().optional(),
   missingRegions:z.array(missingRegion).max(32).optional(),missingRegionCount:z.number().int().nonnegative().optional(),
   missingAreaMm2:z.number().nonnegative().optional(),missingCenterMm:vector.optional(),
   hingeIndices:z.array(z.number().int().nonnegative()).optional(),
@@ -28,7 +29,7 @@ const assemblyIssue=z.object({
   fit:fitError.nullish(),fitErrors:z.array(fitError).optional(),
   partId:z.string().uuid(),code:z.enum(["INVALID_FIT","UNVERIFIED_FIT","SOLID_OVERLAP","OFF_AXIS","UNSEATED_FILTER","INVALID_ATTACHMENT","DETACHED_PART","OUTSIDE_ASSEMBLY"]),
   bounds:z.array(z.number()).length(6),outside:z.boolean(),locked:z.boolean(),
-  targets:z.array(z.object({id:z.string().uuid()}).passthrough())
+  targets:z.array(z.object({id:z.string().uuid(),volumeMm3:z.number().positive().optional()}).passthrough())
 });
 export type PartIssue = {part:Part; primary?:boolean; status:"failed"|"waiting"; assembly?:z.infer<typeof assemblyIssue>; error:Error & {diagnostic?:ReturnType<typeof geometryError>["diagnostic"];fixedCut?:boolean}};
 
@@ -61,7 +62,7 @@ export async function inspectAssembly({parts,sketches,bindings}:Project,signal:A
     if(!part)throw Error("Kết quả lắp ráp không khớp bản vẽ.");
     const details=assembly.fitErrors?.map(f=>{
       const fit=part.fits?.[f.index];
-      const role=fit?({hinge:"Bản lề",latch:"Ngàm khóa",slot:"Khe",contact:"Tiếp xúc",opening:"Ô mở",through:"Lỗ xuyên",clearance:"Lỗ lắp"})[fit.kind]:"Mối lắp";
+      const role=fit?({hinge:"Bản lề",latch:"Ngàm khóa",slot:"Khe",contact:"Tiếp xúc",opening:"Ô mở",through:"Lỗ xuyên",clearance:"Lỗ lắp",embed:"Gắn liền"})[fit.kind]:"Mối lắp";
       const indices=f.hingeIndices??[f.index];
       const cuts=indices.map(k=>part.fits?.[k]?.feature).filter(Boolean);
       const label=role+" "+indices.map(k=>k+1).join(", ")+(cuts.length?" · bước khoét "+cuts.join(", "):"");
@@ -107,7 +108,10 @@ export async function inspectAssembly({parts,sketches,bindings}:Project,signal:A
       return label+" · lệch tâm "+fmt(f.offsetMm)+" mm · khe hở "+fmt(f.clearanceMm,f.requiredClearanceMm)+
         " mm (cần "+f.requiredClearanceMm+" mm) · chiều sâu "+fmt(f.engagementMm,f.requiredDepthMm)+" mm (cần "+f.requiredDepthMm+" mm)";
     });
-    return {part,status:"failed",assembly,error:Error(["Chưa đạt lắp ráp",part.name,messages[assembly.code],...details??[]].join(" · "))};
+    const overlaps=assembly.targets.flatMap(t=>t.volumeMm3===undefined?[]:[
+      "Giao với "+(parts.find(p=>p.id===t.id)?.name??t.id)+" "+Number(t.volumeMm3.toPrecision(6))+" mm³"
+    ]);
+    return {part,status:"failed",assembly,error:Error(["Chưa đạt lắp ráp",part.name,messages[assembly.code],...overlaps,...details??[]].join(" · "))};
   });
   return {issues,corrections:report.corrections,traceRoles:report.traceRoles??{filters:[],pipes:[],vents:[]}};
 }

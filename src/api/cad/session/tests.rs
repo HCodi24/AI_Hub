@@ -282,6 +282,12 @@ async fn cad_session_api() {
             "revision":rev,"token":token,"event":e});
         let repair = |n:u8,count:u8,mm:f64| json!({"kind":"repair","attempt":n,"failures":count,
             "diagnostic":{"partId":part,"step":1,"code":"OPEN_PROFILE","errorMm":mm}});
+        let single = Uuid::new_v4();
+        let mut once = repair(1,2,3.);
+        once["singlePass"] = json!(true);
+        assert_eq!(call(event(single,once.clone())).await.unwrap()["limit"],1);
+        once["attempt"] = json!(2);
+        assert_eq!(call(event(single,once)).await.unwrap()["reason"],"limit");
         let first = event(token,repair(1,2,3.));
         assert_eq!(call(first.clone()).await.unwrap()["action"],"repair");
         assert_eq!(call(first).await,Err(STALE));

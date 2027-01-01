@@ -12,6 +12,8 @@ pub(crate) enum Event {
         diagnostic: Diagnostic,
         #[serde(rename = "fixedCut", default)]
         fixed_cut: bool,
+        #[serde(default, rename = "singlePass")]
+        single_pass: bool,
     },
     Picture {
         attempt: u8,
@@ -159,7 +161,9 @@ impl Session {
                 failures,
                 diagnostic,
                 fixed_cut,
+                single_pass,
             } => {
+                let limit = if single_pass { 1 } else { MAX_REPAIRS };
                 if used.checked_add(1) != Some(attempt) || review.pictures != 0 {
                     return Err(STALE);
                 }
@@ -180,7 +184,7 @@ impl Session {
                     return Err(BAD);
                 }
                 if review.stopped.is_none() {
-                    review.stopped = if used >= MAX_REPAIRS {
+                    review.stopped = if used >= limit {
                         Some("limit".into())
                     } else if fixed_cut || diagnostic.code == "UNVERIFIED_FIT" {
                         Some("manual".into())
@@ -191,10 +195,10 @@ impl Session {
                     };
                 }
                 if review.stopped.is_some() {
-                    ("stop", used, MAX_REPAIRS)
+                    ("stop", used, limit)
                 } else {
                     self.repairs.insert(token, attempt);
-                    ("repair", attempt, MAX_REPAIRS)
+                    ("repair", attempt, limit)
                 }
             }
         };

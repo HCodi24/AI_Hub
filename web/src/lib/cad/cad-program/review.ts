@@ -125,7 +125,7 @@ export async function reviewProgram<T extends Built>(doc:Project,build:(candidat
         Object.assign(scope.data.diagnostic,{fitMetrics:progress.fitMetrics});
       if(failures.length>1)Object.assign(scope.data,{otherFailures:failures.filter(f=>f!==issue).map(f=>({
         partId:f.part.id,name:f.part.name,code:f.error.diagnostic?.code??f.assembly?.code,
-        step:f.error.diagnostic?.step,stroke:f.error.diagnostic?.stroke
+        step:f.error.diagnostic?.step,stroke:f.error.diagnostic?.stroke,message:f.error.message,assembly:f.assembly
       }))});
       const patch=await ask(scope.data,++attempt,issue.error,progress.failures);
       check();

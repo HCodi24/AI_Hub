@@ -12,7 +12,7 @@ type Action =
   | {op:"change";doc:Project;selected?:string};
 
 type ReviewEvent = {kind:"stop"} | {kind:"picture";attempt:number} |
-  {kind:"repair";attempt:number;failures:number;diagnostic:unknown;fixedCut:boolean};
+  {kind:"repair";attempt:number;failures:number;diagnostic:unknown;fixedCut:boolean;singlePass:true};
 
 async function request(id:string|null,file:Pick<PreviewFile,"path"|"sessionRevision"|"project">,action:Action|{op:"intent";text:string;face:boolean}|{op:"delete"}|{op:"coordinate";token:string;event:ReviewEvent}|{op:"trace";token:string;attempt:number;frame:unknown}){
   const response=await fetch("/api/cad/session",{
@@ -62,7 +62,7 @@ export async function compileCad(id:string|null,file:PreviewFile|undefined,comma
   if(!file?.sessionRevision)throw Error("Phiên CAD chưa sẵn sàng.",{cause:"service"});
   const outlinePatches:unknown[]=[];
   let data=await request(id,file,{op:"compile",command,selected,token});
-  while(data.error && data.outlineRepair && repair){
+  if(data.error && data.outlineRepair && repair){
     outlinePatches.push(await repair(data.outlineRepair,Error(data.error)));
     data=await request(id,file,{op:"compile",command,selected,token,outlinePatches});
   }

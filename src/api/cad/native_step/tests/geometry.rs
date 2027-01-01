@@ -1,6 +1,31 @@
 use super::*;
 
 #[tokio::test]
+async fn revolved_arc_at_pole_survives_step_import() {
+    // A rounded three-point arc can leave the circle centre a few nanometres off-axis.
+    let req: Request = serde_json::from_value(serde_json::json!({"features":[{
+        "kind":"revolve","axis":1,"value":360,"sketch":{
+            "plane":{"origin":[0,0,112],"normal":[0,-1,0]},
+            "strokes":[
+                {"kind":"line","a":[0,0],"b":[6,0],"width":1,"sides":6,"sweep":90},
+                {"kind":"line","a":[6,0],"b":[6,16.6893],"width":1,"sides":6,"sweep":90},
+                {"kind":"arc","a":[0.000005405043532746845,26.50000540504353],"b":[6,16.6893],"width":1,"sides":6,"sweep":148.551060636725},
+                {"kind":"line","a":[0,38],"b":[0,0],"width":1,"sides":6,"sweep":90}
+            ]
+        }
+    }]})).unwrap();
+    let (data, n, _) = run(req.program().unwrap()).await.unwrap();
+    let _permit = SLOT.acquire().await.unwrap();
+    let imported = decode(&data[..n]).unwrap();
+    for packet in [&data[n..], &imported[..]] {
+        check_packet(packet, r#"
+            const z = meshes[0].attributes.position.array.filter((_,i)=>i%3===2);
+            assert.ok(Math.abs(Math.max(...z)-150)<0.01, String(Math.max(...z)));
+        "#);
+    }
+}
+
+#[tokio::test]
 async fn a_thin_round_on_a_large_ring_meshes_without_folds() {
     use std::io::{Cursor, Read};
     // Four rings in one part, as in the reported relief: the default mesh follows the size of the whole part.

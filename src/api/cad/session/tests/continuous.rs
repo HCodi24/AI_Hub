@@ -25,6 +25,48 @@ fn directed_arcs_and_repeated_contours() {
 }
 
 #[test]
+fn packed_bezier_endpoint() {
+    let mut path = json!([
+        {"kind":"moveTo","to":[0,110]}, {"kind":"lineTo","to":[45,110]},
+        {"kind":"bezierTo","controls":[[37,118],[19,124],[6,125]]},
+        {"kind":"lineTo","to":[0,125]}, {"kind":"close"}
+    ]);
+    let packed = compile_path(path.clone()).unwrap();
+    path[2]["controls"].as_array_mut().unwrap().pop();
+    assert!(compile_path(path.clone()).is_err());
+    path[2]["to"] = json!([6,125]);
+    let canonical = compile_path(path.clone()).unwrap();
+    assert_eq!(packed["sketches"][0]["strokes"], canonical["sketches"][0]["strokes"]);
+    path[2]["controls"] = json!([[37,118],[19,124],[6,125]]);
+    path[2]["to"] = Value::Null;
+    assert!(compile_path(path.clone()).is_err());
+    path[2].as_object_mut().unwrap().remove("to");
+    for bad in [json!([[1,2],[3,4],[5,6],[7,8]]), json!([[1,2],[3,4],[5]]),
+                json!([[1,2],[3,4],[45,110]]), json!([[1,2],[3,4],[5,1e8]])] {
+        path[2]["controls"] = bad;
+        assert!(compile_path(path.clone()).is_err());
+    }
+}
+
+#[test]
+fn repeated_bezier_endpoint() {
+    let mut path = json!([
+        {"kind":"moveTo","to":[0,0]}, {"kind":"lineTo","to":[48,0]},
+        {"kind":"bezierTo","controls":[[64,0],[80,24],[80,58]],"to":[80,58]},
+        {"kind":"lineTo","to":[0,58]}, {"kind":"close"}
+    ]);
+    let doc = compile_path(path.clone()).unwrap();
+    let curve = &doc["sketches"][0]["strokes"][1];
+    assert_eq!(curve["controls"], json!([[64.0,0.0],[80.0,24.0]]));
+    assert_eq!(curve["b"], json!([80.0,58.0]));
+    path[2]["controls"][2] = json!([80,57.999]);
+    assert!(compile_path(path)
+        .unwrap_err()
+        .to_string()
+        .contains("Stroke 3"));
+}
+
+#[test]
 fn invalid_paths() {
     for stroke in [
         json!({"kind":"bezierTo","controls":[[1,2]],"to":[4,0]}),

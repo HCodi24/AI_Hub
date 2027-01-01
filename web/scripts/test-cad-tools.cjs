@@ -58,11 +58,18 @@ class Renderer {
   dispose() {}
 }
 function load(name) {
-  const src = fs.readFileSync(path.join(__dirname, "../src/lib/cad", name + ".ts"), "utf8");
+  const full = path.join(__dirname, "../src/lib/cad", name + ".ts");
+  const src = fs.readFileSync(full, "utf8");
   const exports = {};
   const js = ts.transpile(src, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
-  new Function("exports", "require", js)(exports, id => id === "three"
-    ? { ...THREE, WebGLRenderer: Renderer } : id === "./sketch" ? load("sketch") : require(id));
+  new Function("exports", "require", js)(exports, id => {
+    if (id === "three") return { ...THREE, WebGLRenderer: Renderer };
+    if (id.startsWith(".")) {
+      const target = path.relative(path.join(__dirname, "../src/lib/cad"), path.resolve(path.dirname(full), id));
+      return load(target);
+    }
+    return require(id);
+  });
   return exports;
 }
 const { ModelViewer } = load("model-viewer");

@@ -16,16 +16,19 @@ pub(super) fn requested(cmd: &V) -> bool {
             .is_some_and(|parts| parts.iter().any(|p| p.get("openTray").is_some()))
 }
 
-fn labels<'a>(plan: &'a V, key: &str) -> Result<Vec<&'a str>> {
-    let items = plan[key].as_array().context("Missing construction list")?;
-    ensure!(items.len() <= 100, "Construction list too long");
+pub(super) fn labels<'a>(plan: &'a V, key: &str) -> Result<Vec<&'a str>> {
+    let items = plan.get(key).with_context(|| format!("{key}: missing required list"))?
+        .as_array().with_context(|| format!("{key}: expected an array of strings"))?;
+    ensure!(items.len() <= 100, "{key}: too many labels");
+    ensure!(key != "sequence" || !items.is_empty(), "{key}: expected at least one step");
     items
         .iter()
-        .map(|x| {
+        .enumerate()
+        .map(|(i, x)| {
             x.as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && s.chars().count() <= 200)
-                .context("Invalid construction label")
+                .with_context(|| format!("{key}[{i}]: expected a nonempty string up to 200 characters"))
         })
         .collect()
 }
@@ -37,28 +40,28 @@ fn check_plan(plan: &V, parts: &[V]) -> Result<()> {
         "$.construction",
     )?;
     let body = plan["body"].as_str().context("Missing body")?.trim();
-    let separate = labels(plan, "separate")?;
-    let integral = labels(plan, "integral")?;
-    labels(plan, "uncertain")?;
-    ensure!(
-        !labels(plan, "sequence")?.is_empty(),
-        "Missing build sequence"
-    );
+    let lists = ["separate", "integral", "uncertain", "sequence"]
+        .map(|key| labels(plan, key));
+    let errors: Vec<_> = lists.iter().filter_map(|r| r.as_ref().err())
+        .map(|e| format!("$.construction.{e}")).collect();
+    ensure!(errors.is_empty(), "{}", errors.join("; "));
+    let [separate, integral, _, _] = lists;
+    let (separate, integral) = (separate?, integral?);
     let names: HashSet<_> = parts
         .iter()
         .filter_map(|p| p["name"].as_str().map(str::trim))
         .collect();
-    let declared: HashSet<_> = separate.iter().copied().chain([body]).collect();
+    let mut declared: HashSet<_> = separate.iter().copied().chain([body]).collect();
     ensure!(
-        !body.is_empty()
-            && names == declared
-            && names.len() == parts.len()
-            && declared.len() == separate.len() + 1,
-        "Construction must name the body and every separate part once"
+        integral.iter().all(|name| *name != body && !separate.contains(name)),
+        "Integral features cannot also be the body or a separate part"
     );
+    let unique = declared.len() == separate.len() + 1;
+    // A curved handle or spout cannot be an extruded fuse: it stays its own part, see attach_fits.
+    declared.extend(integral.iter().copied().filter(|name| names.contains(name)));
     ensure!(
-        integral.iter().all(|name| !names.contains(name)),
-        "Integral features must be fused with the body, not separate parts"
+        !body.is_empty() && unique && names == declared && names.len() == parts.len(),
+        "Construction must name the body and every separate part once"
     );
     let main = parts
         .iter()

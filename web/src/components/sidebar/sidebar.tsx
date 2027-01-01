@@ -1,9 +1,8 @@
 import { Input } from "@/components/input/input";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { PenSquare, Home, History, Search, X, PanelLeftClose, PanelLeftOpen, Settings, SunMoon, Hammer, ChevronDown, ChevronRight, Folder, Trash2, Download, Loader2, MoreVertical, ListChecks, Info } from "lucide-react";
+import { PenSquare, Search, X, ChevronDown, ChevronRight, Folder, Trash2, MoreVertical, ListChecks } from "lucide-react";
 import { chatApi } from "@/apis/chat.api";
 import { Button } from "@/components/button/button";
-import { Dialog } from "@/components/dialog/dialog";
 import { useCardStore } from "@/components/features/chat/card-store";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { useChatStore } from "@/components/features/chat/chat-store";
@@ -12,7 +11,6 @@ import { FolderTree } from "./folder-tree";
 import { ScrollArea } from "@/components/scroll-area";
 import { Skeleton } from "@/components/skeleton/skeleton";
 import { WindowControls } from "@/components/window-controls/window-controls";
-import { ThemeControl } from "@/components/features/settings/appearance/theme/theme-control";
 import { useShallow } from "zustand/react/shallow";
 import type { ChatSummary } from "@/schema/chat.schema";
 import { chatText } from "@/text/chat";
@@ -20,76 +18,33 @@ import { settingsText } from "@/text/settings";
 import { canUpdate, useUpdateStore } from "@/lib/desktop-update";
 import { cn, folderName } from "@/lib/utils";
 import { ContextMenu } from "./context-menu";
+import { DeleteConfirmDialog } from "./delete-confirm-dialog";
 import { RamMeter } from "./ram-meter";
+import { SidebarRail } from "./sidebar-rail";
+import {
+  CLOSED_GROUPS_KEY,
+  COLLAPSED_KEY,
+  groupByFolder,
+  LOGO,
+  parseClosedGroups,
+  parseCollapsed,
+  readStored,
+  writeStored,
+} from "./sidebar-storage";
 import styles from "./sidebar.module.css";
-// Served from web/public/brand; the app lives under basePath "/app" (next.config.js).
-// Chats arrive newest first, so groups keep first-seen order: the most recently used project is on top.
-function groupByFolder(chats: ChatSummary[]) {
-  const groups = new Map<string, ChatSummary[]>();
-  for (const chat of chats) groups.set(chat.folder, [...(groups.get(chat.folder) || []), chat]);
-  return [...groups];
-}
-const LOGO = "/app/brand/mutis-logo.svg";
-const LOGO_DARK = "/app/brand/mutis-logo-dark.svg";
-// Dedicated MutiS sidebar preference keys: one for the collapsed rail, one for the closed history groups.
-const COLLAPSED_KEY = "mutis-sidebar-collapsed";
-const CLOSED_GROUPS_KEY = "mutis-sidebar-closed-groups";
-/** Reads a JSON preference; missing storage, blocked storage or malformed JSON all yield undefined. */
-function readStored(key: string): unknown {
-  try {
-    if (typeof window === "undefined") return undefined;
-    const raw = window.localStorage.getItem(key);
-    if (raw === null) return undefined;
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-/** Writes a JSON preference; unavailable or full storage keeps the in-memory value only. */
-function writeStored(key: string, value: unknown) {
-  try {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* Storage unavailable: keep the in-memory preference. */
-  }
-}
-/** Only a real boolean counts as a saved collapse preference. */
-function parseCollapsed(value: unknown): boolean | undefined {
-  return typeof value === "boolean" ? value : undefined;
-}
-/** Only an array of strings counts as saved closed groups; non-string entries are dropped. */
-function parseClosedGroups(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === "string");
-}
-function DeleteConfirmDialog({ title, lead, error, busy, mode, disabled, onClose, onKeep, onPurge }: {
-  title: string; lead: string; error?: string | null; busy: boolean; mode: "keep" | "purge" | null;
-  disabled: boolean; onClose: () => void; onKeep: () => void; onPurge: () => void;
+
+export function Sidebar({ chats, loading, load, remove, openSettings, openDevChat }: {
+  chats: ChatSummary[];
+  loading: boolean;
+  load: (id: string) => Promise<void>;
+  remove: (id: string, keepData?: boolean) => Promise<boolean>;
+  openSettings: () => void;
+  openDevChat?: () => void;
 }) {
-  return <Dialog title={title} iconClose className={styles.deleteDialog} close={onClose}>
-    <p className={styles.deleteLead}>{lead}</p>
-    <ul className={styles.deleteModes}>
-      <li className={styles.deleteMode}>
-        <strong>{chatText.deleteChatOnly}</strong>
-        <span>{chatText.deleteChatOnlyHint}</span>
-      </li>
-      <li className={styles.deleteMode} data-danger>
-        <strong>{chatText.deleteChatAndData}</strong>
-        <span>{chatText.deleteChatAndDataHint}</span>
-      </li>
-    </ul>
-    <p className={styles.deleteNote}><Info size={15} aria-hidden="true" /><span>{chatText.keepMemory}</span></p>
-    {error && <p className={styles.deleteError} role="alert">{error}</p>}
-    <div className={styles.deleteActions}>
-      <Button size="sm" variant="ghost" className={styles.deleteCancel} disabled={busy} onClick={onClose}>{chatText.cancelDelete}</Button>
-      <Button size="sm" disabled={disabled} onClick={onKeep}>{busy && mode === "keep" ? chatText.deletingChat : chatText.deleteChatOnly}</Button>
-      <Button size="sm" variant="danger" className={styles.deletePurge} disabled={disabled} onClick={onPurge}>{busy && mode === "purge" ? chatText.deletingChat : chatText.deleteChatAndData}</Button>
-    </div>
-  </Dialog>;
-}
-export function Sidebar({ chats, loading, load, remove, openSettings, openDevChat }: { chats: ChatSummary[]; loading: boolean; load: (id: string) => Promise<void>; remove: (id: string, keepData?: boolean) => Promise<boolean>; openSettings: () => void; openDevChat?: () => void }) {
-  const { id, devChat, drawer, streaming, reset, configure, setDrawer } = useChatStore(useShallow(s => ({ id: s.id, devChat: s.settings.dev_chat, drawer: s.drawer, streaming: s.streaming, reset: s.reset, configure: s.configure, setDrawer: s.setDrawer })));
+  const { id, devChat, drawer, streaming, reset, configure, setDrawer } = useChatStore(useShallow(s => ({
+    id: s.id, devChat: s.settings.dev_chat, drawer: s.drawer, streaming: s.streaming,
+    reset: s.reset, configure: s.configure, setDrawer: s.setDrawer,
+  })));
   const [collapsed, setCollapsed] = useState(false);
   // Persistence stays off until the mount effect has restored the saved preferences,
   // so the initial defaults can never overwrite them (also under StrictMode double effects).
@@ -124,12 +79,14 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const hasConfirmDialog = confirmDelete !== null || confirmBulk || confirmFolder !== null;
   const confirmRef = useRef<string | null>(null);
   confirmRef.current = confirmDelete ?? (confirmBulk ? "bulk" : confirmFolder ? `folder:${confirmFolder}` : null);
+
   async function deleteChat(chatId: string, keepData = false) {
     if (deletePending.current) return;
     deletePending.current = true; setDeleting(true); setDeleteMode(keepData ? "keep" : "purge");
     try { if (await remove(chatId, keepData)) setConfirmDelete(null); }
     finally { deletePending.current = false; setDeleting(false); setDeleteMode(null); }
   }
+
   const [width, setWidth] = useState(320);
   const [containerWidth, setContainerWidth] = useState(960);
   const [resizing, setResizing] = useState(false);
@@ -157,6 +114,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     }, 250);
     return () => { clearTimeout(timer); abort.abort(); };
   }, [query]);
+
   const savedChatIds = new Set(chats.map(chat => chat.id));
   const filteredChats = [...runningChats.filter(chat => !savedChatIds.has(chat.id)), ...chats]
     .filter(chat => chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) || contentHits.has(chat.id));
@@ -176,6 +134,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
   const selectableChats = visibleChats.filter(chat => !runningChatIds.has(chat.id));
   const selectedCount = visibleChats.filter(chat => selected.has(chat.id) && !runningChatIds.has(chat.id)).length;
   const allSelected = selectableChats.length > 0 && selectableChats.every(chat => selected.has(chat.id));
+
   function toggleSelected(chatId: string) {
     setSelected(prev => { const next = new Set(prev); if (!next.delete(chatId)) next.add(chatId); return next; });
   }
@@ -183,6 +142,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     setSelected(allSelected ? new Set() : new Set(selectableChats.map(chat => chat.id)));
   }
   function exitSelecting() { setSelecting(false); setSelected(new Set()); setBulkStatus(null); }
+
   async function deleteSelectedChats(keepData = false) {
     if (deletePending.current) return;
     // Snapshot the ids at confirm time: visible, selectable chats that are still selected.
@@ -207,6 +167,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
       deletePending.current = false; setDeleting(false); setDeleteMode(null);
     }
   }
+
   async function deleteFolderChats(folder: string, keepData = false) {
     if (deletePending.current) return;
     if (runningChats.some(chat => chat.folder === folder)) return;
@@ -258,14 +219,9 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     if (savedClosed) setClosed(new Set(savedClosed));
     setRestored(true);
   }, []);
-  useEffect(() => {
-    if (!restored) return;
-    writeStored(COLLAPSED_KEY, collapsed);
-  }, [collapsed, restored]);
-  useEffect(() => {
-    if (!restored) return;
-    writeStored(CLOSED_GROUPS_KEY, [...closed]);
-  }, [closed, restored]);
+  useEffect(() => { if (restored) writeStored(COLLAPSED_KEY, collapsed); }, [collapsed, restored]);
+  useEffect(() => { if (restored) writeStored(CLOSED_GROUPS_KEY, [...closed]); }, [closed, restored]);
+
   useEffect(() => {
     const container = panel.current?.parentElement;
     if (!container) return;
@@ -274,6 +230,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     setContainerWidth(container.clientWidth);
     return () => observer.disconnect();
   }, []);
+
   useEffect(() => {
     function closePreferences(event: PointerEvent | KeyboardEvent) {
       if (!preferences.current?.open) return;
@@ -292,6 +249,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
       document.removeEventListener("keydown", closePreferences, true);
     };
   }, []);
+
   useEffect(() => { if (searching) search.current?.focus(); }, [searching]);
   useEffect(() => {
     const desktop = matchMedia("(min-width: 768px)");
@@ -299,6 +257,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     desktop.addEventListener("change", close);
     return () => desktop.removeEventListener("change", close);
   }, [setDrawer]);
+
   useEffect(() => {
     if (!drawer) return;
     const previous = document.activeElement;
@@ -323,6 +282,7 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, [drawer, setDrawer]);
+
   return <>
     {/* Outside the sidebar: a narrow window hides it, and the window buttons must stay. */}
     <WindowControls />
@@ -330,33 +290,28 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
     <aside ref={panel} data-glass="sidebar" className={cn(styles.sidebar, drawer && styles.open, collapsed && styles.collapsed)}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties} data-resizing={resizing || undefined}
       role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} aria-label={treeOpen ? chatText.projectTree : chatText.history}>
-      <div data-glass="rail" className={styles.rail}>
-        <div className={styles.collapse}><IconButton className={styles.collapseButton} aria-label={collapsed ? chatText.expandSidebar : chatText.collapseSidebar} aria-expanded={!collapsed} aria-controls="sidebar-content" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={23} /> : <PanelLeftClose size={23} />}</IconButton></div>
-        <nav className={styles.railNav} aria-label={chatText.navigation}>
-          <IconButton className={cn(styles.railButton, !id && !devChat && styles.active)} aria-label={chatText.home} onClick={reset}><Home size={23} /></IconButton>
-          <IconButton className={cn(styles.railButton, !treeOpen && styles.active)} aria-label={chatText.history} aria-pressed={!treeOpen} aria-controls="sidebar-history" onClick={() => { setTreeOpen(false); setCollapsed(false); requestAnimationFrame(() => history.current?.focus()); }}><History size={23} /></IconButton>
-          <IconButton className={cn(styles.railButton, treeOpen && styles.active)} aria-label={chatText.projectTree} aria-pressed={treeOpen} aria-controls="sidebar-files" onClick={() => { setTreeOpen(true); setCollapsed(false); requestAnimationFrame(() => document.getElementById("sidebar-files")?.focus()); }}><Folder size={23} /></IconButton>
-          {openDevChat && <IconButton className={cn(styles.railButton, devChat && styles.active)} aria-label={settingsText.dev.devChat} aria-pressed={devChat} disabled={streaming} onClick={() => { setDrawer(false); openDevChat(); }}><Hammer size={23} /></IconButton>}
-        </nav>
-        <div className={styles.railBottom}>
-          {updateLabel && <IconButton className={cn(styles.railButton, styles.updateButton)} aria-label={updateLabel}
-            disabled={installing || updateBusy} onClick={() => { void useUpdateStore.getState().install(); }}>
-            {installing ? <Loader2 size={23} className={styles.updateSpinner} /> : <Download size={23} />}
-          </IconButton>}
-          <details ref={preferences} data-glass="preferences" className={styles.preferences}>
-            <summary className={styles.profile} aria-label={chatText.workspaceMenu} title={chatText.workspaceMenu}><img className={styles.avatar} src={LOGO_DARK} alt="" aria-hidden="true" /></summary>
-            <div data-glass="preferences-panel" className={styles.preferencesPanel}>
-              <div className={styles.identity}><img className={styles.avatar} src={LOGO_DARK} alt="" aria-hidden="true" /><div><strong>{chatText.brand}</strong><span>{chatText.local}</span></div></div>
-              <div className={styles.preferencesMenu}>
-                <Button variant="plain" className={styles.settings} onClick={() => { if (preferences.current) preferences.current.open = false; setDrawer(false); openSettings(); }}><Settings size={18} aria-hidden="true" /><span>{settingsText.open}</span></Button>
-                <div className={styles.appearance}><span className={styles.appearanceLabel}><SunMoon size={18} aria-hidden="true" /><span>{chatText.appearance}</span></span><ThemeControl compact /></div>
-              </div>
-            </div>
-          </details>
-        </div>
-      </div>
+      <SidebarRail
+        id={id}
+        devChat={devChat}
+        collapsed={collapsed}
+        treeOpen={treeOpen}
+        streaming={streaming}
+        updateLabel={updateLabel}
+        installing={installing}
+        updateBusy={updateBusy}
+        preferencesRef={preferences}
+        onToggleCollapse={() => setCollapsed(!collapsed)}
+        onReset={reset}
+        onOpenHistory={() => { setTreeOpen(false); setCollapsed(false); requestAnimationFrame(() => history.current?.focus()); }}
+        onOpenTree={() => { setTreeOpen(true); setCollapsed(false); requestAnimationFrame(() => document.getElementById("sidebar-files")?.focus()); }}
+        onOpenDevChat={openDevChat ? () => { setDrawer(false); openDevChat(); } : undefined}
+        onOpenSettings={() => { if (preferences.current) preferences.current.open = false; setDrawer(false); openSettings(); }}
+      />
       <div id="sidebar-content" data-glass="sidebar-content" className={styles.content}>
-        <div className={styles.brand}><img className={styles.logo} src={LOGO} alt="" aria-hidden="true" /><strong>{chatText.brand}</strong>
+        <div className={styles.brand}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- small local brand SVG mark */}
+          <img className={styles.logo} src={LOGO} alt="" aria-hidden="true" />
+          <strong>{chatText.brand}</strong>
           {!treeOpen && <IconButton className={styles.brandAction} aria-label={chatText.searchChats} aria-expanded={searching} aria-controls="sidebar-search" onClick={() => { setSearching(!searching); setQuery(""); }}><Search size={17} /></IconButton>}
           <div className={styles.close}><IconButton className={styles.brandAction} aria-label={chatText.close} onClick={() => setDrawer(false)}><X size={18} /></IconButton></div>
         </div>
@@ -365,74 +320,74 @@ export function Sidebar({ chats, loading, load, remove, openSettings, openDevCha
           {settingsFolder ? <FolderTree key={settingsFolder} folder={settingsFolder} />
             : <><h2>{chatText.projectTree}</h2><p>{chatText.treeNoFolder}</p></>}
         </section> : <>
-        {searching && <Input ref={search} id="sidebar-search" className={styles.search} type="search" aria-label={chatText.searchChats} placeholder={chatText.searchChats} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); panel.current?.querySelector<HTMLButtonElement>('[aria-controls="sidebar-search"]')?.focus(); } }} />}
-        <h2>{chatText.recents}</h2>
-        {selecting && <div className={styles.selectBar} role="group" aria-label={chatText.select}>
-          <div className={styles.selectGrid}>
-            <span className={styles.selectCount} data-selected={selectedCount > 0 || undefined}>{chatText.selectedCount(selectedCount)}</span>
-            <Button size="sm" className={styles.selectToggle} disabled={!selectableChats.length || deleting} onClick={toggleSelectAll}><span>{allSelected ? chatText.clearSelection : chatText.selectAll}</span></Button>
-            <Button size="sm" variant="danger" className={styles.selectDelete} disabled={!selectedCount || streaming || Boolean(running) || deleting}
-              onClick={() => { setBulkStatus(null); setBulkTotal(selectedCount); setConfirmBulk(true); }}>
-              <Trash2 size={14} aria-hidden="true" /><span>{chatText.deleteSelected(selectedCount)}</span>
-            </Button>
-            <Button size="sm" variant="ghost" className={styles.selectDone} disabled={deleting} onClick={exitSelecting}>{chatText.doneSelecting}</Button>
-            {bulkStatus && <span className={styles.selectStatus} role="status">{bulkStatus}</span>}
-          </div>
-        </div>}
-        <ScrollArea as="nav" ref={history} id="sidebar-history" tabIndex={-1} className={styles.history} aria-label={chatText.history} onScroll={syncStuckGroups}>
-          {loading && <Skeleton />}{!loading && !filteredChats.length && <p>{query.trim() ? chatText.noChatsFound : chatText.empty}</p>}
-          {groupByFolder(filteredChats).map(([folder, items]) => {
-            const open = Boolean(query.trim()) || !closed.has(folder);
-            return <section key={folder} data-group className={styles.group}>
-              <div data-glass="sidebar-group-head" className={styles.groupRow}>
-                <Button variant="plain" className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
-                  onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
-                  <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
-                  {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                </Button>
-                {folder && <>
-                  <IconButton className={styles.groupNewChat} aria-label={chatText.newChatInFolder} title={chatText.newChatInFolder}
-                    disabled={deleting || selecting} onClick={() => { reset(); configure({ folder }); companionReact("newChat"); setDrawer(false); }}>
-                    <PenSquare size={16} aria-hidden="true" />
-                  </IconButton>
-                  <IconButton className={styles.groupMore} aria-label={chatText.folderOptions} title={chatText.folderOptions}
-                    aria-haspopup="menu" aria-expanded={folderMenu?.folder === folder} disabled={selecting || deleting}
-                    onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); setFolderMenu({ folder, x: rect.left, y: rect.bottom }); }}>
-                    <MoreVertical size={16} aria-hidden="true" />
-                  </IconButton>
-                </>}
-              </div>
-              {open && items.length > 0 && <div className={styles.groupItems}>
-                {items.map((chat) => {
-                  const isRunning = runningChatIds.has(chat.id);
-                  const dotState = isRunning ? "running" : chatOutcomes.get(chat.id);
-                  const chatStatus = dotState === "running" ? chatText.chatRunning
-                    : dotState === "finished" ? chatText.chatFinishedUnread
-                    : dotState === "failed" ? chatText.chatFailedUnread : "";
-                  const title = chat.title || chatText.newChat;
-                  return <div key={chat.id} className={styles.chatRow} data-active={chat.id === id || undefined} data-selected={selecting && selected.has(chat.id) || undefined} onContextMenu={event => {
-                    event.preventDefault();
-                    if (selecting) return;
-                    const fromKeyboard = (event.detail === 0 && event.button !== 2) || (event.clientX === 0 && event.clientY === 0);
-                    const row = event.currentTarget;
-                    const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
-                    setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
-                  }}>
-                    {selecting && <Input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={isRunning || deleting}
-                      aria-label={title} onChange={() => toggleSelected(chat.id)} />}
-                    <Button variant="plain" className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined}
-                      aria-label={chatStatus ? `${title}, ${chatStatus}` : undefined}
-                      title={chatStatus ? `${title}\n${chatStatus}` : title}
-                      onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{title}</span></Button>
-                    {chatStatus && <div className={styles.chatStatus} aria-hidden="true">
-                      <span className={styles.chatStatusDot} data-state={dotState} />
-                    </div>}
-                  </div>;
-                })}
-              </div>}
-            </section>;
-          })}
-        </ScrollArea>
+          {searching && <Input ref={search} id="sidebar-search" className={styles.search} type="search" aria-label={chatText.searchChats} placeholder={chatText.searchChats} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); panel.current?.querySelector<HTMLButtonElement>('[aria-controls="sidebar-search"]')?.focus(); } }} />}
+          <h2>{chatText.recents}</h2>
+          {selecting && <div className={styles.selectBar} role="group" aria-label={chatText.select}>
+            <div className={styles.selectGrid}>
+              <span className={styles.selectCount} data-selected={selectedCount > 0 || undefined}>{chatText.selectedCount(selectedCount)}</span>
+              <Button size="sm" className={styles.selectToggle} disabled={!selectableChats.length || deleting} onClick={toggleSelectAll}><span>{allSelected ? chatText.clearSelection : chatText.selectAll}</span></Button>
+              <Button size="sm" variant="danger" className={styles.selectDelete} disabled={!selectedCount || streaming || Boolean(running) || deleting}
+                onClick={() => { setBulkStatus(null); setBulkTotal(selectedCount); setConfirmBulk(true); }}>
+                <Trash2 size={14} aria-hidden="true" /><span>{chatText.deleteSelected(selectedCount)}</span>
+              </Button>
+              <Button size="sm" variant="ghost" className={styles.selectDone} disabled={deleting} onClick={exitSelecting}>{chatText.doneSelecting}</Button>
+              {bulkStatus && <span className={styles.selectStatus} role="status">{bulkStatus}</span>}
+            </div>
+          </div>}
+          <ScrollArea as="nav" ref={history} id="sidebar-history" tabIndex={-1} className={styles.history} aria-label={chatText.history} onScroll={syncStuckGroups}>
+            {loading && <Skeleton />}{!loading && !filteredChats.length && <p>{query.trim() ? chatText.noChatsFound : chatText.empty}</p>}
+            {groupByFolder(filteredChats).map(([folder, items]) => {
+              const open = Boolean(query.trim()) || !closed.has(folder);
+              return <section key={folder} data-group className={styles.group}>
+                <div data-glass="sidebar-group-head" className={styles.groupRow}>
+                  <Button variant="plain" className={styles.groupHead} aria-expanded={open} title={folder || chatText.noFolder}
+                    onClick={() => setClosed(prev => { const next = new Set(prev); if (!next.delete(folder)) next.add(folder); return next; })}>
+                    <Folder size={16} aria-hidden="true" /><span>{folder ? folderName(folder) : chatText.noFolder}</span>
+                    {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                  </Button>
+                  {folder && <>
+                    <IconButton className={styles.groupNewChat} aria-label={chatText.newChatInFolder} title={chatText.newChatInFolder}
+                      disabled={deleting || selecting} onClick={() => { reset(); configure({ folder }); companionReact("newChat"); setDrawer(false); }}>
+                      <PenSquare size={16} aria-hidden="true" />
+                    </IconButton>
+                    <IconButton className={styles.groupMore} aria-label={chatText.folderOptions} title={chatText.folderOptions}
+                      aria-haspopup="menu" aria-expanded={folderMenu?.folder === folder} disabled={selecting || deleting}
+                      onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); setFolderMenu({ folder, x: rect.left, y: rect.bottom }); }}>
+                      <MoreVertical size={16} aria-hidden="true" />
+                    </IconButton>
+                  </>}
+                </div>
+                {open && items.length > 0 && <div className={styles.groupItems}>
+                  {items.map(chat => {
+                    const isRunning = runningChatIds.has(chat.id);
+                    const dotState = isRunning ? "running" : chatOutcomes.get(chat.id);
+                    const chatStatus = dotState === "running" ? chatText.chatRunning
+                      : dotState === "finished" ? chatText.chatFinishedUnread
+                      : dotState === "failed" ? chatText.chatFailedUnread : "";
+                    const title = chat.title || chatText.newChat;
+                    return <div key={chat.id} className={styles.chatRow} data-active={chat.id === id || undefined} data-selected={selecting && selected.has(chat.id) || undefined} onContextMenu={event => {
+                      event.preventDefault();
+                      if (selecting) return;
+                      const fromKeyboard = (event.detail === 0 && event.button !== 2) || (event.clientX === 0 && event.clientY === 0);
+                      const row = event.currentTarget;
+                      const anchor = fromKeyboard ? (row.querySelector(`.${styles.chatItem}`) ?? row).getBoundingClientRect() : null;
+                      setChatMenu({ chatId: chat.id, x: anchor?.left ?? event.clientX, y: anchor?.bottom ?? event.clientY });
+                    }}>
+                      {selecting && <Input type="checkbox" className={styles.chatCheck} checked={selected.has(chat.id)} disabled={isRunning || deleting}
+                        aria-label={title} onChange={() => toggleSelected(chat.id)} />}
+                      <Button variant="plain" className={styles.chatItem} disabled={deleting} aria-busy={isRunning} aria-current={chat.id === id ? "page" : undefined}
+                        aria-label={chatStatus ? `${title}, ${chatStatus}` : undefined}
+                        title={chatStatus ? `${title}\n${chatStatus}` : title}
+                        onClick={() => { if (selecting) { if (!isRunning) toggleSelected(chat.id); return; } void load(chat.id); }}><span>{title}</span></Button>
+                      {chatStatus && <div className={styles.chatStatus} aria-hidden="true">
+                        <span className={styles.chatStatusDot} data-state={dotState} />
+                      </div>}
+                    </div>;
+                  })}
+                </div>}
+              </section>;
+            })}
+          </ScrollArea>
         </>}
       </div>
       <div data-glass="sidebar-resize" className={styles.resizeHandle} role="separator" aria-orientation="vertical" aria-label={chatText.resizeSidebar}

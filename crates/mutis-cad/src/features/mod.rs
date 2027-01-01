@@ -155,8 +155,8 @@ pub fn checked_program(
         if (f.optional && !radius && !groove) || (f.suppressed && !f.optional) {
             return Err(error("INVALID_OPERATION"));
         }
-        let starts = matches!(f.kind, Extrude | Revolve | Curvedrod | Loft | Sweep);
-        if starts != (i == 0 && base.is_none()) || f.axis > 2 {
+        let starts = matches!(f.kind, Extrude | Revolve | Loft | Sweep);
+        if (!matches!(f.kind, Curvedrod) && starts != (i == 0 && base.is_none())) || f.axis > 2 {
             return Err(error("INVALID_OPERATION"));
         }
         if !f.value.is_finite()

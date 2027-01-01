@@ -13,6 +13,7 @@ export const previewText = {
   serverChecking: "Đang kiểm tra", serverRunning: "Đang chạy", serverStopped: "Không chạy", serverUnknown: "Chưa xác định",
   zoomIn: "Phóng to trang", zoomOut: "Thu nhỏ trang", zoomReset: "Về 100%",
   openExternal: "Mở trong trình duyệt ngoài",
+  moreTools: "Thêm công cụ",
   viewportGroup: "Khung kích thước thiết bị",
   viewportDesktop: "Desktop (100%)", viewportTablet: "Tablet (768px)", viewportMobile: "Mobile (390px)",
   start: "Bật", stop: "Tắt", starting: "Đang bật…",

@@ -1,12 +1,10 @@
-import { Button } from "@/components/button/button";
 import { Textarea } from "@/components/input/input";
 import { Toolbar } from "@/components/surface/surface";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { z } from "zod";
-import { X, FileEdit, MousePointerClick, Folder, MessageSquare, Minus } from "lucide-react";
+import { Folder, MessageSquare, Minus } from "lucide-react";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { ModelWorkspace } from "@/components/features/preview/cad/model-workspace";
-import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile, type ImportedFile } from "@/lib/import-file";
+import { DOCX_MIME, droppedFiles, fileReadError, importDirectory, importTextFile, importedFileText, isDocxFile, isLongPaste, isPdfFile, isSvgMarkup, PDF_MIME, MAX_IMPORT_BYTES, type DroppedFile } from "@/lib/import-file";
 import type { ChatAttachmentInput, ChatSummary } from "@/schema/chat.schema";
 import { useQuery } from "@tanstack/react-query";
 import { configApi } from "@/apis/config.api";
@@ -15,8 +13,7 @@ import { ApiError, http } from "@/lib/http";
 import { MODEL_FILE } from "@/lib/cad/load-model";
 import { isLocalModelPath, registerLocalModel } from "@/lib/cad/local-model-cache";
 import { previewStoreFor } from "@/components/features/preview/preview-file-store";
-import { markdownHtml } from "@/lib/markdown";
-import { skillHighlightParts, UNICODE_WHITESPACE, useKnownSkills } from "@/lib/skill-tokens";
+import { skillHighlightParts, useKnownSkills } from "@/lib/skill-tokens";
 import { chatText } from "@/text/chat";
 import { previewText } from "@/text/preview";
 import { cardText as t } from "@/text/cards";
@@ -30,8 +27,7 @@ import { pastedImages } from "@/lib/message-clipboard";
 import { AttachmentMenu } from "./box/attachment-menu";
 import { SendButton } from "./box/send-button";
 import { SkillSuggestions } from "./skill-suggestions";
-import { AttachmentCard } from "@/components/features/chat/attachment-card";
-import { CAD_FILE_META, cadFileKind, parseCadSelectionLabel, type CadFileKind } from "@/components/icons/cad-file-icon";
+import { cadFileKind } from "@/components/icons/cad-file-icon";
 import { ImageLightbox, type LightboxItem } from "@/components/image-lightbox/image-lightbox";
 import { previewSelectionText } from "@/lib/preview-selection";
 import { replaceComposerDraft } from "@/lib/composer-draft";
@@ -39,51 +35,29 @@ import { folderName } from "@/lib/utils";
 import { MemoryPanel } from "@/components/features/memory/memory-panel";
 import { companionReact, setCompanionMode } from "@/components/features/settings/pet/companion/companion-store";
 import type { Config } from "@/schema/config.schema";
+import { ComposerAttachments } from "./composer-attachments";
+import {
+  FIRST_SLASH_TOKEN,
+  MAX_FILES,
+  PickedSchema,
+  readBase64,
+  suggestionTokenAt,
+  syncHighlight,
+  UploadSchema,
+  type Attachment,
+  type PreviewSelectionItem,
+  type RecalledMemoryItem,
+} from "./composer-utils";
 import styles from "./composer.module.css";
-const MAX_FILES = 5;
-// Match the whitespace used by Rust's trim_start and char::is_whitespace.
-const FIRST_SLASH_TOKEN = new RegExp("^(\\p{White_Space}*)/([^\\p{White_Space}]*)", "u");
-type SuggestionToken = { start: number; end: number; prefix: string };
-function suggestionTokenAt(value: string, caret: number): SuggestionToken | null {
-  let start = caret;
-  while (start > 0 && !UNICODE_WHITESPACE.test(value[start - 1])) start--;
-  if (value[start] !== "/" || caret <= start || caret > value.length) return null;
-  let end = start + 1;
-  while (end < value.length && !UNICODE_WHITESPACE.test(value[end])) end++;
-  const token = value.slice(start + 1, end);
-  // A second separator indicates a URL or path rather than a skill command.
-  if (token.includes("/") || token.includes("\\")) return null;
-  return { start, end, prefix: value.slice(start + 1, caret).toLowerCase() };
-}
-function syncHighlight(textarea: HTMLTextAreaElement | null, highlight: HTMLDivElement | null) {
-  if (!textarea || !highlight) return;
-  highlight.style.right = `${textarea.offsetWidth - textarea.clientWidth}px`;
-  highlight.scrollTop = textarea.scrollTop;
-  highlight.scrollLeft = textarea.scrollLeft;
-}
-const UploadSchema = z.object({ id: z.string(), mime: z.string(), url: z.string() });
-type Upload = z.infer<typeof UploadSchema>;
-const PickedSchema = z.object({ id: z.string().nullable(), mime: z.string().optional(), name: z.string().optional() });
-type Attachment = (Upload & { kind: "image" | "pdf" | "docx"; name: string })
-  | (ImportedFile & { kind: "text"; id: string })
-  | { kind: "model"; id: string; path: string; name: string; cadKind: CadFileKind }
-  | { kind: "svg"; id: string; content: string };
 
-const extractModelPath = (text: string): string | null => {
-  const match = /^Mô hình 3D:\s*(.+)$/m.exec(text);
-  const candidate = match?.[1]?.trim();
-  if (!candidate) return null;
-  return (/^([a-z]:[\\/]|[\\/])/i.test(candidate) || isLocalModelPath(candidate)) && MODEL_FILE.test(candidate)
-    ? candidate
-    : null;
-};
-const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onerror = () => reject(reader.error);
-  reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-  reader.readAsDataURL(file);
-});
-export function Composer({ dropTarget, config, chats, streaming, send, stop }: { dropTarget: RefObject<HTMLElement | null>; config?: Config; chats?: ChatSummary[]; streaming: boolean; send: (text: string, direct?: boolean, attachments?: ChatAttachmentInput[]) => Promise<boolean>; stop: () => Promise<void> }) {
+export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
+  dropTarget: RefObject<HTMLElement | null>;
+  config?: Config;
+  chats?: ChatSummary[];
+  streaming: boolean;
+  send: (text: string, direct?: boolean, attachments?: ChatAttachmentInput[]) => Promise<boolean>;
+  stop: () => Promise<void>;
+}) {
   const workspace = useContext(ModelWorkspace);
   const setWorkspaceMode = workspace?.setMode;
   const [debate, setDebate] = useState(false);
@@ -102,7 +76,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
   useEffect(() => { try { setDebate(["1", "true"].includes(localStorage.getItem("debateMode") || "")); } catch { /* Storage unavailable. */ } }, []);
   const value = useChatStore(s => s.draftText);
   const setValue = useChatStore(s => s.setDraftText);
-  const [previewSelections, setPreviewSelections] = useState<{ id: string; label: string; text: string }[]>([]);
+  const [previewSelections, setPreviewSelections] = useState<PreviewSelectionItem[]>([]);
   useEffect(() => {
     const attach = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
@@ -111,12 +85,13 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       const item = { id: crypto.randomUUID(), label: label || previewText.selectedElements, text };
       setPreviewSelections(current => [...current, item]);
       companionReact("attached");
-      setWorkspaceMode?.(mode => mode === "collapsed" ? "model" : mode);
+      setWorkspaceMode?.(mode => (mode === "collapsed" ? "model" : mode));
       requestAnimationFrame(() => input.current?.focus());
     };
     window.addEventListener("mutis-preview-selection", attach);
     return () => window.removeEventListener("mutis-preview-selection", attach);
   }, [setWorkspaceMode]);
+
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
@@ -136,6 +111,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
   }, [prefix, knownSkills]);
   const menuOpen = suggestions.length > 0;
   const activeIndex = Math.max(0, suggestions.indexOf(activeSkill ?? ""));
+
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const attached = useRef<Attachment[]>([]);
@@ -149,14 +125,25 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     return [];
   }), [attachments]);
   const previewIndex = previewId ? previewItems.findIndex(item => item.id === previewId) : -1;
-  const [recalled, setRecalled] = useState<{ label: string; text: string }[]>([]);
+  const [recalled, setRecalled] = useState<RecalledMemoryItem[]>([]);
   const input = useRef<HTMLTextAreaElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
   const nextCaret = useRef<number | null>(null);
   const pending = useRef(false);
   // Uploads are stored per chat id, so images picked for another chat no longer apply.
   const owner = useRef(chatId);
-  useEffect(() => { if (owner.current !== chatId) { owner.current = chatId; attached.current = []; setAttachments([]); setPreviewId(null); setPreviewSelections([]); setDragging(false); } }, [chatId]);
+
+  useEffect(() => {
+    if (owner.current !== chatId) {
+      owner.current = chatId;
+      attached.current = [];
+      setAttachments([]);
+      setPreviewId(null);
+      setPreviewSelections([]);
+      setDragging(false);
+    }
+  }, [chatId]);
+
   useEffect(() => {
     if (input.current) {
       input.current.style.height = "auto";
@@ -164,6 +151,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       syncHighlight(input.current, highlight.current);
     }
   }, [value]);
+
   useEffect(() => {
     const textarea = input.current;
     if (!textarea) return;
@@ -177,6 +165,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     observer.observe(textarea);
     return () => observer.disconnect();
   }, []);
+
   useLayoutEffect(() => {
     const caret = nextCaret.current;
     if (caret === null) return;
@@ -186,7 +175,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
 
   function trackSelection(textarea: HTMLTextAreaElement) {
     const { selectionStart: start, selectionEnd: end } = textarea;
-    setSelection(current => current.start === start && current.end === end ? current : { start, end });
+    setSelection(current => (current.start === start && current.end === end ? current : { start, end }));
   }
 
   function selectSkill(name: string) {
@@ -231,6 +220,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       void submit();
     }
   }
+
   const addFiles = useCallback(async (files: DroppedFile[]) => {
     if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running || !files.length) return;
     importing.current = true; setUploading(true);
@@ -283,6 +273,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       importing.current = false; setUploading(false);
     }
   }, [updateAttachments]);
+
   // The server opens the dialog and keeps the path: nothing is uploaded, so the file can be any size.
   async function pickDocument() {
     if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
@@ -301,6 +292,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
     } catch (error) { notify(fileReadError(error)); }
     finally { importing.current = false; setUploading(false); }
   }
+
   async function pickModel() {
     if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
     importing.current = true; setUploading(true);
@@ -325,6 +317,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       else notify(error instanceof Error ? error.message : previewText.model.openModelFailed);
     } finally { importing.current = false; setUploading(false); }
   }
+
   useEffect(() => {
     const target = dropTarget.current;
     if (!target) return;
@@ -353,6 +346,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       target.removeEventListener("drop", drop);
     };
   }, [addFiles, dropTarget]);
+
   // Only poll SolidCraft selection in chat sessions that explicitly opened SolidCraft.
   const cad = useQuery({
     queryKey: ["cad-selection"],
@@ -363,15 +357,8 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
   const [dismissedCad, setDismissedCad] = useState("");
   useEffect(() => { setDismissedCad(""); }, [chatSelection]);
   const cadSelection = cadLinked && cad.data && cad.data.text !== dismissedCad ? cad.data : null;
-  const cadPreviewSelections = useMemo(() => previewSelections.flatMap(item => {
-    const parsed = parseCadSelectionLabel(item.label);
-    return parsed ? [{ item, parsed }] : [];
-  }), [previewSelections]);
-  const webPreviewSelections = useMemo(
-    () => previewSelections.filter(item => !parseCadSelectionLabel(item.label)),
-    [previewSelections],
-  );
   const canSend = Boolean(value.trim()) || attachments.length > 0 || previewSelections.length > 0;
+
   function sendGitConflictRequest(text: string) {
     const current = useChatStore.getState();
     if (current.selection !== chatSelection || current.settings.folder !== folder || current.streaming ||
@@ -398,7 +385,7 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         ? `${prompt}\n\n${context}`
         : `${context}\n\n${prompt}`;
     }
-    const svgs = sent.flatMap(file => file.kind === "svg" ? [file.content] : []);
+    const svgs = sent.flatMap(file => (file.kind === "svg" ? [file.content] : []));
     const modelSelections = sent
       .filter((file): file is Extract<Attachment, { kind: "model" }> => file.kind === "model")
       .map(file => ({
@@ -419,81 +406,38 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
       }
     };
     try {
-      const uploads = sent.flatMap(file => file.kind === "image" || file.kind === "pdf" || file.kind === "docx"
-        ? [{ id: file.id, mime: file.mime, name: file.kind === "image" ? undefined : file.name }] : []);
+      const uploads = sent.flatMap(file => (file.kind === "image" || file.kind === "pdf" || file.kind === "docx"
+        ? [{ id: file.id, mime: file.mime, name: file.kind === "image" ? undefined : file.name }] : []));
       if (await send(text, false, uploads)) {
         if (useChatStore.getState().selection === originSelection) {
           setCompanionMode(null);
           companionReact("sent");
         }
       } else restore();
-    }
-    catch (error) { restore(); notify(error instanceof Error ? error.message : t.error); }
+    } catch (error) { restore(); notify(error instanceof Error ? error.message : t.error); }
     finally { pending.current = false; input.current?.focus(); }
   }
-  return <><form data-glass="composer" className={styles.composer} data-dragging={dragging || undefined} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+
+  return <><form data-glass="composer" className={styles.composer} data-dragging={dragging || undefined} onSubmit={event => { event.preventDefault(); void submit(); }}>
     <label className="sr-only" htmlFor="chat-input">{chatText.placeholder}</label>
-    {queue.length > 0 && <div className={styles.queue} aria-label={t.queued}>{queue.map((item, index) => <span key={`${index}-${item.text}`}>
-      <span title={item.text}>{item.text}</span>
-      <Button variant="plain" type="button" aria-label={`${t.removeQueued}: ${item.text}`} onClick={() => unqueue(index)}><X size={12} aria-hidden="true" /></Button></span>)}</div>}
-    {recalled.length > 0 && <div className={styles.recalled} aria-label={t.recalled}>{recalled.map((item, index) => <span key={item.label}>
-      <FileEdit size={14} aria-hidden="true" /><span title={item.label}>{item.label}</span>
-      <Button variant="plain" type="button" aria-label={`${t.removeMemory}: ${item.label}`} onClick={() => setRecalled(current => current.filter((_, i) => i !== index))}><X size={12} aria-hidden="true" /></Button></span>)}</div>}
-    {webPreviewSelections.length > 0 && <div className={styles.recalled} aria-label={previewText.selectedElements}>{webPreviewSelections.map(item => <span key={item.id}>
-      <MousePointerClick size={14} aria-hidden="true" /><span className={styles.previewSelector} title={item.label}>{item.label.split(" > ").pop()}</span>
-      <Button variant="plain" type="button" aria-label={`${previewText.removeElement}: ${item.label}`} onClick={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}><X size={12} aria-hidden="true" /></Button></span>)}</div>}
-    {(attachments.length > 0 || cadSelection || cadPreviewSelections.length > 0) && <div className={styles.tray} aria-label={chatText.attachedFiles}>
-      {cadSelection && <AttachmentCard
-        name={cadSelection.label}
-        kind="solidcraft"
-        dodgeOnly
-        removeLabel={`${previewText.removeElement}: ${cadSelection.label}`}
-        remove={() => setDismissedCad(cadSelection.text)}
-      />}
-      {cadPreviewSelections.map(({ item, parsed }) => {
-        const modelPath = extractModelPath(item.text);
-        const cardKind = parsed.selectionKind === "measure"
-          ? "cad-measure"
-          : parsed.selectionKind === "face"
-            ? "cad-face"
-            : parsed.kind;
-        const subtitle = parsed.detail || CAD_FILE_META[parsed.kind].label;
-        return <AttachmentCard
-          key={item.id}
-          name={parsed.fileName}
-          kind={cardKind}
-          subtitle={subtitle}
-          onOpen={modelPath ? () => previewStoreFor(chatId).getState().openFile({ path: modelPath, name: parsed.fileName }) : undefined}
-          dodgeOnly
-          removeLabel={`${previewText.removeElement}: ${item.label}`}
-          remove={() => setPreviewSelections(current => current.filter(selection => selection.id !== item.id))}
-        />;
-      })}
-      {attachments.map(file => file.kind === "model"
-      ? <AttachmentCard
-          key={file.id}
-          name={file.name}
-          kind={file.cadKind}
-          subtitle={`${CAD_FILE_META[file.cadKind].label} · ${previewText.model.clickToView}`}
-          onOpen={() => previewStoreFor(chatId).getState().openFile({ path: file.path, name: file.name })}
-          disabled={uploading}
-          remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))}
-        />
-      : file.kind === "text" || file.kind === "pdf" || file.kind === "docx"
-      ? <AttachmentCard key={file.id} name={file.name} kind={file.kind === "text" ? undefined : file.kind} disabled={uploading} remove={() => updateAttachments(attached.current.filter(item => item.id !== file.id))} />
-      : file.kind === "svg"
-      ? <span key={file.id} className={styles.svgPreview} title="SVG" data-companion-dodge-only="true">
-        <Button variant="plain" type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open("SVG")} onClick={() => setPreviewId(file.id)}>
-          <span className={styles.svgArt} dangerouslySetInnerHTML={{ __html: markdownHtml(file.content) }} />
-        </Button>
-        <Button variant="plain" type="button" className={styles.removeAttachment} disabled={uploading} aria-label={chatText.removeFile + ": SVG"} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></Button>
-      </span>
-      : <span key={file.id} className={styles.imagePreview} title={file.name} data-companion-dodge-only="true">
-        <Button variant="plain" type="button" className={styles.thumbButton} aria-label={chatText.imagePreview.open(file.name || chatText.attachments)} onClick={() => setPreviewId(file.id)}>
-          <img src={file.url} alt={file.name || chatText.attachments} />
-        </Button>
-        <Button variant="plain" type="button" className={styles.removeAttachment} disabled={uploading} aria-label={`${chatText.removeFile}: ${file.name}`} onClick={() => { if (previewId === file.id) setPreviewId(null); updateAttachments(attached.current.filter(item => item.id !== file.id)); }}><X size={12} aria-hidden="true" /></Button>
-      </span>)}</div>}
+    <ComposerAttachments
+      chatId={chatId}
+      queue={queue}
+      recalled={recalled}
+      previewSelections={previewSelections}
+      cadSelection={cadSelection}
+      attachments={attachments}
+      uploading={uploading}
+      onUnqueue={unqueue}
+      onRemoveRecalled={index => setRecalled(current => current.filter((_, i) => i !== index))}
+      onRemovePreviewSelection={id => setPreviewSelections(current => current.filter(item => item.id !== id))}
+      onDismissCadSelection={setDismissedCad}
+      onPreviewAttachment={setPreviewId}
+      onRemoveAttachment={id => {
+        if (previewId === id) setPreviewId(null);
+        updateAttachments(attached.current.filter(item => item.id !== id));
+      }}
+    />
     {menuOpen && <SkillSuggestions id={skillListId} names={suggestions} activeIndex={activeIndex} onSelect={selectSkill} />}
     <div data-glass="composer-box" className={styles.box}>
       <AttachmentMenu
@@ -504,90 +448,90 @@ export function Composer({ dropTarget, config, chats, streaming, send, stop }: {
         solidcraftLinked={cadLinked}
         onDebate={() => { setDebate(!debate); try { localStorage.setItem("debateMode", !debate ? "1" : "0"); } catch { /* Storage unavailable. */ } }}
         onSolidcraftOpen={linkSolidcraft}
-        onFiles={(files) => void addFiles(files)}
+        onFiles={files => void addFiles(files)}
         onPickPdf={() => void pickDocument()}
         onPickModel={() => void pickModel()}
         onMemory={() => setMemory(true)}
       />
       <div className={styles.inputWrap}>
-      <div ref={highlight} className={styles.inputHighlight} aria-hidden="true">
-        {highlightParts.map((part, index) => part.highlighted
-          ? <mark key={index}>{part.text}</mark>
-          : <span key={index}>{part.text}</span>)}
-        {value.endsWith("\n") && "\u200b"}
-      </div>
-      <Textarea id="chat-input" ref={input} value={value} rows={1} spellCheck={false}
-      placeholder={chatText.placeholder}
-      aria-autocomplete="list" aria-controls={menuOpen ? skillListId : undefined}
-      aria-activedescendant={menuOpen ? `${skillListId}-${activeIndex}` : undefined}
-      aria-describedby={menuOpen ? `${skillListId}-hint` : undefined}
-      onFocus={(event) => {
-        setFocused(true);
-        setSuggestionsDismissed(false);
-        setActiveSkill(null);
-        trackSelection(event.currentTarget);
-      }}
-      onBlur={() => { setFocused(false); setComposing(false); }}
-      onSelect={(event) => trackSelection(event.currentTarget)}
-      onChange={(event) => {
-        const nextValue = event.currentTarget.value;
-        setValue(nextValue);
-        setCompanionMode(nextValue ? "typing" : null);
-        trackSelection(event.currentTarget);
-        setSuggestionsDismissed(false);
-        setActiveSkill(null);
-      }}
-      onCompositionStart={() => setComposing(true)}
-      onCompositionEnd={(event) => {
-        setComposing(false);
-        trackSelection(event.currentTarget);
-      }}
-      onPaste={(event) => {
-        const images = pastedImages(event.clipboardData);
-        if (images) {
-          if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) {
+        <div ref={highlight} className={styles.inputHighlight} aria-hidden="true">
+          {highlightParts.map((part, index) => part.highlighted
+            ? <mark key={index}>{part.text}</mark>
+            : <span key={index}>{part.text}</span>)}
+          {value.endsWith("\n") && "\u200b"}
+        </div>
+        <Textarea id="chat-input" ref={input} value={value} rows={1} spellCheck={false}
+          placeholder={chatText.placeholder}
+          aria-autocomplete="list" aria-controls={menuOpen ? skillListId : undefined}
+          aria-activedescendant={menuOpen ? `${skillListId}-${activeIndex}` : undefined}
+          aria-describedby={menuOpen ? `${skillListId}-hint` : undefined}
+          onFocus={event => {
+            setFocused(true);
+            setSuggestionsDismissed(false);
+            setActiveSkill(null);
+            trackSelection(event.currentTarget);
+          }}
+          onBlur={() => { setFocused(false); setComposing(false); }}
+          onSelect={event => trackSelection(event.currentTarget)}
+          onChange={event => {
+            const nextValue = event.currentTarget.value;
+            setValue(nextValue);
+            setCompanionMode(nextValue ? "typing" : null);
+            trackSelection(event.currentTarget);
+            setSuggestionsDismissed(false);
+            setActiveSkill(null);
+          }}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={event => {
+            setComposing(false);
+            trackSelection(event.currentTarget);
+          }}
+          onPaste={event => {
+            const images = pastedImages(event.clipboardData);
+            if (images) {
+              if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) {
+                event.preventDefault();
+                notify(chatText.pasteBusy);
+                return;
+              }
+              if (attached.current.length + images.length > MAX_FILES) {
+                event.preventDefault();
+                notify(chatText.maxFiles);
+                return;
+              }
+              // Let the textarea paste plain text at the selection, including long prompts.
+              if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+              void addFiles(images);
+              return;
+            }
+            const files = [...event.clipboardData.items].flatMap(item => (item.kind === "file" ? [item.getAsFile()] : [])).filter((file): file is File => file !== null);
+            if (files.length) { event.preventDefault(); void addFiles(files); return; }
+            const text = event.clipboardData.getData("text/plain");
+            if (isSvgMarkup(text)) {
+              event.preventDefault();
+              if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
+              if (attached.current.length >= MAX_FILES) { notify(chatText.maxFiles); return; }
+              if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) { notify(chatText.fileTooLarge); return; }
+              // A blank line inside the SVG would end its markdown HTML block and break the render.
+              const content = text.trim().replace(/^<\?xml\s[^?]*\?>\s*/i, "").replace(/\n\s*\n/g, "\n");
+              updateAttachments([...attached.current, { kind: "svg", id: crypto.randomUUID(), content }]);
+              companionReact("attached");
+              return;
+            }
+            if (!isLongPaste(text)) return;
             event.preventDefault();
-            notify(chatText.pasteBusy);
-            return;
-          }
-          if (attached.current.length + images.length > MAX_FILES) {
-            event.preventDefault();
-            notify(chatText.maxFiles);
-            return;
-          }
-          // Let the textarea paste plain text at the selection, including long prompts.
-          if (!event.clipboardData.getData("text/plain")) event.preventDefault();
-          void addFiles(images);
-          return;
-        }
-        const files = [...event.clipboardData.items].flatMap(item => item.kind === "file" ? [item.getAsFile()] : []).filter((file): file is File => file !== null);
-        if (files.length) { event.preventDefault(); void addFiles(files); return; }
-        const text = event.clipboardData.getData("text/plain");
-        if (isSvgMarkup(text)) {
-          event.preventDefault();
-          if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
-          if (attached.current.length >= MAX_FILES) { notify(chatText.maxFiles); return; }
-          if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) { notify(chatText.fileTooLarge); return; }
-          // A blank line inside the SVG would end its markdown HTML block and break the render.
-          const content = text.trim().replace(/^<\?xml\s[^?]*\?>\s*/i, "").replace(/\n\s*\n/g, "\n");
-          updateAttachments([...attached.current, { kind: "svg", id: crypto.randomUUID(), content }]);
-          companionReact("attached");
-          return;
-        }
-        if (!isLongPaste(text)) return;
-        event.preventDefault();
-        if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
-        if (attached.current.length >= MAX_FILES) { notify(chatText.maxFiles); return; }
-        if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) { notify(chatText.fileTooLarge); return; }
-        updateAttachments([...attached.current, {
-          kind: "text", id: crypto.randomUUID(), name: chatText.pastedText(text.split("\n").length), content: text,
-        }]);
-        companionReact("attached");
-      }}
-      onKeyDown={handleInputKeyDown}
-      onScroll={(event) => {
-        syncHighlight(event.currentTarget, highlight.current);
-      }} />
+            if (importing.current || pending.current || useChatStore.getState().streaming || useCardStore.getState().running) return;
+            if (attached.current.length >= MAX_FILES) { notify(chatText.maxFiles); return; }
+            if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) { notify(chatText.fileTooLarge); return; }
+            updateAttachments([...attached.current, {
+              kind: "text", id: crypto.randomUUID(), name: chatText.pastedText(text.split("\n").length), content: text,
+            }]);
+            companionReact("attached");
+          }}
+          onKeyDown={handleInputKeyDown}
+          onScroll={event => {
+            syncHighlight(event.currentTarget, highlight.current);
+          }} />
       </div>
       <SendButton
         streaming={streaming}

@@ -90,7 +90,16 @@ pub(super) fn expand(input: &[V]) -> Result<Vec<V>> {
             }
             first
         } else {
-            let p = point(&s["to"], i)?;
+            // A packed cubic carries [control1, control2, endpoint]. Never
+            // override an explicit endpoint, even when it is malformed.
+            let target = if kind == "bezierTo" && s.get("to").is_none() {
+                let packed = s["controls"].as_array().filter(|c| c.len() == 3)
+                    .with_context(|| format!("Stroke {i}: missing bezierTo.to endpoint"))?;
+                &packed[2]
+            } else {
+                &s["to"]
+            };
+            let p = point(target, i)?;
             path = Some((first, p, base));
             p
         };
@@ -100,8 +109,12 @@ pub(super) fn expand(input: &[V]) -> Result<Vec<V>> {
         } else if kind == "bezierTo" {
             let controls = s["controls"]
                 .as_array()
-                .filter(|c| c.len() == 2)
                 .with_context(|| format!("Stroke {i}: bezierTo needs two control points"))?;
+            // Some exporters append the endpoint to the cubic control polygon.
+            ensure!(
+                controls.len() == 2 || (controls.len() == 3 && point(&controls[2], i)? == end),
+                "Stroke {i}: bezierTo needs two control points, put the endpoint in to"
+            );
             let c = [point(&controls[0], i)?, point(&controls[1], i)?];
             json!({"kind":"bezier","a":start,"b":end,"controls":c})
         } else {

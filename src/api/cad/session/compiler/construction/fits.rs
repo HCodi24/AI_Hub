@@ -15,7 +15,10 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
             "Missing construction.fits for {name}"
         );
     }
-    if fits.is_empty() {
+    let mut embedded = labels(plan, "integral")?;
+    let parts = list(&cmd["parts"])?;
+    embedded.retain(|name| parts.iter().any(|p| p["name"].as_str().map(str::trim) == Some(*name)));
+    if fits.is_empty() && embedded.is_empty() {
         return Ok(());
     }
     let mut ranges = HashMap::new();
@@ -30,6 +33,16 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
             start..end,
         );
         end = start;
+    }
+    // Integral parts sink into the body on purpose, so the assembly check allows that overlap.
+    if !embedded.is_empty() {
+        let body = plan["body"].as_str().context("Missing body")?.trim();
+        let host = doc["parts"][ranges.get(body).context("Missing body")?.start]["id"].clone();
+        for name in embedded {
+            for i in ranges.get(name).context("Missing integral part")?.clone() {
+                doc["parts"][i]["fits"] = json!([{"kind":"embed","host":host}]);
+            }
+        }
     }
     let mut bindings = Bindings {
         vars: doc["parameters"].as_object().cloned().unwrap_or_default(),

@@ -121,7 +121,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       const attachments=shot?[shot]:[];
       const token=crypto.randomUUID();
       replyToken=token;
-      const prompt=repair?cadRepairPrompt(repair,attempts,token):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
+      const prompt=repair?cadRepairPrompt(repair,attempts,token,incoming?.command):cadPrompt(checkpoint?.doc??source,selected,request+"\n"+feedback,token);
       function cancelRequest(){
         const chat=useChatStore.getState();
         // Chat stop also clears queued messages. Switching tabs only discards the late answer.
@@ -133,7 +133,14 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       }finally{signal.removeEventListener("abort",cancelRequest);}
       check();
       const state=useChatStore.getState(),answer=state.messages.at(-1);
-      if(state.id!==storeId || state.error || !answer || answer.role!=="assistant" || answer.error) throw Error("Chưa có phản hồi AI hợp lệ.");
+      if(state.id!==storeId)throw Error("Phiên chat đã thay đổi.");
+      const failure=state.error || answer?.error;
+      if(failure){
+        if(/failed to fetch|networkerror|network request failed|load failed|offline/i.test(failure))
+          throw Error("Mất kết nối khi gửi yêu cầu CAD.");
+        throw Error("Không nhận được phản hồi AI. "+failure);
+      }
+      if(!answer || answer.role!=="assistant")throw Error("Phản hồi CAD trống.");
       return shot?optionalCadPayload(answer.content,token):repair?repairPayload(answer.content,token):cadPayload(answer.content,token);
     }
     let partial: (ReturnType<typeof repairProgress> & {doc:History["current"];focus:string;token:string;count:number;warnings:number;remaining:string[];solids:Map<string,Solid>;expected?:number[];expectedPart?:string})|undefined;
@@ -152,10 +159,10 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       async function repair(data:RepairData|OutlineRepair,error:Error & {fixedCut?:boolean},failures:number){
         check();
         const attempt=attempts+1;
-        if(!canRepair(command,error) || !chatReady())throw error;
+        if(attempts || !canRepair(command,error) || !chatReady())throw error;
         let decision;
         try{
-          decision=await coordinateCad(storeId,sessionFile,root,{kind:"repair",attempt,failures,
+          decision=await coordinateCad(storeId,sessionFile,root,{kind:"repair",attempt,failures,singlePass:true,
             diagnostic:data.diagnostic,fixedCut:!!error.fixedCut});
         }
         catch(e){
@@ -181,7 +188,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
         setStep(undefined);
         markBuilding();
         recordCadTurn(storeId,replyToken,{path,repairAttempts:attempt});
-        if(patch===null && "feedback" in data)throw Error("AI không có phương án sửa phù hợp. "+error.message);
+        if(patch===null)throw Error("AI không có phương án sửa phù hợp. "+error.message);
         return patch;
       }
       let previous:History["current"]|undefined;

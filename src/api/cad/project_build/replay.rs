@@ -1,6 +1,78 @@
 use super::*;
 
 #[tokio::test]
+#[ignore = "local QA-5C3 live repair reports"]
+async fn replay_stage5c3_exports() {
+    let mut cases = std::collections::HashSet::new();
+    for entry in std::fs::read_dir("target/test-reports").unwrap() {
+        let path = entry.unwrap().path();
+        if !path.file_name().unwrap().to_string_lossy().starts_with("QA-5C3-")
+            || path.extension().is_none_or(|ext| ext != "json") { continue; }
+        let log: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        if log["calls"] != 1 || !log["doc"].is_object() { continue; }
+        let mut input: Input = serde_json::from_value(log["doc"].clone()).unwrap();
+        input.cached = vec![false; input.parts.len()];
+        assert_eq!(input.parts.len(), 2);
+        cases.insert(log["patch"]["op"].as_str().unwrap().to_owned());
+        let body = build(Json(input)).await.unwrap();
+        let frames = axum::body::to_bytes(body, 64*1024*1024).await.unwrap();
+        std::fs::write(path.with_extension("frames"), frames).unwrap();
+    }
+    assert!(cases.contains("constructionRepair") && cases.contains("repair"));
+}
+
+#[tokio::test]
+async fn curvedrod_joins_stock_or_reports_disconnection() {
+    let build = |x| run(json!({"features":[
+        {"kind":"extrude","value":5,"sketch":{"plane":{"origin":[0,0,0],"normal":[0,0,1]},
+          "strokes":[{"kind":"rect","a":[0,0],"b":[10,10],"width":1,"sides":6,"sweep":90}]}},
+        {"kind":"curvedrod","value":0,"points":[[x,5,3,1],[x,5,8,1],[x,5,13,1]]}
+    ]}));
+    let joined = build(5).await.unwrap();
+    assert_eq!(joined.meta["solidCount"], 1);
+    assert!((joined.meta["volume"].as_f64().unwrap() - 500. - 8.*std::f64::consts::PI).abs() < 1e-4);
+    let error = build(15).await.err().unwrap();
+    assert_eq!(error["code"], "DISCONNECTED_ROD");
+    assert_eq!(error["step"], 2);
+}
+
+#[tokio::test]
+#[ignore = "local two-part teapot with two integral rods and four water cuts"]
+async fn replay_stage5c1() {
+    let cmd: Value = serde_json::from_slice(&std::fs::read("target/test-reports/5c1.json").unwrap()).unwrap();
+    let Json(plan) = crate::api::cad::session::test_compile(Json(json!({
+        "doc":{"name":"QA","parts":[]}, "command":cmd
+    }))).await;
+    assert!(plan["doc"].is_object(), "{plan}");
+    let input: Input = serde_json::from_value(plan["doc"].clone()).unwrap();
+    assert_eq!(input.parts.len(), 2);
+    for i in 0..2 {
+        let s = build_part(&input, i).await.unwrap();
+        println!("part {i}: {} {}", s.meta["bounds"], s.meta["volume"]);
+        assert_eq!(s.meta["solidCount"], 1);
+    }
+    // Connected 2 mm diameter probes from the bowl centre to beyond the spout.
+    let path = [[0.,32.],[50.,32.],[76.,45.],[94.,72.],[106.,84.],[126.,92.]];
+    for segment in path.windows(2) {
+        let [x,z] = segment[0];
+        let (dx,dz) = (segment[1][0]-x, segment[1][1]-z);
+        let length = f64::hypot(dx,dz);
+        let mut req = input.request(0).unwrap();
+        let features = req["features"].as_array_mut().unwrap();
+        features.push(json!({"kind":"cut","value":length,"sketch":{
+            "plane":{"origin":[x,0,z],"normal":[dx/length,0,dz/length]},
+            "strokes":[{"kind":"circle","a":[0,0],"b":[1,0],"width":1,"sides":6,"sweep":90}]}}));
+        let step = features.len();
+        let err = run(req).await.err().expect("blocked spout");
+        assert_eq!(err["step"], step);
+        assert_eq!(err["code"], "CUT_NO_EFFECT");
+        println!("clear {segment:?}");
+    }
+    let Json(report) = inspect(Json(input)).await.unwrap();
+    assert_eq!(report["issues"], json!([]));
+}
+
+#[tokio::test]
 async fn quality_detects_split_and_size_mismatch() {
     let rect = |x,y| json!({"kind":"rect","a":[x,0],"b":[y,10],"width":1,"sides":6,"sweep":90});
     let mut proposal = json!({"expected":[30,10,5],"doc":{

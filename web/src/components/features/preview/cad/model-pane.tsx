@@ -1,125 +1,58 @@
 "use client";
 
-import { Input } from "@/components/input/input";
-import { Toolbar } from "@/components/surface/surface";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeftRight, Box, Compass, Eye, EyeOff, Focus, Group, Layers, Maximize2, RotateCcw, RotateCw, Ruler, ScanEye, Scissors, Send } from "lucide-react";
+import { Eye, EyeOff, Focus, Send } from "lucide-react";
 import { ModelWorkspace } from "./model-workspace";
 import { ContextMenu } from "@/components/sidebar/context-menu";
-import { Dropdown } from "@/components/select/select";
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
 import { configApi } from "@/apis/config.api";
 import { stepCache } from "@/lib/cad/step-cache";
-import { GeometryCache, decodeParts, type ProjectStream } from "@/lib/cad/geometry-cache";
+import { GeometryCache, type ProjectStream } from "@/lib/cad/geometry-cache";
 import { useLiveBuild } from "../../cad-editor/live-build";
-import { stepConcurrency } from "@/lib/cad/load-model";
-import { ModelReader, StepReferenceError, stepPlaneGap, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
-import { changeVisibility, filterGroups, isVisible, partsFor, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
+import { ModelReader, type LoadedModel, type ModelCache } from "@/lib/cad/load-model";
+import { changeVisibility, filterGroups, isVisible, type Part, type StepGroup } from "@/lib/cad/assembly-parts";
 import { type GroupControls } from "./assembly-tree";
-import { DisplayTools } from "./display-tools";
-import { ModelInspector, fmt, fmtNormal } from "./model-inspector";
+import { ModelInspector, fmt } from "./model-inspector";
+import { loadAssembly, loadProjectStream, loadSingleModel } from "./model-loader";
+import { loadErrorMessage, useAppearance, useMotionQuality, type LoadState } from "./model-pane-store";
+import { buildSelectionPayload, computePairMeasure } from "./model-selection";
+import { ModelViewTools, renderModelToolbar } from "./model-toolbar";
 import { ModelTreePanel } from "./model-tree-panel";
 import { OrientationOverlay } from "./orientation-overlay";
 import { Button } from "@/components/button/button";
 import { Spinner } from "@/components/spinner/spinner";
 import { notify } from "@/components/toast/toast";
-import { ApiError } from "@/lib/http";
-import { getLocalModelBytes, isLocalModelPath, localModelDisplayName } from "@/lib/cad/local-model-cache";
-import type { DisplayMode, ModelViewer, PickedFace, SectionAxis, ViewDirection, ViewPreset } from "@/lib/cad/model-viewer";
+import { isLocalModelPath } from "@/lib/cad/local-model-cache";
+import type { ModelViewer, PickedFace, SectionAxis, ViewDirection, ViewPreset } from "@/lib/cad/model-viewer";
 import { previewText as t } from "@/text/preview";
 import styles from "./model-pane.module.css";
 
-export const useAppearance = create<{ mode: DisplayMode; background: string; treeOpen?: boolean }>()(
-  persist(() => ({ mode: "Original" as DisplayMode, background: "auto" }), { name: "mutis:cad-appearance" }),
-);
-
-const useMotionQuality = create<{ keepSharp: boolean; toggle: () => void }>()(
-  persist(set => ({
-    keepSharp: false,
-    toggle: () => set(state => ({ keepSharp: !state.keepSharp })),
-  }), { name: "mutis:cad-motion-quality" }),
-);
-
-type LoadState =
-  | { status: "loading"; done?: number; total?: number; failed?: number }
-  | { status: "cancelled" }
-  | { status: "error"; message: string }
-  | { status: "ready"; parts: number; size: [number, number, number]; unit: "mm" | null; brep: boolean };
-
-function loadErrorMessage(error: unknown) {
-  if (error instanceof StepReferenceError) return error.message;
-  if (error instanceof ApiError) {
-    if (error.status === 404) return error.message || t.model.backendOutdated;
-    return error.message;
-  }
-  if (error instanceof Error && /webgl/i.test(error.message)) return t.model.webglUnavailable;
-  return t.model.loadFailed;
-}
-
-async function loadAssembly(folder: string, signal: AbortSignal, reader: ModelReader, viewer: ModelViewer,
-  progress: (state: LoadState) => void) {
-  const files = (await configApi.listDir(folder, signal))
-    .filter(entry => !entry.dir && /\.ste?p$/i.test(entry.name));
-  const groups: StepGroup[] = [];
-  const referenced = new Set<string>();
-  const prefix = folder.replace(/[\\/]$/, "") + (folder.includes("\\") ? "\\" : "/");
-  let failed = 0, count = 0;
-  const report = () => progress({ status: "loading", done: groups.length, total: files.length, failed });
-  const read = (file: string) => configApi.readModel(prefix + file, signal, true);
-  const skip = (file: string) => referenced.has(file.toLowerCase());
-  signal.throwIfAborted();
-  report();
-  for await (const { file, model, error } of reader.loadFolder(files, read, skip, signal)) {
-    const group: StepGroup = { file, parts: [], error };
-    if (!skip(file) && model?.meshes.length) {
-      for (const name of model.references ?? []) referenced.add(name.toLowerCase());
-      group.source = model.source;
-      group.meshes = model.meshes;
-      group.parts = partsFor(file, model.meshes, count);
-      count += group.parts.length;
-      await viewer.append(model, signal, file);
-    } else if (!skip(file)) failed++;
-    groups.push(group);
-    report();
-  }
-  // A master may appear after its children in directory order.
-  const roots = groups.filter(group => !referenced.has(group.file.toLowerCase()));
-  const removed = new Set(groups.filter(group => referenced.has(group.file.toLowerCase()))
-    .flatMap(group => group.parts.map(part => part.index)));
-  if (removed.size) {
-    viewer.removeParts(removed);
-    count = 0;
-    for (const group of roots) for (const part of group.parts) part.index = count++;
-  }
-  return { groups: roots, count };
-}
+export { useAppearance };
 
 export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, historyTools }: {
   cadTools?: ReactNode;
   historyTools?: ReactNode;
-  groupControls?:GroupControls;
-  focusIssue?:{id:string};
+  groupControls?: GroupControls;
+  focusIssue?: { id: string };
   previewing?: boolean;
   exportBlocked?: boolean;
   projectName?: string;
   decoded?: GeometryCache;
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
   onBack?: () => void;
-  outline?: (id:string)=>ReactNode;
-  onPartSelect?: (id:string)=>void;
+  outline?: (id: string) => ReactNode;
+  onPartSelect?: (id: string) => void;
   warnings?: string[];
   /** null while opening MSCAD, undefined for standalone model files. */
-  path: string; assembly?: boolean; hidden?: boolean; project?: ProjectStream|null;
+  path: string; assembly?: boolean; hidden?: boolean; project?: ProjectStream | null;
   thumbnail?: { current: HTMLCanvasElement | null };
   sketches?: import("@/lib/cad/mscad").Sketch[];
   onSketch?: (face: NonNullable<ReturnType<ModelViewer["sketchFace"]>>) => void;
 }) {
   const workspace = useContext(ModelWorkspace);
-  const live=useLiveBuild();
+  const live = useLiveBuild();
   const expanded = workspace && workspace.mode !== "split";
   const [groups, setGroups] = useState<StepGroup[]>([]);
-  const [treeOpen, setTreeOpen] = useState(()=>useAppearance.getState().treeOpen??true);
+  const [treeOpen, setTreeOpen] = useState(() => useAppearance.getState().treeOpen ?? true);
   const [exportOpen, setExportOpen] = useState(false);
   const warningCount = warnings?.length ?? 0;
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -135,25 +68,27 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const [reveal, setReveal] = useState<Part | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelViewer | null>(null);
-  const fallback=project?.fallback;
-  useEffect(()=>{
-    if(!focusIssue)return;
+  const fallback = project?.fallback;
+
+  useEffect(() => {
+    if (!focusIssue) return;
     setTreeOpen(true);
-    if(fallback?.part.id===focusIssue.id){
-      const index=groups.at(-1)?.parts[0]?.index;
-      if(index!==undefined)viewerRef.current?.zoomToPart(index);
-    }else{
-      const index=project?.items.findIndex(item=>item.part.id===focusIssue.id);
-      const target=index!==undefined?groups[index]?.parts[0]:undefined;
-      if(!target)return;
+    if (fallback?.part.id === focusIssue.id) {
+      const index = groups.at(-1)?.parts[0]?.index;
+      if (index !== undefined) viewerRef.current?.zoomToPart(index);
+    } else {
+      const index = project?.items.findIndex(item => item.part.id === focusIssue.id);
+      const target = index !== undefined ? groups[index]?.parts[0] : undefined;
+      if (!target) return;
       setIsolated(null);
-      setHidden(previous=>changeVisibility(previous,[target],true));
+      setHidden(previous => changeVisibility(previous, [target], true));
       setQuery("");
       setSelected(target.id);
       setReveal(target);
       viewerRef.current?.zoomToPart(target.index);
     }
-  },[focusIssue,groups,fallback,project]);
+  }, [focusIssue, groups, fallback, project]);
+
   const [orientation, setOrientation] = useState<ReturnType<ModelViewer["beginOrientation"]>>();
   const previewCanvas = useRef<HTMLCanvasElement>(null);
   const [previewDirection, setPreviewDirection] = useState<ViewDirection>([1, 1, 1]);
@@ -164,6 +99,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     });
     return () => cancelAnimationFrame(frame);
   }, [orientation, previewDirection, tabHidden]);
+
   const pointerDown = useRef<{ x: number; y: number; button: number; id: number } | null>(null);
   const [sendMenu, setSendMenu] = useState<{ x: number; y: number; selection: PickedFace[]; mesh?: number } | null>(null);
   const menuPart = sendMenu?.mesh === undefined ? undefined : parts[sendMenu.mesh];
@@ -188,16 +124,16 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
 
-  useEffect(()=>()=>{
+  useEffect(() => () => {
     viewerRef.current?.dispose();
-    viewerRef.current=null;
-  },[path]);
+    viewerRef.current = null;
+  }, [path]);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    if(project===null){
-      setState({status:"loading"});
+    if (project === null) {
+      setState({ status: "loading" });
       setGroups([]);
       setPicked([]);
       return;
@@ -220,7 +156,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     signal.addEventListener("abort", reader.dispose, { once: true });
     signal.addEventListener("abort", release, { once: true });
 
-    setState({ status: "loading",done:0,total:project?.total });
+    setState({ status: "loading", done: 0, total: project?.total });
     setOrientation(undefined);
     setTool(null);
     setSpread(0);
@@ -244,48 +180,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
         localViewer.setKeepSharp(useMotionQuality.getState().keepSharp);
         localViewer.setEdges(edgesRef.current);
         localViewer.setDisplayMode(useAppearance.getState().mode);
-        let parts: number;
+        let partsCount: number;
         let unit: LoadedModel["unit"] = "mm";
         let brep = true;
         if (project) {
-          const list: StepGroup[] = [];
-          let nextProgress=0;
-          parts = 0;
-          const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory;
-          const width=stepConcurrency(project.total,navigator.hardwareConcurrency||2,memory);
-          const lanes=Array.from({length:width},(_,i)=>i?new ModelReader():reader);
-          const dispose=()=>lanes.slice(1).forEach(lane=>lane.dispose());
-          signal.addEventListener("abort",dispose,{once:true});
-          const {Color}=await import("three");
-          const cache=decoded??new GeometryCache();
-          try {
-            for await(const batch of project.batches(signal)){
-              const stream=decodeParts(batch.map(p=>p.solid),width,cache,(solid,i)=>{
-                const bytes=Object.assign(new Uint8Array(solid.step.slice(0)),{nativePacket:solid.packet.slice(0)});
-                return lanes[i].read(bytes,"part.step",false);
-              },signal);
-              let index=0;
-              for await(const model of stream) {
-                const {part,solid,treePath}=batch[index++];
-                const file = part.name + "-" + part.id.slice(0, 8) + ".step";
-                signal.throwIfAborted();
-                const rgb = new Color(part.color);
-                const meshes = model.meshes.map(mesh => ({ ...mesh, name: part.name, color: [rgb.r, rgb.g, rgb.b] as [number,number,number] }));
-                const pathLabels = treePath ?? (part.folder ? [part.folder] : []);
-                list.push({ file, partName: part.name, source: new Uint8Array(solid.step), meshes, parts: partsFor(file, meshes, parts, pathLabels, !!part.group && !!treePath).map(p=>({...p,partId:part.id})) });
-                parts += meshes.length;
-                await localViewer.append({ ...model, meshes }, signal, file);
-                signal.throwIfAborted();
-                const now=performance.now();
-                if(now>=nextProgress || list.length===project.total){
-                  setState({status:"loading",done:list.length,total:project.total});
-                  nextProgress=now+16;
-                }
-              }
-            }
-            signal.throwIfAborted();
-          } finally {signal.removeEventListener("abort",dispose);dispose();}
-          setGroups(list);
+          const result = await loadProjectStream(project, signal, reader, localViewer, decoded, setState);
+          partsCount = result.parts;
+          setGroups(result.groups);
         } else if (assembly) {
           const result = await loadAssembly(path, signal, reader, localViewer, setState);
           signal.throwIfAborted();
@@ -296,42 +197,29 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               : "Không tìm thấy file .step hoặc .stp ngay trong thư mục này.") });
             return;
           }
-          parts = result.count;
+          partsCount = result.count;
           setGroups(result.groups);
         } else {
-          const bytes = isLocalModelPath(path) ? getLocalModelBytes(path) : await configApi.readModel(path, signal, true);
-          signal.throwIfAborted();
-          if (!bytes) {
+          const result = await loadSingleModel(path, signal, reader, localViewer);
+          if ("error" in result) {
             release();
-            setState({ status: "error", message: t.model.localExpired });
+            setState({ status: "error", message: result.error });
             return;
           }
-          const model = await reader.load(bytes, path);
-          signal.throwIfAborted();
-          parts = model.meshes.length;
-          if (!parts) {
-            release();
-            setState({ status: "error", message: t.model.empty });
-            return;
-          }
-          if ((parts > 1 || model.references?.length || model.meshes[0].ancestors?.length) && /\.ste?p$/i.test(path)) {
-            const file = localModelDisplayName(path);
-            setGroups([{ file, source: model.source, meshes: model.meshes, parts: partsFor(file, model.meshes, 0) }]);
-          }
-          unit = model.unit;
-          brep = model.brep;
-          await localViewer.append(model, signal);
-          signal.throwIfAborted();
+          if (result.groups.length) setGroups(result.groups);
+          partsCount = result.parts;
+          unit = result.unit;
+          brep = result.brep;
         }
-        setTreeOpen(project?.total===0 || (useAppearance.getState().treeOpen ?? (Boolean(project) || (host.clientWidth || initialWidth) >= 620)));
+        setTreeOpen(project?.total === 0 || (useAppearance.getState().treeOpen ?? (Boolean(project) || (host.clientWidth || initialWidth) >= 620)));
         if (sketches) localViewer.showSketches(sketches);
-        if(project?.fallback?.sketch)localViewer.showSketches([project.fallback.sketch],0xe04732);
-        if(project?.missingRegions.length)localViewer.showMissingRegions(project.missingRegions);
+        if (project?.fallback?.sketch) localViewer.showSketches([project.fallback.sketch], 0xe04732);
+        if (project?.missingRegions.length) localViewer.showMissingRegions(project.missingRegions);
         localViewer.setLoading(false);
-        if (thumbnail && project && !project.fallback && project.items.length===project.total) {
+        if (thumbnail && project && !project.fallback && project.items.length === project.total) {
           const canvas = document.createElement("canvas");
           canvas.width = canvas.height = 256;
-          localViewer.previewOrientation([1,1,1],canvas);
+          localViewer.previewOrientation([1, 1, 1], canvas);
           thumbnail.current = canvas;
         }
         cacheRef.current = reader.cache;
@@ -342,7 +230,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               localViewer.box.max.y - localViewer.box.min.y,
               localViewer.box.max.z - localViewer.box.min.z,
             ] as [number, number, number]);
-        setState({ status: "ready", parts, size: dims, unit, brep });
+        setState({ status: "ready", parts: partsCount, size: dims, unit, brep });
       } catch (error) {
         if (signal.aborted) return;
         release();
@@ -354,22 +242,14 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
 
     return () => {
       // A different stream in the same project reuses this viewer. Explicit cancel still releases it.
-      if(project)signal.removeEventListener("abort",release);
+      if (project) signal.removeEventListener("abort", release);
       controller.abort();
     };
   }, [path, reloadKey, assembly, project, thumbnail, sketches, decoded]);
 
-  useEffect(() => {
-    viewerRef.current?.setKeepSharp(keepSharp);
-  }, [keepSharp]);
-
-  useEffect(() => {
-    viewerRef.current?.setDisplayMode(mode);
-  }, [mode]);
-
-  useEffect(() => {
-    viewerRef.current?.setEdges(edges);
-  }, [edges]);
+  useEffect(() => { viewerRef.current?.setKeepSharp(keepSharp); }, [keepSharp]);
+  useEffect(() => { viewerRef.current?.setDisplayMode(mode); }, [mode]);
+  useEffect(() => { viewerRef.current?.setEdges(edges); }, [edges]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -419,7 +299,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
 
   const selectPart = (part: Part) => {
     if (!visible(part)) toggleParts([part], true);
-    if(part.partId)onPartSelect?.(part.partId);
+    if (part.partId) onPartSelect?.(part.partId);
     setSelected(!part.partId && chosen === part ? null : part.id);
   };
 
@@ -455,8 +335,15 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      if (orientation) closeOrientation();
-      else openOrientation();
+      if (orientation) {
+        orientation.finish();
+        setOrientation(undefined);
+        host.focus({ preventScroll: true });
+      } else {
+        setSendMenu(null);
+        setPreviewDirection([1, 1, 1]);
+        setOrientation(viewerRef.current?.beginOrientation());
+      }
     };
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
@@ -541,7 +428,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     if (part) {
       setSelected(part.id);
       if (!measureMode && !event.shiftKey) {
-        if(part.partId)onPartSelect?.(part.partId);
+        if (part.partId) onPartSelect?.(part.partId);
         if (!filtered.some(({ matches }) => matches.includes(part))) setQuery("");
         setTreeOpen(true);
         setReveal(part);
@@ -549,68 +436,27 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     }
     if (exploded) return;
     if (measureMode || event.shiftKey) {
-      setPicked((current) => (current.length === 1 ? [current[0], hit] : [hit]));
+      setPicked(current => (current.length === 1 ? [current[0], hit] : [hit]));
       return;
     }
-    setPicked((current) =>
+    setPicked(current =>
       current.length === 1 && current[0].mesh === hit.mesh && current[0].face === hit.face ? [] : [hit],
     );
   };
 
   const unit = state.status === "ready" && state.unit ? state.unit : "";
-
-  const pairMeasure = useMemo(() => {
-    if (picked.length !== 2) return null;
-    const [a, b] = picked;
-    const dist = a.point.distanceTo(b.point);
-    const dx = Math.abs(b.point.x - a.point.x);
-    const dy = Math.abs(b.point.y - a.point.y);
-    const dz = Math.abs(b.point.z - a.point.z);
-    const gap = stepPlaneGap(a.surface, b.surface);
-    const parallel = a.normal && b.normal && Math.abs(a.normal.dot(b.normal)) > 0.999999;
-    const planeDist = gap ?? (parallel && a.normal && !(a.surface?.plane && b.surface?.plane)
-      ? Math.abs(b.point.clone().sub(a.point).dot(a.normal)) : null);
-    return { dist, dx, dy, dz, planeDist, analytic: gap !== null };
-  }, [picked]);
+  const pairMeasure = useMemo(() => computePairMeasure(picked), [picked]);
 
   const sendToChat = () => {
     if (picked.length === 0) return;
-    const isLocal = isLocalModelPath(path);
-    const fileName = localModelDisplayName(path);
-    const suffix = unit ? ` ${unit}` : "";
-    const lines = [`Mô hình 3D: ${isLocal ? fileName : path}`];
-    lines.push("- B-Rep: tính từ hình học STEP. Dấu ≈: gần đúng theo lưới hiển thị.");
-    if (state.status === "ready") {
-      lines.push(`- Kích thước tổng: ≈ ${fmt(state.size[0])} × ${fmt(state.size[1])} × ${fmt(state.size[2])}${suffix} (${state.parts} chi tiết)`);
-    }
-    picked.forEach((face, idx) => {
-      const part=project?.items[groups.findIndex(g=>g.parts.some(p=>p.index===face.mesh))]?.part;
-      if(part) lines.push("- Part ID: "+part.id);
-      const label = t.model.faceLabel(face.brep, face.face);
-      const normalText = face.normal
-        ? `pháp tuyến (${fmtNormal(face.normal.x)}, ${fmtNormal(face.normal.y)}, ${fmtNormal(face.normal.z)})`
-        : t.model.curved;
-      lines.push(
-        `- Lựa chọn ${idx + 1}: ${face.part} · ${label}${face.surface ? " · STEP #" + face.surface.id : ""} · diện tích ${face.surface?.area != null ? "B-Rep " : "≈ "}${fmt(face.area)}${unit ? ` ${unit}²` : ""} · ≈ ${normalText} · điểm ≈ (${fmt(face.point.x)}, ${fmt(face.point.y)}, ${fmt(face.point.z)})`,
-      );
-      if (face.surface?.diameter) lines.push(`- Đường kính B-Rep: Ø${fmt(face.surface.diameter)}${suffix}`);
-    });
-    if (pairMeasure) {
-      lines.push(`- Khoảng cách giữa 2 điểm: ≈ ${fmt(pairMeasure.dist)}${suffix} (ΔX ${fmt(pairMeasure.dx)}, ΔY ${fmt(pairMeasure.dy)}, ΔZ ${fmt(pairMeasure.dz)})`);
-      if (pairMeasure.planeDist !== null) {
-        lines.push(`- Khoảng cách vuông góc giữa 2 mặt song song: ${pairMeasure.analytic ? "B-Rep " : "≈ "}${fmt(pairMeasure.planeDist)}${suffix}`);
-      }
-    }
-    const label = picked.length === 2 && pairMeasure
-      ? `${fileName} · Đo ${pairMeasure.analytic ? "" : "≈ "}${fmt(pairMeasure.planeDist ?? pairMeasure.dist)}${suffix}`
-      : `${fileName} · ${t.model.faceLabel(picked[0].brep, picked[0].face)}`;
-    window.dispatchEvent(new CustomEvent("mutis-preview-selection", { detail: { label, text: lines.join("\n") } }));
+    const detail = buildSelectionPayload({ path, unit, state, picked, pairMeasure, project, groups });
+    window.dispatchEvent(new CustomEvent("mutis-preview-selection", { detail }));
     notify(t.model.sentToChat);
   };
 
   const single = picked.length === 1 ? picked[0] : null;
-  const loadingProject=project!==undefined && state.status==="loading";
-  const emptyProject=!!project && state.status==="ready" && !state.parts;
+  const loadingProject = project !== undefined && state.status === "loading";
+  const emptyProject = !!project && state.status === "ready" && !state.parts;
   const unitSuffix = unit ? ` ${unit}` : "";
 
   return (
@@ -663,7 +509,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           aria-label="Mô hình 3D · Space để chọn hướng nhìn"
           aria-keyshortcuts="Space"
           className={`${styles.canvasHost} ${measureMode ? styles.canvasHostMeasure : ""}`}
-          style={project && !live && state.status==="loading"?{visibility:"hidden"}:undefined}
+          style={project && !live && state.status === "loading" ? { visibility: "hidden" } : undefined}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerCancel={() => { pointerDown.current = null; }}
@@ -684,7 +530,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           <ContextMenu x={treeMenu.x} y={treeMenu.y} label={treeMenu.label} onClose={() => setTreeMenu(null)}
             items={[{
               id: "visibility", label: (showTarget ? "Hiện " : "Ẩn ") + treeMenu.label,
-              icon: showTarget ? <Eye size={16}/> : <EyeOff size={16}/>,
+              icon: showTarget ? <Eye size={16} /> : <EyeOff size={16} />,
               onSelect: () => toggleParts(treeMenu.items, !!showTarget),
             }]} />
         )}
@@ -696,150 +542,71 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
                 { id: "send-to-chat", label: t.model.sendToChat, icon: <Send size={15} />, onSelect: sendToChat },
               ] : []),
               ...(menuPart ? [
-                { id: "hide", label: "Ẩn vật thể", icon: <EyeOff size={16}/>, onSelect: () => toggleParts([menuPart], false) },
+                { id: "hide", label: "Ẩn vật thể", icon: <EyeOff size={16} />, onSelect: () => toggleParts([menuPart], false) },
               ] : []),
               ...(solo ? [
-                { id: "restore", label: "Khôi phục hiển thị", icon: <Focus size={16}/>, onSelect: () => setIsolated(null) },
+                { id: "restore", label: "Khôi phục hiển thị", icon: <Focus size={16} />, onSelect: () => setIsolated(null) },
               ] : menuPart ? [
-                { id: "isolate", label: "Chỉ hiện vật thể này", icon: <Focus size={16}/>, onSelect: () => setIsolated(menuPart.id) },
+                { id: "isolate", label: "Chỉ hiện vật thể này", icon: <Focus size={16} />, onSelect: () => setIsolated(menuPart.id) },
               ] : []),
               ...(hidden.size ? [
-                { id: "show-all", label: "Hiện tất cả", icon: <Eye size={16}/>, onSelect: () => toggleParts(parts, true) },
+                { id: "show-all", label: "Hiện tất cả", icon: <Eye size={16} />, onSelect: () => toggleParts(parts, true) },
               ] : []),
             ]} />
         )}
 
-        <Toolbar className={styles.floatingBar} data-cad={!!cadTools || undefined}>
-          <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.fit}>
-            {onBack && <>
-              <Button variant="plain" type="button" className={styles.chipBtn} title="Về danh sách MSCAD" aria-label="Về danh sách MSCAD" onClick={onBack}>
-                {/* eslint-disable-next-line @next/next/no-img-element -- the small app mark, as in the sidebar */}
-                <img src="/app/brand/mutis-logo.svg" width={16} height={16} alt="" />
-              </Button>
-              <span className={styles.divider} data-collapse="fit" aria-hidden="true" />
-            </>}
-            {historyTools}
-            {historyTools && <span className={styles.divider} aria-hidden="true" />}
-            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse={onBack ? "fit" : undefined} title={t.model.fit} onClick={() => setView("iso")}>
-              <Maximize2 size={13} aria-hidden="true" />
-              <span>{t.model.fit}</span>
-            </Button>
-            <span className={styles.divider} data-collapse="compass" aria-hidden="true" />
-            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("top")}>{t.model.top}</Button>
-            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("front")}>{t.model.front}</Button>
-            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="views" onClick={() => setView("right")}>{t.model.right}</Button>
-            <Button variant="plain" type="button" className={styles.chipBtn} data-collapse="compass" title="Hướng nhìn (Space)" aria-label="Hướng nhìn (Space)"
-              disabled={state.status !== "ready"} onClick={openOrientation}><Compass size={15} /></Button>
-          </div>
-
-          {cadTools}
-          <DisplayTools cad={!!cadTools}
-            mode={
-              <Dropdown className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
-                onChange={event => useAppearance.setState({ mode: event.target.value as DisplayMode })}>
-                <option>Original</option>
-                <option>CAD</option>
-                <option>Studio</option>
-              </Dropdown>}
-            background={
-              <Dropdown className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
-                onChange={event => useAppearance.setState({ background: event.target.value })}>
-                <option value="auto">Nền tự động</option>
-                <option value="light">Nền sáng</option>
-                <option value="dark">Nền tối</option>
-                <option value="gradient">Nền chuyển sắc</option>
-              </Dropdown>}
-            detail={<>
-              <Button variant="plain"
-                type="button"
-                className={styles.chipBtn}
-                aria-pressed={edges}
-                title={t.model.edgesTitle}
-                onClick={() => setEdges((v) => !v)}
-              >
-                <Box size={13} aria-hidden="true" />
-                <span>{t.model.edges}</span>
-              </Button>
-              <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={keepSharp}
-                aria-label={t.model.keepSharpTitle} title={t.model.keepSharpTitle} onClick={toggleSharp}>
-                <ScanEye size={14} aria-hidden="true" />
-                <span>{t.model.keepSharp}</span>
-              </Button>
-            </>}
-            measure={
-              <Button variant="plain"
-                type="button"
-                className={styles.chipBtn}
-                aria-pressed={measureMode}
-                disabled={loadingProject || emptyProject || previewing || !!fallback || exploded}
-                title={t.model.measureTitle}
-                onClick={() => {
-                  setMeasureMode((v) => !v);
-                  setPicked([]);
-                }}
-              >
-                <Ruler size={13} aria-hidden="true" />
-                <span>{t.model.measure}</span>
-              </Button>}
-            section={(state.status === "ready" || loadingProject) && <>
-              <Button variant="plain" type="button" disabled={loadingProject || emptyProject} className={styles.chipBtn} aria-pressed={tool === "section"}
-                title="Mặt cắt hiển thị" onClick={() => changeTool(tool === "section" ? null : "section")}>
-                <Scissors size={13} /> <span>Cắt</span>
-              </Button>
-              {(state.status==="ready"?state.parts>1:(project?.total??0)>1) && <Button variant="plain" type="button" disabled={loadingProject} className={styles.chipBtn} aria-pressed={tool === "explode"}
-                title="Tách cụm để xem" onClick={() => changeTool(tool === "explode" ? null : "explode")}>
-                <Layers size={13} /> <span>Tách</span>
-              </Button>}
-            </>}
-            reload={<Button variant="plain"
-              type="button"
-              className={`${styles.chipBtn} ${styles.reloadBtn}`}
-              aria-label={t.model.reload}
-              title={t.model.reload}
-              onClick={() => setReloadKey((k) => k + 1)}
-            >
-              <RotateCw size={14} aria-hidden="true" /><span>Tải lại</span>
-            </Button>}
-          />
-        </Toolbar>
+        {renderModelToolbar({
+          state,
+          project,
+          loadingProject,
+          emptyProject,
+          previewing,
+          hasFallback: !!fallback,
+          exploded,
+          mode,
+          background,
+          edges,
+          keepSharp,
+          measureMode,
+          tool,
+          onBack,
+          cadTools,
+          historyTools,
+          onSetView: setView,
+          onChangeMode: nextMode => useAppearance.setState({ mode: nextMode }),
+          onChangeBackground: nextBg => useAppearance.setState({ background: nextBg }),
+          onOpenOrientation: openOrientation,
+          onToggleEdges: () => setEdges(v => !v),
+          onToggleSharp: toggleSharp,
+          onToggleMeasure: () => { setMeasureMode(v => !v); setPicked([]); },
+          onChangeTool: changeTool,
+          onReload: () => setReloadKey(k => k + 1),
+        })}
         {tool && state.status === "ready" && (
-          <div data-glass="preview-chrome" className={styles.viewTools} role="group" aria-label={tool === "section" ? "Mặt cắt" : "Tách cụm"}>
-            {tool === "section" ? <>
-              {(["x", "y", "z"] as const).map(a => (
-                <Button variant="plain" key={a} type="button" className={styles.chipBtn} aria-pressed={axis === a}
-                  onClick={() => { setAxis(a); setPicked([]); }}>{a.toUpperCase()}</Button>
-              ))}
-              <Button variant="plain" type="button" className={`${styles.chipBtn} ${styles.viewIconBtn}`} aria-pressed={reverse}
-                title="Đảo hướng mặt cắt" aria-label="Đảo hướng mặt cắt"
-                onClick={() => { setReverse(!reverse); setPicked([]); }}><ArrowLeftRight size={14} aria-hidden="true" /></Button>
-            </> : clusters.length > 1 && (
-              <Button variant="plain" type="button" className={`${styles.chipBtn} ${styles.viewIconBtn}`} aria-pressed={byGroup}
-                title="Tách theo nhóm" aria-label="Tách theo nhóm"
-                onClick={() => setByGroup(!byGroup)}><Group size={14} aria-hidden="true" /></Button>
-            )}
-            <label>
-              <Input type="range" min={0} max={100} value={tool === "section" ? cut : spread}
-                aria-label={tool === "section" ? "Vị trí mặt cắt" : "Mức tách cụm"}
-                onChange={event => {
-                  setPicked([]);
-                  if (tool === "section") setCut(event.target.valueAsNumber);
-                  else { setMeasureMode(false); setSpread(event.target.valueAsNumber); }
-                }} />
-              <output>{tool === "section" ? cut : spread}%</output>
-            </label>
-            <Button variant="plain" type="button" className={`${styles.chipBtn} ${styles.viewIconBtn}`}
-              title="Hoàn nguyên" aria-label="Hoàn nguyên"
-              onClick={() => changeTool(null)}><RotateCcw size={14} aria-hidden="true" /></Button>
-          </div>
+          <ModelViewTools
+            tool={tool}
+            axis={axis}
+            cut={cut}
+            reverse={reverse}
+            spread={spread}
+            byGroup={byGroup}
+            clusterCount={clusters.length}
+            onChangeAxis={a => { setAxis(a); setPicked([]); }}
+            onToggleReverse={() => { setReverse(v => !v); setPicked([]); }}
+            onToggleByGroup={() => setByGroup(v => !v)}
+            onChangeCut={value => { setPicked([]); setCut(value); }}
+            onChangeSpread={value => { setPicked([]); setMeasureMode(false); setSpread(value); }}
+            onChangeTool={changeTool}
+          />
         )}
 
         {state.status === "loading" && !previewing && (
           <div className={styles.progress}>
             <Spinner inline />
-            <span role="status">{project===null?"Đang mở bản vẽ…":project?.total?`Đang dựng ${state.done??0}/${project.total} chi tiết…`:state.total
+            <span role="status">{project === null ? "Đang mở bản vẽ…" : project?.total ? `Đang dựng ${state.done ?? 0}/${project.total} chi tiết…` : state.total
               ? `${state.done}/${state.total} file · ${Math.floor(100 * (state.done ?? 0) / state.total)}%${state.failed ? ` · ${state.failed} lỗi` : ""}`
               : "Đang tải…"}</span>
-            {project!==null && <Button size="sm" onClick={() => {
+            {project !== null && <Button size="sm" onClick={() => {
               cancelRef.current?.abort();
               setState({ status: "cancelled" });
             }}>Hủy</Button>}
@@ -859,13 +626,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           </div>
         )}
 
-        {emptyProject && project?.total===0 && !sketches?.some(s=>s.strokes.length) && (
+        {emptyProject && project?.total === 0 && !sketches?.some(s => s.strokes.length) && (
           <div className={styles.hud}>Chọn Sketch hoặc Tạo khối trên thanh công cụ phía trên.</div>
         )}
         {state.status === "ready" && !emptyProject && (
           <div className={styles.hud}>
             <span className={styles.dims}>
-              {fallback?fallback.part.name:<>≈ {fmt(state.size[0])} × {fmt(state.size[1])} × {fmt(state.size[2])}{unitSuffix} · {t.model.parts(state.parts)}</>}
+              {fallback ? fallback.part.name : <>≈ {fmt(state.size[0])} × {fmt(state.size[1])} × {fmt(state.size[2])}{unitSuffix} · {t.model.parts(state.parts)}</>}
             </span>
             <span className={styles.hint}>{exploded ? "Tạm khóa đo khi tách cụm · Xuất STEP giữ vị trí gốc"
               : tool === "section" ? "Chỉ cắt để xem · Đo toàn mặt và xuất hình gốc"

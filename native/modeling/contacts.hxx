@@ -1,7 +1,7 @@
 // One build per component. Bounding boxes only rule out contact; they never prove it.
 extern "C" bool mutis_contacts(const double* const* programs,const size_t* sizes,size_t n,
                                double* bounds,uint8_t* contacts,double* gaps,const double* fits,
-                               size_t count,FitResult* results) noexcept {
+                               size_t count,FitResult* results,double* volumes) noexcept {
     try {
         std::vector<TopoDS_Shape> shapes(n);
         std::vector<Bnd_Box> boxes(n);
@@ -36,6 +36,7 @@ extern "C" bool mutis_contacts(const double* const* programs,const size_t* sizes
                     if(std::min(a[k+3],b[k+3])-std::max(a[k],b[k])<=1e-6) possible=false;
                 const double volume=possible ? commonVolume(shapes[i],shapes[j]) : 0;
                 if(!std::isfinite(volume) || volume<0) return false;
+                volumes[i*n+j]=volumes[j*n+i]=volume;
                 contacts[i*n+j]=contacts[j*n+i]=volume>1e-6 ? 2 : 1;
             }
         }

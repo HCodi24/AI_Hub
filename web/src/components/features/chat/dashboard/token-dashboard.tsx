@@ -34,7 +34,7 @@ function CumulativeChart({ series }: { series: ReturnType<typeof chatTokenSeries
       <desc>{t.cumulativeDesc}</desc>
       <text x="0" y="10" className={styles.axisTitle}>{t.cumulativeAxis}</text>
       {[0, 1, 2, 3].map(i => <g key={i}>
-        <path data-glass="dash-grid" d={`M42 ${y(max * i / 3)}H342`} stroke={i ? "#e2e8f0" : "#94a3b8"} />
+        <path data-glass="dash-grid" d={`M42 ${y(max * i / 3)}H342`} stroke={i ? "var(--border)" : "var(--muted)"} />
         <text x="36" y={y(max * i / 3) + 4} textAnchor="end">{formatCompact(max * i / 3)}</text>
       </g>)}
       <text x="42" y="192">{formatTokens(0)}</text>
@@ -44,7 +44,7 @@ function CumulativeChart({ series }: { series: ReturnType<typeof chatTokenSeries
         const d = entry.points.map((point, i) => i ? `H${x(point.step)}V${y(point.total)}` : `M${x(point.step)} ${y(point.total)}`).join(" ");
         return <g key={`series:${entry.model}`}>
           <path d={d} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-          {last && <circle data-glass="dash-dot" cx={x(last.step)} cy={y(last.total)} r="4.5" fill={color} stroke="#fff" strokeWidth="2">
+          {last && <circle data-glass="dash-dot" cx={x(last.step)} cy={y(last.total)} r="4.5" fill={color} stroke="var(--surface)" strokeWidth="2">
             <title>{`${modelName(entry.model)} — ${t.modelRow(modelName(entry.model), formatTokens(last.input), formatTokens(last.output))}; ${t.cumulativeAxis}: ${formatTokens(last.total)}`}</title>
           </circle>}
         </g>;
@@ -154,7 +154,7 @@ function ReplyBars({ replies }: { replies: Replies }) {
   return <svg data-glass="dash-chart" className={styles.chart} viewBox="0 0 355 205" role="img" aria-label={t.perReplyTitle}>
     <title>{t.perReplyTitle}</title>
     {[0, 1, 2, 3].map(i => <g key={i}>
-      <path data-glass="dash-grid" d={`M55 ${y(max * i / 3)}H335`} stroke="#e1e0d9" />
+      <path data-glass="dash-grid" d={`M55 ${y(max * i / 3)}H335`} stroke="var(--border)" />
       <text x="50" y={y(max * i / 3) + 4} textAnchor="end">{formatCompact(max * i / 3)}</text>
     </g>)}
     {replies.map((r, i) => {

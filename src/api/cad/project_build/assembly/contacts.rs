@@ -23,6 +23,7 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
         .map(|i| serde_json::from_value(input.request(i).map_err(|_| BAD)?).map_err(|_| BAD))
         .collect::<Result<Vec<_>, _>>()?;
     let mut pairs = vec![];
+    let mut embedded = vec![false; n * n];
     let mut invalid = vec![None; n];
     let mut details = vec![Vec::new(); n];
     let mut indices = vec![];
@@ -37,6 +38,10 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
                 .filter(|&j| j != i)
             {
                 if let Some(pair) = fit_request(input, i, j, f) {
+                    if f["kind"] == "embed" {
+                        embedded[i * n + j] = true;
+                        embedded[j * n + i] = true;
+                    }
                     indices.push(index);
                     pairs.push(pair)
                 } else {
@@ -49,7 +54,7 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
             }
         }
     }
-    let (bounds, links, results) = native_step::contacts(requests, pairs.clone()).await?;
+    let (bounds, links, results, volumes) = native_step::contacts(requests, pairs.clone()).await?;
     let mut seated = vec![false; n * n];
     for ((pair, result), index) in pairs.iter().zip(results).zip(indices) {
         let (i, j) = (pair[0] as usize, pair[1] as usize);
@@ -121,6 +126,10 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
                     detail["reversePointMm"] = json!(result.reverse.point);
                 }
             }
+            detail["host"] = parts[j]["id"].clone();
+            if pair[2] > 0. {
+                detail["feature"] = json!(pair[2] as usize);
+            }
             if matches!(detail["reason"].as_str(),Some("TRAVEL"|"HINGE_AXIS")) {
                 if let Some(first)=details[i].iter_mut().find(|d|d["reason"]==detail["reason"]){
                     first["hingeIndices"].as_array_mut().ok_or(BAD)?.push(json!(index));
@@ -131,7 +140,7 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
             } else { details[i].push(detail); }
         }
         match result.status {
-            1 if links[i * n + j] != 2 => {
+            1 if links[i * n + j] != 2 || embedded[i * n + j] => {
                 seated[i * n + j] = true;
                 seated[j * n + i] = true;
             }
@@ -177,7 +186,8 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
             });
         // OCCT reports 1 for contact and 2 for positive common volume.
         // Report each pair on the smaller component, even when it is mounted.
-        let overlaps = |j: usize| links[i * n + j] == 2;
+        // Only an explicit embed may share volume with its declared host.
+        let overlaps = |j: usize| links[i * n + j] == 2 && !embedded[i * n + j];
         let collision = (0..n).any(|j| {
             overlaps(j) && (area(b) < area(&bounds[j]) || (area(b) == area(&bounds[j]) && i < j))
         });
@@ -310,8 +320,12 @@ pub(in super::super) async fn check(input: &Input, suggest: bool) -> Result<Valu
                     }
             })
             .map(|j| {
-                json!({"id":parts[j]["id"],"name":parts[j]["name"],"bounds":bounds[j],
-                "xyz":parts[j]["xyz"],"yaw":parts[j]["yaw"],"mount":parts[j]["mount"]})
+                let mut target = json!({"id":parts[j]["id"],"name":parts[j]["name"],"bounds":bounds[j],
+                "xyz":parts[j]["xyz"],"yaw":parts[j]["yaw"],"mount":parts[j]["mount"]});
+                if collision {
+                    target["volumeMm3"] = json!(volumes[i * n + j]);
+                }
+                target
             })
             .collect();
         issues.push(json!({"partId":p["id"],"code":code,"fit":details[i].first(),"fitErrors":details[i],"bounds":b,"outside":outside,"locked":locked,"targets":targets}));

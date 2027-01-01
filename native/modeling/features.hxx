@@ -1,5 +1,7 @@
 #pragma once
 #include <Geom_BezierCurve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <GeomConvert.hxx>
 #include <TColgp_Array1OfPnt.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -72,7 +74,7 @@ struct Profile {
     TopoDS_Wire wire; // The first contour: the whole of a path or a loft section.
     std::vector<TopoDS_Wire> loops;
     std::vector<size_t> starts;
-    Profile(const double*& p,const double* end,BuildFailure& failure) {
+    Profile(const double*& p,const double* end,BuildFailure& failure,int revolveAxis=-1) {
         if (end-p<7) throw std::invalid_argument("plane");
         gp_Dir n(p[3],p[4],p[5]);
         axes=gp_Ax2(gp_Pnt(p[0],p[1],p[2]),n,std::hypot(p[3],p[4])<1e-8 ? gp::DX() : gp_Dir(-p[4],p[3],0));
@@ -141,6 +143,18 @@ struct Profile {
                 case 1: {
                     const auto mid=polar(p[7]/2),finish=polar(p[7]);
                     checkSegment(b,mid,finish);
+                    if(revolveAxis>=0) {
+                        const gp_Ax1 axis(axes.Location(),revolveAxis==0?axes.XDirection():axes.YDirection());
+                        const gp_Lin lineOfRotation(axis);
+                        // STEP readers can lose a circular meridian at a pole when its
+                        // centre is slightly off-axis. Preserve the exact arc as a rational spline.
+                        if(lineOfRotation.Distance(b)<=Precision::Confusion() ||
+                           lineOfRotation.Distance(finish)<=Precision::Confusion()) {
+                            auto curve=GC_MakeArcOfCircle(b,mid,finish).Value();
+                            add(BRepBuilderAPI_MakeEdge(GeomConvert::CurveToBSplineCurve(curve)).Edge());
+                            break;
+                        }
+                    }
                     arc(b,mid,finish);break;
                 }
                 case 2: add(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(a,n,axes.XDirection()),r)).Edge());break;
@@ -348,7 +362,7 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
         const gp_Dir dir=axis==0?gp::DX():axis==1?gp::DY():gp::DZ();
         if(op<=7) {
             failure.sketch=1;
-            Profile a(p,end,failure);
+            Profile a(p,end,failure,op==5?axis:-1);
             std::vector<size_t> regions;
             bool nested=false;
             auto face=a.face(failure,op==2 ? &regions : nullptr,(op==2 || op==3) ? &nested : nullptr);
@@ -454,8 +468,18 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
             p+=4*count;
             loft.Build();
             if(!loft.IsDone() || loft.Shape().ShapeType()!=TopAbs_SOLID) return false;
-            shape=loft.Shape();
-            if(solids && step<=32) solids->push_back({step,shape});
+            const auto rod=loft.Shape();
+            if(shape.IsNull()) shape=rod;
+            else {
+                BRepAlgoAPI_Fuse join(shape,rod);
+                if(!join.IsDone() || join.Shape().IsNull()) return failure.fail("INVALID_SOLID");
+                TopExp_Explorer bodies(join.Shape(),TopAbs_SOLID);
+                if(!bodies.More()) return failure.fail("INVALID_SOLID");
+                bodies.Next();
+                if(bodies.More()) return failure.fail("DISCONNECTED_ROD");
+                shape=join.Shape();
+            }
+            if(solids && step<=32) solids->push_back({step,rod});
         } else if(op==8 || op==9 || op==13 || (op>=16 && op<=19)) {
             const bool bevel=op==9 || op==17 || op==19;
             const bool selected=op>=16;

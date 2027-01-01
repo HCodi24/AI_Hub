@@ -155,7 +155,7 @@
   .resizeHandle:hover::after, .resizeHandle:focus-visible::after, .sidebar[data-resizing] .resizeHandle::after { background: var(--accent); }
   .resizeHandle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .sidebar[data-resizing], .sidebar[data-resizing] * { cursor: col-resize; user-select: none; }
-  .content { flex: none; width: calc(var(--sidebar-width, 320px) - 64px); box-sizing: border-box; border-bottom: 1px solid var(--sidebar-line); border-radius: var(--workspace-radius) 0 0 var(--workspace-radius); clip-path: inset(0); visibility: visible; transition: clip-path 450ms cubic-bezier(.2, .8, .2, 1), opacity 350ms ease, visibility 0s; }
+  .content { flex: none; width: calc(min(var(--sidebar-width, 320px), 33.333333vw) - 64px); box-sizing: border-box; border-bottom: 1px solid var(--sidebar-line); border-radius: var(--workspace-radius) 0 0 var(--workspace-radius); clip-path: inset(0); visibility: visible; transition: clip-path 450ms cubic-bezier(.2, .8, .2, 1), opacity 350ms ease, visibility 0s; }
   .collapsed { width: 64px; }
   .collapsed .content { clip-path: inset(0 100% 0 0); opacity: 0; visibility: hidden; pointer-events: none; transition: clip-path 450ms cubic-bezier(.2, .8, .2, 1), opacity 350ms ease, visibility 0s 450ms; }
   .collapsed .resizeHandle { display: none; }

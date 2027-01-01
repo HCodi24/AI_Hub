@@ -138,6 +138,7 @@
 }
 
 .openMenu {
+  inset: auto;
   margin: 0;
   width: 224px;
   padding: 4px;

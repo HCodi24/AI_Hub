@@ -115,7 +115,7 @@ pub(in super::super) struct FitResult {
     pub edge_mask: u32,
     pub region_count: u32,
 }
-pub(in super::super) type Contacts = (Vec<[f64;6]>,Vec<u8>,Vec<FitResult>);
+pub(in super::super) type Contacts = (Vec<[f64;6]>,Vec<u8>,Vec<FitResult>,Vec<f64>);
 #[cfg(not(feature="native-step"))]
 pub(in super::super) async fn contacts(_:Vec<Request>,_:Vec<[f64;7]>)->Result<Contacts,StatusCode>{
     Err(StatusCode::NOT_IMPLEMENTED)
@@ -128,7 +128,7 @@ pub(in super::super) async fn contacts(requests:Vec<Request>,pairs:Vec<[f64;7]>)
     tokio::task::spawn_blocking(move||{
         let _held=(ticket,permit);
         unsafe extern "C" {
-            fn mutis_contacts(p:*const *const f64,sizes:*const usize,n:usize,b:*mut f64,c:*mut u8,gaps:*mut f64,fits:*const f64,count:usize,results:*mut FitResult)->bool;
+            fn mutis_contacts(p:*const *const f64,sizes:*const usize,n:usize,b:*mut f64,c:*mut u8,gaps:*mut f64,fits:*const f64,count:usize,results:*mut FitResult,volumes:*mut f64)->bool;
         }
         let n=programs.len();
         let ptrs:Vec<_>=programs.iter().map(|p|p.as_ptr()).collect();
@@ -136,6 +136,7 @@ pub(in super::super) async fn contacts(requests:Vec<Request>,pairs:Vec<[f64;7]>)
         let mut bounds=vec![[0.;6];n];
         let mut links=vec![0;n*n];
         let mut gaps=vec![-1.;n*n];
+        let mut volumes=vec![0.;n*n];
         let mut results=vec![FitResult::default();pairs.len()];
         for f in &pairs {
             let (i,j)=(f[0] as usize,f[1] as usize);
@@ -143,10 +144,10 @@ pub(in super::super) async fn contacts(requests:Vec<Request>,pairs:Vec<[f64;7]>)
             gaps[i*n+j]=0.;gaps[j*n+i]=0.;
         }
         // All input slices and output buffers remain live for the synchronous call.
-        if !unsafe {mutis_contacts(ptrs.as_ptr(),sizes.as_ptr(),n,bounds.as_mut_ptr().cast(),links.as_mut_ptr(),gaps.as_mut_ptr(),pairs.as_ptr().cast(),pairs.len(),results.as_mut_ptr())}{
+        if !unsafe {mutis_contacts(ptrs.as_ptr(),sizes.as_ptr(),n,bounds.as_mut_ptr().cast(),links.as_mut_ptr(),gaps.as_mut_ptr(),pairs.as_ptr().cast(),pairs.len(),results.as_mut_ptr(),volumes.as_mut_ptr())}{
             return Err(StatusCode::UNPROCESSABLE_ENTITY)
         }
-        Ok((bounds,links,results))
+        Ok((bounds,links,results,volumes))
     }).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
