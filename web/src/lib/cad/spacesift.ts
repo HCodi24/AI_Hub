@@ -1,5 +1,6 @@
 export type SpaceMode = "auto" | "manual" | "off";
 const key = "mscad-spacesift";
+const listeners = new Set<() => void>();
 
 export function spaceMode(): SpaceMode {
   try {
@@ -11,4 +12,10 @@ export function spaceMode(): SpaceMode {
 
 export function saveSpaceMode(mode: SpaceMode) {
   localStorage.setItem(key, mode);
+  for (const listener of listeners) listener();
+}
+
+export function onSpaceModeChange(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }

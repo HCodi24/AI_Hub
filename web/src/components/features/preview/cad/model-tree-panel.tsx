@@ -154,6 +154,7 @@ export function ModelTreePanel({
   openMenu,
   onZoomToPart,
   outline,
+  swatch,
   groupControls,
 }: {
   path: string;
@@ -186,6 +187,7 @@ export function ModelTreePanel({
   openMenu: (event: React.MouseEvent, label: string, items: Part[]) => void;
   onZoomToPart: (index: number) => void;
   outline?: (id: string) => ReactNode;
+  swatch?: (id: string) => ReactNode;
   groupControls?: GroupControls;
 }) {
   const [warningOpen, setWarningOpen] = useState(false);
@@ -329,7 +331,7 @@ export function ModelTreePanel({
       </div>}
       <div className={treeStyles.cards} ref={cardsRef} hidden={!treeOpen}>
         {!filtered.length ? <p>Không tìm thấy chi tiết.</p> :
-        project ? <AssemblyTree project openMenu={openMenu} outline={outline} groupControls={groupControls} parts={parts} matches={query.trim() ? filtered.flatMap(g => g.matches) : parts}
+        project ? <AssemblyTree project openMenu={openMenu} outline={outline} swatch={swatch} groupControls={groupControls} parts={parts} matches={query.trim() ? filtered.flatMap(g => g.matches) : parts}
           chosen={chosen} visible={visible} toggle={toggleParts} select={selectPart} /> :
         filtered.map(({ group, matches }) => {
           const items = group.parts;

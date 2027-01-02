@@ -19,7 +19,7 @@ import { cadDeleted, drawingName, previewStoreFor, takeTab, thumbKey, updateCadF
 import { PrimitiveDialog } from "./primitive-dialog";
 import { FeatureDialog } from "./feature-dialog";
 import { AiCadPane } from "./ai-cad-pane";
-import { LiveBuildToggle } from "./live-build";
+import { MscadSettings } from "./mscad-settings";
 import { AssemblyTools } from "./assembly-tools";
 import { TechnicalSheet } from "./technical-sheet";
 import { ModelPane } from "../preview/cad/model-pane";
@@ -297,6 +297,30 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     });
   }
 
+  // The part's colour square in the model tree doubles as its colour picker.
+  function swatch(partId: string) {
+    const part = doc.parts.find(p => p.id === partId);
+    if (!part) return null;
+    const color = part.color.toLowerCase();
+    return <Input key={color} type="color" className={styles.swatch} defaultValue={color}
+      aria-label={"Đổi màu " + part.name} title={`Đổi màu ${part.name} (${color.toUpperCase()})`}
+      onClick={e => e.stopPropagation()} onKeyUp={e => e.stopPropagation()}
+      disabled={!ready || !!waitingForEdit || !!file?.review || !!draft}
+      // Native change fires once, when the picker closes; React's onChange fires on every drag.
+      ref={el => {
+        if (!el) return;
+        el.onchange = () => {
+          const nextColor = el.value.toLowerCase();
+          if (nextColor === color) return;
+          const parts = doc.parts.map(p => p.id === partId ? { ...p, color: nextColor } : p);
+          // No geometry changes, so this skips the rebuild that update() does before saving.
+          void cadAction(storeId, path, { op: "change", doc: { ...doc, parts }, selected: partId }, file)
+            .catch(e => notify(String(e)));
+        };
+        return () => { el.onchange = null; };
+      }} />;
+  }
+
   const hasModel = doc.parts.length > 0;
   if (!ready && openError) return <section className={styles.pane} hidden={hidden}>
     <div className={styles.empty} role="alert">{openError}</div>
@@ -412,7 +436,6 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
       <Button size="sm" disabled={!selected || !complete || !!pending} onClick={() => setPanel("sheet")}>Bản vẽ</Button>
       {extra && Object.keys(doc.parameters ?? {}).length > 0 &&
         <Button size="sm" onClick={() => setParameterEditor(history)}>Tham số dự án</Button>}
-      {extra && <LiveBuildToggle />}
     </>)}
   </>);
 
@@ -481,7 +504,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
           <div className={styles.sheetOutput}>{output}</div>
         </>)} /> :
       <ModelPane path={path} hidden={hidden} project={showing ?? (ready && load?.doc === doc ? load.stream : null)}
-        cadTools={cadTools} historyTools={cadTools && historyTools}
+        cadTools={cadTools} cadSettings={showing ? undefined : <MscadSettings />} historyTools={cadTools && historyTools}
         projectName={drawingName(doc)} decoded={decoded} previewing={!!showing}
         groupControls={doc.groups?.length && ready && !pending && !showing && !file?.review && built?.doc === doc ? {
           groups: doc.groups,
@@ -497,6 +520,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         sketches={showing ? undefined : showProfiles ? doc.sketches : load?.visible}
         focusIssue={focusIssue} onSketch={showing || issues.length ? undefined : addSketch} onBack={toList}
         outline={showing ? undefined : outline}
+        swatch={showing ? undefined : swatch}
         onJointPick={showing ? undefined : setPicks}
         onPartSelect={showing ? undefined : partId => { if (id !== partId) select(partId); }}
         warnings={!showing && built?.doc === doc && built.warnings.length > 0 ? built.warnings : undefined} />}

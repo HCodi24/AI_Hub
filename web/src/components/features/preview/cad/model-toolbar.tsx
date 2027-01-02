@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
-import { ArrowLeftRight, Box, Compass, Group, Layers, Maximize2, RotateCcw, RotateCw, Ruler, ScanEye, Scissors } from "lucide-react";
+import { useId, type ReactNode } from "react";
+import { ArrowLeftRight, Compass, Group, Layers, Maximize2, RotateCcw, RotateCw, Ruler, Scissors } from "lucide-react";
 import { Button } from "@/components/button/button";
+import { Switch } from "@/components/button/switch";
 import { Input } from "@/components/input/input";
 import { Dropdown } from "@/components/select/select";
 import { Toolbar } from "@/components/surface/surface";
@@ -10,6 +11,31 @@ import { previewText as t } from "@/text/preview";
 import { DisplayTools } from "./display-tools";
 import type { LoadState } from "./model-pane-store";
 import styles from "./model-pane.module.css";
+
+function DisplayToggles({
+  edges,
+  keepSharp,
+  onToggleEdges,
+  onToggleSharp,
+}: {
+  edges: boolean;
+  keepSharp: boolean;
+  onToggleEdges: () => void;
+  onToggleSharp: () => void;
+}) {
+  const edgesId = useId();
+  const sharpId = useId();
+  return <>
+    <div className={styles.settingRow} title={t.model.edgesTitle}>
+      <label htmlFor={edgesId}>Đường viền cạnh</label>
+      <Switch id={edgesId} className={styles.menuSwitch} checked={edges} onChange={onToggleEdges} />
+    </div>
+    <div className={styles.settingRow} title={t.model.keepSharpTitle}>
+      <label htmlFor={sharpId}>Giữ nét khi xoay</label>
+      <Switch id={sharpId} className={styles.menuSwitch} checked={keepSharp} onChange={onToggleSharp} />
+    </div>
+  </>;
+}
 
 type Props = {
   state: LoadState;
@@ -33,6 +59,7 @@ type Props = {
   clusterCount: number;
   onBack?: () => void;
   cadTools?: ReactNode;
+  cadSettings?: ReactNode;
   historyTools?: ReactNode;
   onSetView: (preset: ViewPreset) => void;
   onChangeMode: (mode: DisplayMode) => void;
@@ -66,6 +93,7 @@ export function renderModelToolbar({
   tool,
   onBack,
   cadTools,
+  cadSettings,
   historyTools,
   onSetView,
   onChangeMode,
@@ -102,7 +130,9 @@ export function renderModelToolbar({
       </div>
 
       {cadTools}
-      <DisplayTools cad={!!cadTools}
+      <DisplayTools
+        cad={!!cadTools}
+        cadSettings={cadSettings}
         mode={
           <Dropdown className={styles.displaySelect} value={mode} title="Chế độ hiển thị" aria-label="Chế độ hiển thị"
             onChange={event => onChangeMode(event.target.value as DisplayMode)}>
@@ -113,28 +143,18 @@ export function renderModelToolbar({
         background={
           <Dropdown className={styles.displaySelect} value={background} title="Nền mô hình" aria-label="Nền mô hình"
             onChange={event => onChangeBackground(event.target.value)}>
-            <option value="auto">Nền tự động</option>
-            <option value="light">Nền sáng</option>
-            <option value="dark">Nền tối</option>
-            <option value="gradient">Nền chuyển sắc</option>
+            <option value="auto">Tự động</option>
+            <option value="light">Sáng</option>
+            <option value="dark">Tối</option>
+            <option value="gradient">Chuyển sắc</option>
           </Dropdown>}
-        detail={<>
-          <Button variant="plain"
-            type="button"
-            className={styles.chipBtn}
-            aria-pressed={edges}
-            title={t.model.edgesTitle}
-            onClick={onToggleEdges}
-          >
-            <Box size={13} aria-hidden="true" />
-            <span>{t.model.edges}</span>
-          </Button>
-          <Button variant="plain" type="button" className={styles.chipBtn} aria-pressed={keepSharp}
-            aria-label={t.model.keepSharpTitle} title={t.model.keepSharpTitle} onClick={onToggleSharp}>
-            <ScanEye size={14} aria-hidden="true" />
-            <span>{t.model.keepSharp}</span>
-          </Button>
-        </>}
+        detail={
+          <DisplayToggles
+            edges={edges}
+            keepSharp={keepSharp}
+            onToggleEdges={onToggleEdges}
+            onToggleSharp={onToggleSharp}
+          />}
         measure={
           <Button variant="plain"
             type="button"
@@ -150,21 +170,21 @@ export function renderModelToolbar({
         section={(state.status === "ready" || loadingProject) && <>
           <Button variant="plain" type="button" disabled={loadingProject || emptyProject} className={styles.chipBtn} aria-pressed={tool === "section"}
             title="Mặt cắt hiển thị" onClick={() => onChangeTool(tool === "section" ? null : "section")}>
-            <Scissors size={13} /> <span>Cắt</span>
+            <Scissors size={13} aria-hidden="true" /> <span>Cắt</span>
           </Button>
           {(state.status === "ready" ? state.parts > 1 : (project?.total ?? 0) > 1) && <Button variant="plain" type="button" disabled={loadingProject} className={styles.chipBtn} aria-pressed={tool === "explode"}
             title="Tách cụm để xem" onClick={() => onChangeTool(tool === "explode" ? null : "explode")}>
-            <Layers size={13} /> <span>Tách</span>
+            <Layers size={13} aria-hidden="true" /> <span>Tách</span>
           </Button>}
         </>}
         reload={<Button variant="plain"
           type="button"
-          className={`${styles.chipBtn} ${styles.reloadBtn}`}
+          className={`${styles.chipBtn} ${styles.menuReloadBtn}`}
           aria-label={t.model.reload}
           title={t.model.reload}
           onClick={onReload}
         >
-          <RotateCw size={14} aria-hidden="true" /><span>Tải lại</span>
+          <RotateCw size={14} aria-hidden="true" /><span>Tải lại mô hình</span>
         </Button>}
       />
     </Toolbar>

@@ -65,6 +65,7 @@ test("reopening an incomplete CAD proposal restores the draft without scheduling
 
 const controls={
   "@/components/button/button":{Button:"button"},
+  "@/components/button/switch":{Switch:props=>require("react").createElement("input",{...props,type:"checkbox",role:"switch"})},
   "@/components/select/select":{Dropdown:"select"},
   "@/components/input/input":{Input:"input",Textarea:"textarea"},
   "@/components/surface/surface":{Toolbar:"div",DialogSurface:"dialog",Card:"div"},
@@ -84,7 +85,7 @@ function loadIcon(name){
 const siblingParts=new Set([
   "./display-tools","./model-inspector","./model-tree-panel","./orientation-overlay",
   "./model-pane-store","./model-loader","./model-selection","./model-toolbar",
-  "./project-list","./part-outline","./project-draft-banner",
+  "./project-list","./part-outline","./project-draft-banner","./mscad-settings",
 ]);
 function load(file,imports){
   const full=path.join(__dirname,"../src/components/features",file);
@@ -1109,4 +1110,53 @@ test("CAD deletion waits for confirmation, closes all copies and blocks old chat
   fresh.openCadFile(chat, {path:other,name:"QA",project});
   storage({key:"mscad-deleted:"+other,newValue:"1"});
   assert.equal(fresh.activeCad(chat), undefined);
+});
+
+test("MSCAD toolbar keeps action buttons outside and groups display + MSCAD settings inside the settings popover", t => {
+  const react = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  const spacesift = require("../src/lib/cad/spacesift.ts");
+  t.after(() => {
+    localStorage.removeItem("mscad-spacesift");
+    localStorage.removeItem("mscad-live-build");
+  });
+  spacesift.saveSpaceMode("manual");
+  const { renderModelToolbar } = load("preview/cad/model-toolbar.tsx", {
+    react, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
+    "./model-pane.module.css": { default: { pillGroup: "pill-group", toolMenu: "tool-menu", settingsBtn: "settings-btn" } },
+    "@/text/preview": { previewText: { model: { fit: "Vừa khung", top: "Trên", front: "Trước", right: "Phải", measure: "Đo", measureTitle: "Đo", edgesTitle: "Cạnh", keepSharpTitle: "Giữ nét", reload: "Tải lại" } } },
+  });
+  const { MscadSettings } = load("cad-editor/mscad-settings.tsx", {
+    react, "react/jsx-runtime": require("react/jsx-runtime"),
+    "@/lib/cad/spacesift": spacesift,
+    "./live-build": { useLiveBuild: () => true },
+    "../preview/cad/model-pane.module.css": { default: {} },
+  });
+  const html = renderToStaticMarkup(renderModelToolbar({
+    state: { status: "ready", parts: 3, size: [10, 10, 10], unit: "mm", brep: true },
+    loadingProject: false, emptyProject: false, hasFallback: false, exploded: false,
+    mode: "Studio", background: "auto", edges: true, keepSharp: false, measureMode: false, tool: null,
+    cadTools: react.createElement("div"),
+    cadSettings: react.createElement(MscadSettings),
+    onSetView() {}, onChangeMode() {}, onChangeBackground() {}, onOpenOrientation() {},
+    onToggleEdges() {}, onToggleSharp() {}, onToggleMeasure() {}, onChangeTool() {}, onReload() {},
+  }));
+  const [barHtml, popoverHtml] = html.split('popover="auto"');
+  assert.ok(popoverHtml, "settings popover is rendered");
+  assert.match(barHtml, /Đo/);
+  assert.match(barHtml, /Cắt/);
+  assert.match(barHtml, /Tách/);
+  assert.match(barHtml, /aria-label="Cài đặt hiển thị &amp; MSCAD"/);
+  assert.doesNotMatch(barHtml, /Chế độ hiển thị/);
+  assert.doesNotMatch(barHtml, /Đường viền cạnh/);
+  assert.doesNotMatch(barHtml, /Giữ nét khi xoay/);
+  assert.match(popoverHtml, /Hiển thị/);
+  assert.match(popoverHtml, /Chế độ hiển thị/);
+  assert.match(popoverHtml, /Nền mô hình/);
+  assert.match(popoverHtml, /Đường viền cạnh/);
+  assert.match(popoverHtml, /Giữ nét khi xoay/);
+  assert.match(popoverHtml, /MSCAD/);
+  assert.match(popoverHtml, /SpaceSift/);
+  assert.match(popoverHtml, /option value="manual" selected=""/);
+  assert.match(popoverHtml, /Xem từng chi tiết/);
+  assert.match(popoverHtml, /Tải lại mô hình/);
 });

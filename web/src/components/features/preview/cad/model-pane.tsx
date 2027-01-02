@@ -28,8 +28,9 @@ import styles from "./model-pane.module.css";
 
 export { useAppearance };
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onJointPick, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, historyTools }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, swatch, onJointPick, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, cadSettings, historyTools }: {
   cadTools?: ReactNode;
+  cadSettings?: ReactNode;
   historyTools?: ReactNode;
   groupControls?: GroupControls;
   focusIssue?: { id: string };
@@ -40,6 +41,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
   onBack?: () => void;
   outline?: (id: string) => ReactNode;
+  swatch?: (id: string) => ReactNode;
   onJointPick?: (picks: { part: string; point: number[] }[]) => void;
   onPartSelect?: (id: string) => void;
   warnings?: string[];
@@ -521,6 +523,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
               if (hostRef.current && hostRef.current.clientWidth < 620) setTreeOpen(false);
             }}
             outline={outline}
+            swatch={swatch}
             groupControls={groupControls}
           />
         )}
@@ -592,6 +595,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
           tool,
           onBack,
           cadTools,
+          cadSettings,
           historyTools,
           onSetView: setView,
           onChangeMode: nextMode => useAppearance.setState({ mode: nextMode }),

@@ -48,6 +48,7 @@ function GroupPosition({group,apply,close}:{group:Group;apply:GroupControls["app
 
 type Props = {
   outline?: (id:string)=>ReactNode;
+  swatch?: (id:string)=>ReactNode;
   groupControls?:GroupControls;
   project?: boolean;
   parts: Part[];
@@ -61,7 +62,7 @@ type Props = {
 
 type RowProps = Omit<Props, "parts" | "matches"> & { part: Part; file?: string; label: string };
 
-export function SinglePartRow({ part, file, label, chosen, visible, toggle, select, outline, openMenu }: RowProps) {
+export function SinglePartRow({ part, file, label, chosen, visible, toggle, select, outline, swatch, openMenu }: RowProps) {
   const menu = (event: React.MouseEvent) => openMenu(event, label, [part]);
   const [expanded,setExpanded]=useState(false);
   const show = !visible(part);
@@ -72,7 +73,7 @@ export function SinglePartRow({ part, file, label, chosen, visible, toggle, sele
         title={part.name} aria-haspopup="menu" onContextMenu={menu} onClick={()=>select(part)}>
         <CadFileIcon kind="step" size={16} aria-hidden="true"/>
         <span>{label}</span>
-        {part.color && <i className={styles.partColor} style={{background:part.color}} aria-hidden="true"/>}
+        {swatch?.(part.partId) ?? (part.color && <i className={styles.partColor} style={{background:part.color}} aria-hidden="true"/>)}
         <ChevronRight size={13} aria-hidden="true"/>
       </summary>
       {expanded && outline(part.partId)}

@@ -434,3 +434,39 @@ form.saveName input[name] { max-width: none; padding: 9px; font: inherit; color:
     width: min(244px, 100cqw - 16px);
   }
 }
+input[type="color"].swatch {
+  flex: none;
+  display: block;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+input[type="color"].swatch:enabled:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 14%, transparent);
+}
+input[type="color"].swatch:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+input[type="color"].swatch::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"].swatch::-webkit-color-swatch {
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  border-radius: 4px;
+}
+input[type="color"].swatch::-moz-color-swatch {
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  border-radius: 4px;
+}

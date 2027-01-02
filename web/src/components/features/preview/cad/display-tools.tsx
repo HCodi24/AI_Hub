@@ -1,20 +1,27 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { MoreHorizontal } from "lucide-react";
-import { IconButton } from "@/components/icon-button/icon-button";
+import { Settings } from "lucide-react";
+import { Button } from "@/components/button/button";
 import { previewText as t } from "@/text/preview";
 import styles from "./model-pane.module.css";
 
-export function DisplayTools({ mode, background, detail, measure, section, reload, cad }: {
+export function DisplayTools({ mode, background, detail, cadSettings, measure, section, reload, cad }: {
   cad?: boolean;
-  mode: ReactNode; background: ReactNode; detail: ReactNode; measure: ReactNode;
-  section: ReactNode; reload: ReactNode;
+  mode: ReactNode;
+  background: ReactNode;
+  detail: ReactNode;
+  cadSettings?: ReactNode;
+  measure: ReactNode;
+  section: ReactNode;
+  reload: ReactNode;
 }) {
   const space = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [width, setWidth] = useState(470);
+  const [open, setOpen] = useState(false);
+
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
       menu.current?.hidePopover();
@@ -24,39 +31,76 @@ export function DisplayTools({ mode, background, detail, measure, section, reloa
     return () => observer.disconnect();
   }, []);
 
-  // Measure only the space left after the view controls have collapsed.
-  const compact = cad || width < 470;
-  const hideMode = width < 350;
-  const hideDetail = width < 240;
-  const hideSection = width < 180;
-  const hideMeasure = width < 120;
+  // Keep direct action buttons outside and collapse them only when space gets very tight.
+  const hideSection = width < (cad ? 120 : 190);
+  const hideMeasure = width < (cad ? 76 : 110);
+  const hasVisibleActions = !hideMeasure || (!hideSection && Boolean(section));
+  const hasOverflowActions = hideMeasure || (hideSection && Boolean(section));
+  const settingsLabel = cadSettings || cad ? "Cài đặt hiển thị & MSCAD" : "Cài đặt hiển thị";
+
   return <div className={styles.toolSpace} ref={space}>
     <div data-glass="preview-chrome" className={styles.pillGroup} role="group" aria-label={t.model.measure}>
-      {!hideMode && mode}
-      {!compact && background}
-      {!hideMode && <span className={styles.divider} aria-hidden="true" />}
-      {!hideDetail && detail}
       {!hideMeasure && measure}
       {!hideSection && section}
-      {!hideMeasure && <span className={styles.divider} aria-hidden="true" />}
-      {compact ? <IconButton className={styles.reloadBtn} aria-label={cad ? "Tùy chọn hiển thị" : "Thêm công cụ"} popoverTarget={menuId}
+      {hasVisibleActions && <span className={styles.divider} aria-hidden="true" />}
+      <Button
+        variant="plain"
+        type="button"
+        className={`${styles.chipBtn} ${styles.reloadBtn} ${styles.settingsBtn}`}
+        aria-label={settingsLabel}
+        title={settingsLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        popoverTarget={menuId}
         onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect();
           if (menu.current) {
+            const menuWidth = Math.min(272, window.innerWidth - 12);
             menu.current.style.top = rect.bottom + 6 + "px";
-            menu.current.style.right = Math.max(4, Math.min(window.innerWidth - rect.right, window.innerWidth - 200)) + "px";
-            menu.current.style.maxHeight = Math.max(0, window.innerHeight - rect.bottom - 10) + "px";
+            menu.current.style.right = Math.max(6, Math.min(window.innerWidth - rect.right, window.innerWidth - menuWidth - 6)) + "px";
+            menu.current.style.maxHeight = Math.max(0, window.innerHeight - rect.bottom - 12) + "px";
           }
-        }}><MoreHorizontal size={16} /></IconButton> : reload}
+        }}
+      >
+        <Settings size={15} aria-hidden="true" />
+      </Button>
     </div>
-    {compact && <div id={menuId} ref={menu} popover="auto" className={styles.toolMenu}
-      onClick={event => { if ((event.target as Element).closest("button")) menu.current?.hidePopover(); }}>
-      {hideMode && mode}
-      {background}
-      {hideDetail && detail}
-      {hideMeasure && measure}
-      {hideSection && section}
-      {reload}
-    </div>}
+    <div
+      id={menuId}
+      ref={menu}
+      popover="auto"
+      className={styles.toolMenu}
+      onToggle={event => setOpen((event as unknown as ToggleEvent).newState === "open")}
+      onClick={event => { if ((event.target as Element).closest("button")) menu.current?.hidePopover(); }}
+    >
+      {hasOverflowActions && (
+        <div className={styles.menuSection}>
+          <div className={styles.menuHeading}>Thao tác</div>
+          <div className={styles.menuActions}>
+            {hideMeasure && measure}
+            {hideSection && section}
+          </div>
+        </div>
+      )}
+      <div className={styles.menuSection}>
+        <div className={styles.menuHeading}>Hiển thị</div>
+        <div className={styles.settingRow}>
+          <span className={styles.settingLabel}>Chế độ</span>
+          {mode}
+        </div>
+        <div className={styles.settingRow}>
+          <span className={styles.settingLabel}>Nền</span>
+          {background}
+        </div>
+        {detail}
+      </div>
+      {cadSettings && (
+        <div className={styles.menuSection}>
+          <div className={styles.menuHeading}>MSCAD</div>
+          {cadSettings}
+        </div>
+      )}
+      <div className={styles.menuFooter}>{reload}</div>
+    </div>
   </div>;
 }
