@@ -42,6 +42,8 @@ pub fn uses_profile(kind: &serde_json::Value) -> bool {
 pub struct Feature {
     kind: Op,
     value: f64,
+    #[serde(default, deserialize_with = "deserialize_grow")]
+    grow: Option<f64>,
     #[serde(default)]
     axis: u8,
     #[serde(default)]
@@ -69,6 +71,10 @@ enum Support {
     Fixed,
     End,
     Through,
+}
+
+fn deserialize_grow<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(Some(serde_json::Value::deserialize(d)?.as_f64().unwrap_or(f64::NAN)))
 }
 
 impl Feature {
@@ -159,6 +165,9 @@ pub fn checked_program(
             step: i + 1,
             ..Default::default()
         };
+        if f.grow.is_some_and(|g| !matches!(f.kind, Cut) || !(g > 0. && g <= 2.)) {
+            return Err(error("INVALID_GROW"));
+        }
         let radius = matches!(f.kind, Fillet | Chamfer);
         let groove = matches!(f.kind, Cut) && matches!(f.support, Support::Fixed)
             && f.value.abs() <= 1. && i + 1 == steps.len();
@@ -202,6 +211,7 @@ pub fn checked_program(
         let mask=masks.first().copied().unwrap_or_default();
         let code = match f.kind {
             Extrude => 1.,
+            Cut if f.grow.is_some() => 25.,
             Cut => 2.,
             Fuse => 3.,
             Common => 4.,
@@ -271,6 +281,9 @@ pub fn checked_program(
         let count = if mask == 0 { f.count } else { mask };
         let value_index = out.len() + 1;
         out.extend([code, f.value, axis, count as f64]);
+        if let Some(grow) = f.grow {
+            out.push(grow);
+        }
         let at = out.len();
         let mut append = |input: &Option<Sketch>, sketch| {
             let missing = || ProgramError {
@@ -307,4 +320,16 @@ pub fn checked_program(
         }
     }
     Ok(out)
+}
+
+#[test]
+fn grow_is_positive_bounded_and_cut_only() {
+    use serde_json::json;
+    for (kind, grow) in [
+        ("cut", json!(-0.1)), ("cut", json!(0)), ("cut", json!(2.01)),
+        ("cut", json!(null)), ("cut", json!("1")), ("extrude", json!(0.15)),
+    ] {
+        let f = serde_json::from_value(json!({"kind":kind,"value":1,"grow":grow})).unwrap();
+        assert_eq!(checked_program(None, Default::default(), &[f]).unwrap_err().code, "INVALID_GROW");
+    }
 }

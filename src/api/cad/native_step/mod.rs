@@ -8,7 +8,7 @@ pub(crate) use import::{available, disk_packet, parse};
 pub(crate) use contacts::overlap;
 pub(super) use contacts::contacts;
 #[cfg(feature = "native-step")]
-pub(super) use contacts::{bore_center, cut_volume, panel_planes, receiver};
+pub(super) use contacts::{joint, bore_center, cut_volume, full_stock, panel_planes, receiver};
 
 #[cfg(feature = "native-step")]
 static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);

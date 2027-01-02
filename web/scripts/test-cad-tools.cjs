@@ -315,6 +315,13 @@ async function run() {
   view.setEdges(true);
   flush();
   assert.ok(view.objects[0].position.length() > 0);
+  // Aim the same ray at the exploded block. Its pick stays in model coordinates.
+  view.camera.position.set(0, 0, 300).add(view.objects[0].position);
+  view.camera.lookAt(view.objects[0].position);
+  view.camera.updateMatrixWorld();
+  view.objects[1].visible = view.objects[2].visible = false;
+  near(view.pick(320, 320).point.distanceTo(front.point), 0);
+  view.objects[1].visible = view.objects[2].visible = true;
   assert.ok(view.objects[1].position.equals(view.objects[2].position));
   assert.ok(view.edges[1].position.equals(view.objects[1].position));
   const before = view.objects[1].position.clone();

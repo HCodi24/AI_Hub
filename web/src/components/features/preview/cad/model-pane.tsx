@@ -28,7 +28,7 @@ import styles from "./model-pane.module.css";
 
 export { useAppearance };
 
-export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, historyTools }: {
+export function ModelPane({ path, assembly = false, hidden: tabHidden = false, project, projectName, thumbnail, sketches, onSketch, decoded, onBack, outline, onJointPick, onPartSelect, warnings, exportBlocked, previewing, focusIssue, groupControls, cadTools, historyTools }: {
   cadTools?: ReactNode;
   historyTools?: ReactNode;
   groupControls?: GroupControls;
@@ -40,6 +40,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   /** Leaves a drawing for the drawing list, from the start of the view bar. */
   onBack?: () => void;
   outline?: (id: string) => ReactNode;
+  onJointPick?: (picks: { part: string; point: number[] }[]) => void;
   onPartSelect?: (id: string) => void;
   warnings?: string[];
   /** null while opening MSCAD, undefined for standalone model files. */
@@ -404,13 +405,20 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     const viewer = viewerRef.current;
     if (!viewer || previewing || fallback || state.status !== "ready") return;
     const hit = viewer.pick(event.clientX, event.clientY);
+    // Ctrl/⌘ collects faces, to act on several parts at once.
+    const add = event.ctrlKey || event.metaKey;
+    // Exploded views suppress the measurement inspector but still allow joint picks.
+    if (exploded) {
+      const part = hit && parts[hit.mesh]?.partId;
+      onJointPick?.(hit && part ? [{ part, point: hit.point.toArray() }] : []);
+    }
     if (event.button === 2) {
       if (!hit) {
         if (solo || hidden.size) setSendMenu({ x: event.clientX, y: event.clientY, selection: picked });
         return;
       }
       if (exploded) return;
-      const selection = picked.length === 2 && picked.some(face => face.mesh === hit.mesh && face.face === hit.face)
+      const selection = picked.length > 1 && picked.some(face => face.mesh === hit.mesh && face.face === hit.face)
         ? picked : [hit];
       setSelected(parts[hit.mesh]?.id ?? null);
       setPicked(selection);
@@ -418,7 +426,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       return;
     }
     if (!hit) {
-      if (!event.shiftKey) {
+      if (!event.shiftKey && !add) {
         setPicked([]);
         setSelected(null);
       }
@@ -427,7 +435,7 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
     const part = parts[hit.mesh];
     if (part) {
       setSelected(part.id);
-      if (!measureMode && !event.shiftKey) {
+      if (!measureMode && !event.shiftKey && !add) {
         if (part.partId) onPartSelect?.(part.partId);
         if (!filtered.some(({ matches }) => matches.includes(part))) setQuery("");
         setTreeOpen(true);
@@ -435,6 +443,13 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
       }
     }
     if (exploded) return;
+    if (add) {
+      setPicked(current => {
+        const rest = current.filter(face => face.mesh !== hit.mesh || face.face !== hit.face);
+        return rest.length < current.length ? rest : [...current, hit];
+      });
+      return;
+    }
     if (measureMode || event.shiftKey) {
       setPicked(current => (current.length === 1 ? [current[0], hit] : [hit]));
       return;
@@ -455,6 +470,12 @@ export function ModelPane({ path, assembly = false, hidden: tabHidden = false, p
   };
 
   const single = picked.length === 1 ? picked[0] : null;
+  useEffect(() => {
+    onJointPick?.(measureMode || exploded ? [] : picked.flatMap(face => {
+      const part = parts[face.mesh]?.partId;
+      return part ? [{ part, point: face.point.toArray() }] : [];
+    }));
+  }, [picked, parts, measureMode, exploded, onJointPick]);
   const loadingProject = project !== undefined && state.status === "loading";
   const emptyProject = !!project && state.status === "ready" && !state.parts;
   const unitSuffix = unit ? ` ${unit}` : "";

@@ -57,7 +57,7 @@ pub(super) fn normalize_names(cmd: &mut V) -> Result<()> {
         resolve(body);
     }
     for field in ["separate", "integral"] {
-        if let Some(items) = plan[field].as_array_mut() {
+        if let Some(items) = plan.get_mut(field).and_then(V::as_array_mut) {
             for item in items {
                 resolve(item);
             }
@@ -114,6 +114,11 @@ pub(super) fn repair_names(cmd: &mut V, patch: &V) -> Result<()> {
         plan[key] = patch.get(key).context("Incomplete name repair")?.clone();
     }
     Ok(())
+}
+
+fn fits_only(plan: &V) -> bool {
+    plan.as_object().is_some_and(|p| p.len() == 1)
+        && plan["fits"].as_array().is_some_and(|fits| !fits.is_empty())
 }
 
 fn check_plan(plan: &V, parts: &[V]) -> Result<()> {
@@ -178,7 +183,15 @@ fn check_plan(plan: &V, parts: &[V]) -> Result<()> {
 pub(super) fn prepare(doc: &V, cmd: &mut V) -> Result<()> {
     let parts = list(&cmd["parts"])?;
     if let Some(plan) = cmd.get("construction") {
-        check_plan(plan, parts)?;
+        if fits_only(plan) && !parts.is_empty() && parts.iter().all(|p| p["id"].is_string()) {
+            let mut names = HashSet::new();
+            for part in parts {
+                let name = part["name"].as_str().unwrap_or_default().trim();
+                ensure!(!name.is_empty() && names.insert(name), "Expected unique part names");
+            }
+        } else {
+            check_plan(plan, parts)?;
+        }
     }
     ensure!(
         parts.iter().filter(|p| p.get("openTray").is_some()).count() <= 1,

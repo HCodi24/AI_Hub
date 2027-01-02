@@ -492,7 +492,7 @@ export class ModelViewer {
     const surface = mesh.faces[brepIndex]?.surface;
     return {
       ...measured, surface, area: surface?.area ?? measured.area, mesh: index, part: mesh.name,
-      face: brepIndex >= 0 ? brepIndex : hit.faceIndex, brep: brepIndex >= 0, point: hit.point.clone(),
+      face: brepIndex >= 0 ? brepIndex : hit.faceIndex, brep: brepIndex >= 0, point: hit.object.worldToLocal(hit.point.clone()),
     };
   }
 

@@ -364,6 +364,16 @@ test("does not group free-form Ran logs or skill-priority command logs", () => {
   assert.match(html, /<pre class="logs">Command: cat ai-hub\/skills\/foo\/SKILL\.md<\/pre>/);
 });
 
+test("recognizes server-injected CAD skill logs and self-loaded cad-skills files", () => {
+  const injected = "Skill CAD: cad-assemblies, cad-3d-printing, cad-design-workflow, cad-mutis-commands, cad-parametric, cad-geometry-check";
+  const selfLoaded = "Read file C:\\Users\\me\\AppData\\Roaming\\ai-hub\\cad-skills\\cad-tolerances\\SKILL.md";
+  const html = render([injected, selfLoaded]);
+  assert.match(html, /data-icon="BookOpen"/);
+  assert.match(html, /Dùng skill <strong>cad-assemblies, cad-3d-printing \+5<\/strong>/);
+  assert.match(html, /Dùng skill <strong>cad-tolerances<\/strong>/);
+  assert.doesNotMatch(html, /Skill CAD: Dùng skill/);
+});
+
 test("keeps the default checker mode ungrouped", () => {
   const html = render(["Command: first", "Command: second"]);
 

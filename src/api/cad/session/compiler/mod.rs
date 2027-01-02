@@ -207,14 +207,22 @@ pub(super) fn compile_with_repairs(
             if keys.is_empty() || !cmd["construction"].is_object() {
                 return Err(err);
             }
+            let missing_body = cmd["construction"]["body"].as_str().is_none_or(|s| s.trim().is_empty());
             let Some(patch) = patches.get(pass) else {
-                let feedback = format!("Return only {{\"op\":\"constructionRepair\",\"lists\":{{...}}}} or null. Supply exactly {keys:?} as arrays of nonempty strings. sequence must contain at least one build step. Preserve all parts and dimensions. Errors: {message}");
+                let body = if missing_body { " Also include \"body\" in lists as one exact part name." } else { "" };
+                let feedback = format!("Return only {{\"op\":\"constructionRepair\",\"lists\":{{...}}}} or null. Supply exactly {keys:?} as arrays of nonempty strings.{body} sequence must contain at least one build step. Preserve all parts and dimensions. Errors: {message}");
                 return Ok(json!({"error":message,"outlineRepair":{"feedback":feedback,
                     "diagnostic":{"partId":Uuid::nil(),"step":1,"code":"CONSTRUCTION_LISTS"}}}));
             };
             fields(patch, "op lists", "$.constructionRepair")?;
             ensure!(patch["op"] == "constructionRepair", "Expected constructionRepair");
-            fields(&patch["lists"], &keys.join(" "), "$.lists")?;
+            let mut allowed = keys.join(" ");
+            if missing_body {
+                allowed.push_str(" body");
+                ensure!(patch["lists"]["body"].as_str().is_some_and(|s| !s.trim().is_empty()), "Missing body");
+                cmd["construction"]["body"] = patch["lists"]["body"].clone();
+            }
+            fields(&patch["lists"], &allowed, "$.lists")?;
             for key in keys {
                 construction::labels(&patch["lists"], key)?;
                 cmd["construction"][key] = patch["lists"][key].clone();

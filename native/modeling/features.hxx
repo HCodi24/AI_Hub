@@ -13,6 +13,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -33,6 +34,8 @@
 #include <BRepBndLib.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepCheck_Wire.hxx>
+#include <GeomConvert_ApproxCurve.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <Bnd_Box.hxx>
@@ -192,7 +195,7 @@ struct Profile {
         failure.contour=0;
     }
     // A contour inside another is a hole in it; contours apart from each other are separate faces.
-    TopoDS_Shape face(BuildFailure& failure, std::vector<size_t>* regions=nullptr, bool* nested=nullptr) const {
+    TopoDS_Shape face(BuildFailure& failure, std::vector<size_t>* regions=nullptr, bool* nested=nullptr, double grow=0.) const {
         const size_t n=loops.size();
         std::vector<Bnd_Box> boxes(n);
         std::vector<TopoDS_Face> disks(n);
@@ -207,7 +210,7 @@ struct Profile {
                     throw ProfileError{"SELF_INTERSECTION"};
                 throw ProfileError{"INVALID_FACE"};
             }
-            if(n==1) {
+            if(n==1 && !grow) {
                 if(regions) regions->push_back(i);
                 return disks[i];
             }
@@ -248,13 +251,61 @@ struct Profile {
                     failure.other=j+1;
                     throw ProfileError{"INVALID_HOLES"};
                 }
-                if(owner==n) *nested=true;
+                if(owner==n) {
+                    // A growing inner region must not overtake its shrinking parent.
+                    if(grow && BRepExtrema_DistShapeShape(loops[i],loops[j]).Value()<=2*grow+1e-6)
+                        throw ProfileError{"CUT_OFFSET_FAILED"};
+                    *nested=true;
+                }
                 break;
             }
             if(owner==n) {
                 region[i]=outlines.size();
                 outlines.push_back({i,{}});
             } else outlines[owner].second.push_back(i);
+        }
+        if(grow) {
+            failure.code="CUT_OFFSET_FAILED";
+            Profile expanded=*this;
+            for(size_t i=0;i<n;++i) {
+                failure.contour=i+1;
+                // Offset each filled disk independently. Odd-depth loops are islands.
+                const bool hole=region[i]==n;
+                for(size_t j=0;j<i;++j) {
+                    if(hole || region[j]==n || boxes[i].Distance(boxes[j])>2*grow+1e-6) continue;
+                    BRepExtrema_DistShapeShape gap(loops[i],loops[j]);
+                    if(!gap.IsDone() || gap.Value()<=2*grow+1e-6)
+                        throw ProfileError{"CUT_OFFSET_FAILED"};
+                }
+                BRepOffsetAPI_MakeOffset offset(disks[i]);
+                offset.Perform(hole ? -grow : grow);
+                if(!offset.IsDone() || offset.Shape().IsNull()) throw ProfileError{"CUT_OFFSET_FAILED"};
+                TopExp_Explorer wires(offset.Shape(),TopAbs_WIRE);
+                if(!wires.More()) throw ProfileError{"CUT_OFFSET_FAILED"};
+                auto& result=expanded.loops[i];
+                result=TopoDS::Wire(wires.Current());
+                // Planar projection of Geom_OffsetCurve can yield an invalid pcurve.
+                // Fit only the trimmed offset spans so the plane can project them exactly.
+                for(TopExp_Explorer edges(result,TopAbs_EDGE);edges.More();edges.Next()) {
+                    auto edge=TopoDS::Edge(edges.Current());
+                    if(BRepAdaptor_Curve(edge).GetType()!=GeomAbs_OffsetCurve) continue;
+                    double first,last;
+                    auto curve=BRep_Tool::Curve(edge,first,last);
+                    GeomConvert_ApproxCurve fit(new Geom_TrimmedCurve(curve,first,last),
+                                                1e-8,GeomAbs_C1,100,14);
+                    if(!fit.IsDone()) throw ProfileError{"CUT_OFFSET_FAILED"};
+                    BRep_Builder().UpdateEdge(edge,fit.Curve(),Precision::Confusion());
+                }
+                wires.Next();
+                if(wires.More() || !result.Closed()) throw ProfileError{"CUT_OFFSET_FAILED"};
+                auto point=BRep_Tool::Pnt(TopoDS::Vertex(TopExp_Explorer(result,TopAbs_VERTEX).Current()));
+                if(BRepClass_FaceClassifier(disks[i],point,1e-7).State()!=(hole ? TopAbs_IN : TopAbs_OUT))
+                    throw ProfileError{"CUT_OFFSET_FAILED"};
+                BRepExtrema_DistShapeShape gap(loops[i],result);
+                if(!gap.IsDone() || gap.Value()<=Precision::Confusion() || std::abs(gap.Value()-grow)>1e-6)
+                    throw ProfileError{"CUT_OFFSET_FAILED"};
+            }
+            return expanded.face(failure,regions,nested);
         }
         TopoDS_Compound all;
         BRep_Builder builder;
@@ -390,7 +441,8 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
         failure={};
         failure.step=++step;
         if(end-p<4) return false;
-        const int op=int(p[0]),axis=int(p[2]),count=int(p[3]);
+        const bool grown=p[0]==25.;
+        const int op=grown ? 2 : int(p[0]),axis=int(p[2]),count=int(p[3]);
         const double value=p[1];
         p+=4;
         inputs.push_back(shape);
@@ -401,10 +453,12 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
         const bool turned=op==5 || op==21; // revolve, revolve cut
         if(op<=7 || turned) {
             failure.sketch=1;
+            if(grown && p==end) return failure.fail("CUT_OFFSET_FAILED");
+            const double grow=grown ? *p++ : 0.;
             Profile a(p,end,failure,turned?axis:-1);
             std::vector<size_t> regions;
             bool nested=false;
-            auto face=a.face(failure,op==2 ? &regions : nullptr,(op==2 || op==3) ? &nested : nullptr);
+            auto face=a.face(failure,op==2 ? &regions : nullptr,(op==2 || op==3) ? &nested : nullptr,grow);
             failure.contour=0;
             if(op<=4) {
                 failure.code="EXTRUDE_FAILED";
@@ -555,11 +609,22 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 TopExp::MapShapes(base,TopAbs_EDGE,original);
             } else if(selected) bounds(shape,part);
             std::vector<TopoDS_Edge> targets;
-            TopTools_IndexedMapOfShape edges;
-            TopExp::MapShapes(shape,TopAbs_EDGE,edges);
+            TopTools_IndexedDataMapOfShapeListOfShape edges;
+            bool hasSeams=false;
+            TopExp::MapShapesAndAncestors(shape,TopAbs_EDGE,TopAbs_FACE,edges);
             for(int j=1;j<=edges.Extent();j++) {
-                const auto& e=TopoDS::Edge(edges(j));
+                const auto& e=TopoDS::Edge(edges.FindKey(j));
                 if(BRep_Tool::Degenerated(e)) continue;
+                // A fuse can split a plane. Its internal seams have no corner to finish.
+                const auto& faces=edges(j);
+                if(faces.Extent()==2) {
+                    BRepAdaptor_Surface a(TopoDS::Face(faces.First())), b(TopoDS::Face(faces.Last()));
+                    if(a.GetType()==GeomAbs_Plane && b.GetType()==GeomAbs_Plane &&
+                       a.Plane().Axis().IsParallel(b.Plane().Axis(),Precision::Angular())) {
+                        hasSeams=true;
+                        continue;
+                    }
+                }
                 if(op==13) {
                     BRepAdaptor_Curve curve(e);
                     if(curve.GetType()!=GeomAbs_Line ||
@@ -607,15 +672,16 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
             }
             if(targets.empty()) return failure.fail("NO_MATCHING_EDGE");
             failure.code=bevel?"CHAMFER_FAILED":"FILLET_FAILED";
+            TopoDS_Shape stock=shape;
             auto attempt=[&](double size)->TopoDS_Shape {
                 try {
                     TopoDS_Shape result;
                     if(bevel) {
-                        BRepFilletAPI_MakeChamfer chamfer(shape);
+                        BRepFilletAPI_MakeChamfer chamfer(stock);
                         for(const auto& e:targets) chamfer.Add(size,e);
                         result=chamfer.Shape();
                     } else {
-                        BRepFilletAPI_MakeFillet fillet(shape);
+                        BRepFilletAPI_MakeFillet fillet(stock);
                         for(const auto& e:targets) fillet.Add(size,e);
                         result=fillet.Shape();
                     }
@@ -625,6 +691,26 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                 return {};
             };
             auto finished=attempt(value);
+            if(finished.IsNull() && hasSeams) {
+                // Even an unselected split can obstruct the contour. Merge faces only,
+                // keeping the original selection and never extending a selected span.
+                ShapeUpgrade_UnifySameDomain merge(shape,false,true);
+                merge.Build();
+                TopTools_IndexedMapOfShape remaining;
+                TopExp::MapShapes(merge.Shape(),TopAbs_EDGE,remaining);
+                auto mapped=targets;
+                bool complete=true;
+                for(auto& e:mapped) {
+                    const auto& changed=merge.History()->Modified(e);
+                    if(changed.Extent()==1) e=TopoDS::Edge(changed.First());
+                    if(!remaining.Contains(e)) { complete=false; break; }
+                }
+                if(complete) {
+                    stock=merge.Shape();
+                    targets.swap(mapped);
+                    finished=attempt(value);
+                }
+            }
             if(finished.IsNull()){
                 // Only suggest a tested lower bound. Never silently shrink the requested finish.
                 double lo=0,hi=value;

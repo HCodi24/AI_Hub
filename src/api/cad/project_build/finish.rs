@@ -95,8 +95,13 @@ pub(super) async fn recover(
             }
         }
         if f["optional"] != true || f["suppressed"] == true
-            || !list(&part["profileLocks"]).is_empty() || !list(&part["fits"]).is_empty()
-            || input.parts.iter().any(|p|list(&p["fits"]).iter().any(|fit|fit["host"]==part["id"])) {
+            || !list(&part["profileLocks"]).is_empty()
+            || input.parts.iter().enumerate().any(|(j, p)| {
+                list(&p["fits"]).iter().any(|fit| {
+                    (j == i || fit["host"] == part["id"]) && fit["kind"] != "contact"
+                })
+            })
+        {
             return None;
         }
         req["features"][end]["suppressed"] = json!(true);

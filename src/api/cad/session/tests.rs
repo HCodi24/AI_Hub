@@ -2,6 +2,22 @@ use super::*;
 mod groups;
 mod continuous;
 
+#[test]
+fn repair_locks_dimensions_after_first_stage() {
+    let token = Uuid::new_v4();
+    let part = Uuid::new_v4();
+    let doc = |width: f64| json!({"name":"CAD","parts":[{"id":part,"name":"CAD","xyz":[0,0,0]}],
+        "dimensionTarget":{"size":[39,width,55],"part":part,"source":"user"}});
+    let mut session: Session = serde_json::from_value(json!({"revision":Uuid::new_v4(),"applied":false,
+        "history":{"past":[],"current":doc(20.8),"future":[]}})).unwrap();
+    session.coordinate(token, serde_json::from_value(json!({"kind":"repair","attempt":1,"failures":1,
+        "diagnostic":{"partId":part,"step":1,"code":"OPEN_PROFILE","errorMm":1}})).unwrap()).unwrap();
+    let stage = |width| serde_json::from_value(json!({"op":"stage","run":token,"proposal":{
+        "token":token,"focus":part,"request":"resize","doc":doc(width)}})).unwrap();
+    session.mutate(stage(19.2)).unwrap();
+    assert_eq!(session.mutate(stage(20.8)), Err(BAD));
+}
+
 #[cfg(feature = "native-step")]
 #[tokio::test]
 #[ignore = "requires a recorded projector program in target/projector/p2"]

@@ -85,6 +85,7 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
     const feature:Feature={kind:op,value:Number(fields.get("value")??0),axis:Number(fields.get("axis")??0),
       count:Number(fields.get("count")??2),sketch:profile?String(fields.get("sketch")):undefined,
       second:pair?String(fields.get("second")):undefined,support:linked?support:undefined};
+    if(op==="cut" && list[index]?.grow!==undefined)feature.grow=list[index].grow;
     if((op==="curvedrod"||op==="curvedcut") && !remove){
       const points=String(fields.get("points")).trim().split(/\r?\n/).map(row=>row.trim().split(/\s+/).map(Number));
       if(points.some(p=>p.length!==4))return setError(hints[op]);

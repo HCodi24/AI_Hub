@@ -171,9 +171,11 @@ pub(crate) async fn chat_handler(
             }
         }
     }
-    if let Some(content) = expanded_message {
+    let mut injected_skills = Vec::new();
+    if let Some(expanded) = expanded_message {
+        injected_skills = expanded.skills;
         if let Some(message) = provider_request.messages.last_mut() {
-            message.content = content;
+            message.content = expanded.content;
         }
     }
     if let Some(message) = provider_request.messages.last_mut() {
@@ -230,6 +232,15 @@ pub(crate) async fn chat_handler(
         delegate_checker.is_some(),
     )
     .await;
+    // Report server-injected CAD skills in Activity so users see them like self-loaded skills.
+    if !injected_skills.is_empty() {
+        let _ = provider_sender
+            .send(ProviderEvent::text(
+                "log",
+                format!("Skill CAD: {}", injected_skills.join(", ")),
+            ))
+            .await;
+    }
     // With a worker the delegate provider says its note itself.
     if let (None, Some(note)) = (&delegate_worker, &checker_note) {
         let _ = provider_sender.send(ProviderEvent::text("log", note.clone())).await;

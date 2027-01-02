@@ -1,4 +1,8 @@
 export const previewText = {
+  splitColors: "Tách màu in 3D",
+  needTwoColors: "Cần ít nhất hai màu khác nhau",
+  cadBuilding: "Bản vẽ chưa dựng xong hoặc còn lỗi",
+  aiReplying: "AI đang trả lời",
   viewUi: "Xem giao diện", viewUiBuilding: "Đang dựng…", viewUiTitle: "Dựng giao diện thật của file này trong khung xem trước",
   viewUiSavedBadge: "AI", viewUiSavedTitle: "File này đã có kịch bản xem thử do AI lưu",
   sampleSaved: "Đã lưu mẫu AI", sampleSavedTitle: "File này đã có kịch bản xem thử do AI tạo. Bấm «Xem giao diện» để dùng ngay.",

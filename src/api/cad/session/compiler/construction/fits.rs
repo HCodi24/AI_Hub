@@ -7,7 +7,11 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
         return Ok(());
     }
     let fits = list(&plan["fits"])?;
-    let separate = labels(plan, "separate")?;
+    let (separate, mut embedded) = if fits_only(plan) {
+        (vec![], vec![])
+    } else {
+        (labels(plan, "separate")?, labels(plan, "integral")?)
+    };
     ensure!(fits.len() <= 100, "Too many fits");
     for name in &separate {
         ensure!(
@@ -15,7 +19,6 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
             "Missing construction.fits for {name}"
         );
     }
-    let mut embedded = labels(plan, "integral")?;
     let parts = list(&cmd["parts"])?;
     embedded.retain(|name| parts.iter().any(|p| p["name"].as_str().map(str::trim) == Some(*name)));
     if fits.is_empty() && embedded.is_empty() {
@@ -23,15 +26,32 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
     }
     let mut ranges = HashMap::new();
     let mut end = doc["parts"].as_array().context("Missing parts")?.len();
-    for raw in list(&cmd["parts"])?.iter().rev() {
-        ensure!(raw.get("id").is_none(), "Declare fits only on new parts");
+    for raw in parts.iter().rev() {
+        let name = raw["name"].as_str().context("Missing part name")?.trim();
+        if let Some(id) = raw.get("id") {
+            let i = list(&doc["parts"])?.iter().position(|p| p["id"] == *id)
+                .context("Unknown project ID")?;
+            ranges.insert(name, i..i + 1);
+            ensure!(!embedded.contains(&name), "Declare fits only on new parts");
+            let mut restated = fits.iter().filter(|f| f["part"] == name).peekable();
+            if restated.peek().is_some() {
+                ensure!(
+                    restated.all(|f| f["kind"] == "contact")
+                        && list(&doc["parts"][i]["fits"])?.iter()
+                            .all(|f| f["kind"] == "contact" || f["kind"] == "opening"),
+                    "Declare fits only on new parts"
+                );
+                doc["parts"][i]["fits"] = json!([]);
+                doc["bindings"].as_array_mut().context("Missing bindings")?.retain(|b| {
+                    b["id"] != *id || !b["field"].as_str().is_some_and(|s| s.starts_with("fits."))
+                });
+            }
+            continue;
+        }
         let start = end
             .checked_sub(raw["repeat"].as_u64().unwrap_or(1) as usize)
             .context("Invalid repeat")?;
-        ranges.insert(
-            raw["name"].as_str().context("Missing part name")?.trim(),
-            start..end,
-        );
+        ranges.insert(name, start..end);
         end = start;
     }
     // Integral parts sink into the body on purpose, so the assembly check allows that overlap.
@@ -57,7 +77,7 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
         let name = f["part"].as_str().context("Missing fit part")?;
         let host = f["host"].as_str().context("Missing fit host")?;
         ensure!(
-            separate.contains(&name) && name != host,
+            (fits_only(plan) || separate.contains(&name)) && ranges.contains_key(name) && name != host,
             "Invalid fit part {name}"
         );
         let parent = ranges

@@ -326,6 +326,10 @@ pub(super) fn program(mut doc: V, cmd: &V) -> Result<V> {
     for p in parts {
         let mut copies = 1u64;
         for (index,f) in list(&p["features"])?.iter().enumerate() {
+            if let Some(grow) = f.get("grow") {
+                ensure!(f["kind"] == "cut" && grow.as_f64().is_some_and(|g| g > 0. && g <= 2.),
+                    "INVALID_GROW: cut only, 0 < grow <= 2 mm");
+            }
             if let Some(edges)=f.get("edges") {
                 let feature: mutis_cad::features::Feature = serde_json::from_value(f.clone())?;
                 ensure!(feature.edge_masks().is_some_and(|m| !m.is_empty()),

@@ -255,6 +255,11 @@ pub(super) fn transact(root: &std::path::Path, input: Input) -> Result<Value> {
             if Some(session.revision) != input.revision {
                 return Err(STALE);
             }
+            #[cfg(feature="native-step")]
+            if matches!(action, Action::SplitColors) {
+                if session.pending.is_some() { return Err(STALE); }
+                return serde_json::to_value(session).map_err(|_| IO);
+            }
             session.mutate(action)?;
             session
         }

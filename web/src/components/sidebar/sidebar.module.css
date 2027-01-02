@@ -12,8 +12,17 @@
 .railBottom { margin-top: auto; padding-top: 16px; }
 .collapse { margin-bottom: 12px; }
 .menuLabels { position: absolute; top: 0; left: 84px; height: var(--titlebar-height); display: flex; align-items: center; gap: 24px; color: var(--muted); font-size: var(--font-14); }
-.ramMeter { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ramMeter[data-high] { color: var(--danger); }
+.ramMeter { --ram-fill: color-mix(in srgb, var(--muted) 72%, var(--text)); --ram-track: color-mix(in srgb, var(--text) 13%, transparent); display: inline-flex; align-items: center; gap: 7px; font-size: var(--font-13); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); transition: color var(--duration-fast) var(--ease-out); }
+.ramMeter[data-level="warn"] { --ram-fill: var(--color-warning); color: var(--color-warning); }
+.ramMeter[data-high], .ramMeter[data-level="high"] { --ram-fill: var(--danger); color: var(--danger); }
+.ramDonut { transform: rotate(-90deg); flex-shrink: 0; }
+.ramDonutTrack { fill: none; stroke: var(--ram-track); stroke-width: 2; }
+.ramDonutFill { fill: none; stroke: var(--ram-fill); stroke-width: 2; stroke-linecap: round; transition: stroke-dashoffset var(--duration-normal) var(--ease-out), stroke var(--duration-fast) var(--ease-out); }
+.ramValue { display: inline-flex; align-items: baseline; }
+.ramUsed { font-weight: 500; color: color-mix(in srgb, var(--text) 82%, var(--muted)); }
+.ramMeter[data-level="warn"] .ramUsed { color: var(--color-warning); }
+.ramMeter[data-high] .ramUsed, .ramMeter[data-level="high"] .ramUsed { color: var(--danger); }
+.ramPct { opacity: 0.78; }
 .collapseButton { width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--muted); }
 .railButton { width: 44px; height: 44px; padding: 0; border-radius: 12px; color: var(--muted); }
 .railButton.active { background: var(--sidebar-hover); color: var(--text); }

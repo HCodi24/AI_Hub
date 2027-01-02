@@ -75,8 +75,11 @@ export function activityTimeline({content, logs, log_offsets, files}: Pick<ChatM
   return groups;
 }
 
-/** A log that reads a SKILL.md of MutiS's built-in or shared store (not a skill file of the project). */
-const SKILL = /(?:builtin-skills|(?:ai-hub|data)[\\/]+skills)[\\/]+([\w-]+)[\\/]+SKILL\.md/i;
+/** A log that reads a SKILL.md of MutiS's built-in, CAD, or shared store (not a skill file of the project). */
+const SKILL = /(?:builtin-skills|cad-skills|(?:ai-hub|data)[\\/]+skills)[\\/]+([\w-]+)[\\/]+SKILL\.md/i;
+
+/** Server-injected MSCAD skills log emitted at the start of a CAD turn. */
+const CAD_SKILLS = /^Skill CAD:\s*([^\r\n]+)$/i;
 
 /** Rust `worker_log` prefixes a line with `<worker name>: `; only strip it when the rest is a known log. */
 const WORKER_PREFIX = /^([^:\r\n]+):\s+([\s\S]+)$/;
@@ -85,7 +88,15 @@ const WORKER_PREFIX = /^([^:\r\n]+):\s+([\s\S]+)$/;
 const ASSIGN = /^Giao ([^:\r\n]+):\s*([\s\S]*)$/;
 
 /** Labels that are already action/status prefixes, never worker names. */
-const NOT_WORKER = /^(?:Command|Lệnh|Bash|Công cụ|MCP|Token|Cảnh báo|error|Read file|Đọc|Sửa|Đã sửa|Bạn đã cho phép|Giữ phiên|Bước|nén ngữ cảnh|từ chối|Đã chặn|Giao)(?:\s|$)/i;
+const NOT_WORKER = /^(?:Command|Lệnh|Bash|Công cụ|MCP|Token|Skill CAD|Cảnh báo|error|Read file|Đọc|Sửa|Đã sửa|Bạn đã cho phép|Giữ phiên|Bước|nén ngữ cảnh|từ chối|Đã chặn|Giao)(?:\s|$)/i;
+
+function extractSkillNames(text: string): string[] {
+  const fromFile = SKILL.exec(text)?.[1];
+  if (fromFile) return [fromFile];
+  const fromCad = CAD_SKILLS.exec(text)?.[1];
+  if (fromCad) return fromCad.split(/\s*,\s*/).map(name => name.trim()).filter(Boolean);
+  return [];
+}
 
 type LogDescription = { Icon: ComponentType<LucideProps>; label: ReactNode; danger: boolean; command?: string; ran: boolean; recognized: boolean };
 
@@ -101,6 +112,7 @@ function classify(text: string): LogDescription {
   let ran = false;
 
   const skill = SKILL.exec(text)?.[1];
+  const cadSkills = CAD_SKILLS.exec(text)?.[1]?.split(/\s*,\s*/).map(name => name.trim()).filter(Boolean);
 
   if (danger || /^Cảnh báo:/.test(text)) { Icon = AlertTriangle; recognized = true; }
   else if (assign) {
@@ -111,6 +123,11 @@ function classify(text: string): LogDescription {
   else if (skill) {
     Icon = BookOpen;
     label = <>{chatText.usingSkill} <strong>{skill}</strong></>;
+    recognized = true;
+  }
+  else if (cadSkills?.length) {
+    Icon = BookOpen;
+    label = <>{chatText.usingSkill} <strong>{cadSkills.join(", ")}</strong></>;
     recognized = true;
   }
   else if (command !== undefined) {
@@ -218,7 +235,8 @@ export function ChatActivity({ logs, running, groupCommands = false, cad, inline
     danger:!!cad.failed, ran:false, sourceIndex:-1,
   });
   const latest = cad ? entries[0] : running ? entries[entries.length - 1] : undefined;
-  const skills = [...new Set(logs.flatMap(text => SKILL.exec(text)?.[1] ?? []))];
+  const skills = [...new Set(logs.flatMap(extractSkillNames))];
+  const skillSummary = skills.length > 3 ? `${skills.slice(0, 2).join(", ")} +${skills.length - 2}` : skills.join(", ");
   const items: ActivityItem[] = [];
   if (groupCommands) {
     for (let index = 0; index < entries.length; index += 1) {
@@ -249,7 +267,7 @@ export function ChatActivity({ logs, running, groupCommands = false, cad, inline
     <summary className={styles.activitySummary}>
       <ActivityIcon size={20} aria-hidden="true" className={styles.activityLogo} />
       <span className={styles.activityLabel}>{summary || `${chatText.activity} (${entries.length})`}</span>
-      {skills.length > 0 && <span className={styles.activityLabel}>· {chatText.usingSkill} <strong>{skills.join(", ")}</strong></span>}
+      {skills.length > 0 && <span className={styles.activityLabel} title={skills.join(", ")}>· {chatText.usingSkill} <strong>{skillSummary}</strong></span>}
       {latest && <span className={styles.activityCurrent} role={cad?"status":undefined}>
         <span aria-hidden="true">·</span>
         <latest.Icon size={16} aria-hidden="true" data-danger={latest.danger} />

@@ -1,10 +1,16 @@
 //! Native CAD skills are injected only into the provider copy of a CAD turn.
 use super::{
+    builtin::write_if_changed,
     load::{find_skill, read_skill},
     shared_skills_dir, skill_install_lock,
 };
 use anyhow::{ensure, Result};
 use std::path::Path;
+
+pub(crate) struct ExpandedCad {
+    pub(crate) prompt: String,
+    pub(crate) skills: Vec<String>,
+}
 
 pub(crate) const PREFIX: &str = "Propose MutiS CAD commands only.";
 pub(crate) const CONVERSATION:&str="MutiS CAD conversation.";
@@ -178,13 +184,91 @@ fn guidance(id: &str, md: &str, intent: &str, full: bool) -> Result<String> {
     Ok(result)
 }
 
-pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -> Result<String> {
+fn is_core(md: &str) -> bool {
+    md.lines().any(|l| l == "when: always")
+}
+
+fn section_summary(md: &str, heading: &str) -> Option<String> {
+    let normalized = md.replace("\r\n", "\n");
+    let (_, body) = normalized.split_once("\n---\n")?;
+    let marker = format!("\n## {heading}\n");
+    let (_, after) = body.split_once(&marker)?;
+    let section = after.split("\n## ").next().unwrap_or(after);
+    let text = section
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('|', "/");
+    (!text.is_empty()).then(|| text.chars().take(180).collect())
+}
+
+fn specialist_index_markdown() -> String {
+    let mut index = String::from(
+        "# MutiS CAD specialist skills\n\n\
+Core CAD rules are already included in the prompt. Open a file below ONLY if this drawing or attached photo needs that specialist domain and it is not already included above. Paths are relative to this file's folder. A skill with the same name in MutiS's shared store replaces the one here.\n\n\
+| Skill | Use when | File |\n\
+|---|---|---|\n",
+    );
+    for &(id, md) in BUILTINS {
+        if is_core(md) {
+            continue;
+        }
+        let when = section_summary(md, "When to use")
+            .or_else(|| section_summary(md, "Purpose"))
+            .unwrap_or_else(|| id.to_owned());
+        index.push_str(&format!("| {id} | {when} | {id}/SKILL.md |\n"));
+    }
+    index
+}
+
+/// Writes the specialist CAD skills and their index to `<data_dir>/cad-skills/` for CLI providers.
+fn cad_skill_catalogue(config: &Path) -> String {
+    let written = || -> Result<std::path::PathBuf> {
+        let root = std::path::absolute(
+            crate::core::paths::data_dir(config)?.join("cad-skills"),
+        )?;
+        for &(id, md) in BUILTINS {
+            if is_core(md) {
+                continue;
+            }
+            write_if_changed(&root.join(id).join("SKILL.md"), md)?;
+        }
+        let index = root.join("index.md");
+        write_if_changed(&index, &specialist_index_markdown())?;
+        Ok(index)
+    };
+    match written() {
+        Ok(index) => format!(
+            "Additional CAD specialist skills are indexed at «{}». Only if this task or attached photo needs a specialist domain not already included above, read the index and open the matching SKILL.md.",
+            index.display()
+        ),
+        Err(error) => {
+            eprintln!("Could not write CAD skills: {error:#}");
+            String::new()
+        }
+    }
+}
+
+pub(crate) fn expand(
+    config: &Path,
+    content: &str,
+    model_limit: Option<usize>,
+    cli: bool,
+) -> Result<ExpandedCad> {
     let limit = model_limit.unwrap_or(48000).min(48000);
     let Some((protocol, data)) = content.split_once(PROJECT) else {
-        return Ok(content.to_owned());
+        return Ok(ExpandedCad {
+            prompt: content.to_owned(),
+            skills: Vec::new(),
+        });
     };
     let Some((json, request)) = data.split_once("\nRequest: ") else {
-        return Ok(content.to_owned());
+        return Ok(ExpandedCad {
+            prompt: content.to_owned(),
+            skills: Vec::new(),
+        });
     };
     let mut doc: serde_json::Value = serde_json::from_str(json).map_err(|e| {
         anyhow::anyhow!("JSON dự án CAD không hợp lệ trước khi gửi AI (dòng {}, cột {}).", e.line(), e.column())
@@ -213,16 +297,16 @@ pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -
     }
     // Keep explicit skills and user overrides intact. Drop optional built-in sections first.
     let mut compact = prompt.clone();
-    for id in ids {
+    for id in &ids {
         let body;
         let mut essentials = None;
         let md = if let Some((file, dir)) = find_skill(&root, id)? {
             body = read_skill(file, dir)?.content;
             body.as_str()
-        } else if let Some((_, md)) = BUILTINS.iter().find(|(name, _)| *name == id) {
+        } else if let Some((_, md)) = BUILTINS.iter().find(|(name, _)| name == id) {
             let full = request
                 .split_whitespace()
-                .any(|word| word.strip_prefix('/') == Some(id));
+                .any(|word| word.strip_prefix('/') == Some(*id));
             body = guidance(id, md, &intent, full)?;
             if !full {
                 essentials = Some(guidance(id, md, "", false)?);
@@ -235,14 +319,40 @@ pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -
         prompt.push_str(&format!("\n[{id}]\n{}", md.trim()));
         compact.push_str(&format!("\n[{id}]\n{}", essentials.as_deref().unwrap_or(md).trim()));
     }
+    let mut reported_skills: Vec<String> = ids
+        .iter()
+        .filter(|id| !BUILTINS.iter().any(|(name, md)| name == *id && is_core(md)))
+        .map(|id| (*id).to_owned())
+        .collect();
+    reported_skills.extend(
+        ids.iter()
+            .filter(|id| BUILTINS.iter().any(|(name, md)| name == *id && is_core(md)))
+            .map(|id| (*id).to_owned()),
+    );
+    let catalogue = if cli { cad_skill_catalogue(config) } else { String::new() };
     let fits = |rules: &str| rules.encode_utf16().count() + PROJECT.len() + data.encode_utf16().count() <= limit;
+    if !catalogue.is_empty() {
+        let with_catalogue = format!("{prompt}\n{catalogue}");
+        if fits(&with_catalogue) {
+            prompt = with_catalogue;
+        }
+    }
     if !fits(&prompt) {
         prompt = compact;
+        if !catalogue.is_empty() {
+            let with_catalogue = format!("{prompt}\n{catalogue}");
+            if fits(&with_catalogue) {
+                prompt = with_catalogue;
+            }
+        }
     }
     if fits(&prompt) {
         prompt.push_str(PROJECT);
         prompt.push_str(data);
-        return Ok(prompt);
+        return Ok(ExpandedCad {
+            prompt,
+            skills: reported_skills,
+        });
     }
     // A smaller model budget can require a second reduction after skills have been loaded.
     // Preserve explicitly requested details and the selection, including their bindings.
@@ -273,7 +383,10 @@ pub(crate) fn expand(config: &Path, content: &str, model_limit: Option<usize>) -
         prompt.encode_utf16().count() <= limit,
         "Sau khi thu gọn, dữ liệu và hướng dẫn CAD vẫn vượt giới hạn {limit} ký tự. Hãy chọn ít chi tiết hơn hoặc bỏ bớt skill chỉ định."
     );
-    Ok(prompt)
+    Ok(ExpandedCad {
+        prompt,
+        skills: reported_skills,
+    })
 }
 
 #[cfg(test)]
@@ -285,7 +398,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<serde_json::Value>(raw).unwrap_err().to_string(),
             "expected value at line 1 column 1");
         let bad = format!("{PREFIX} CAD_abc{PROJECT}{raw}\nRequest: Repair CAD step 1 (INVALID_OPERATION)");
-        let error = expand(Path::new("unused"), &bad, None).unwrap_err().to_string();
+        let error = expand(Path::new("unused"), &bad, None, false).err().unwrap().to_string();
         assert!(error.contains("trước khi gửi AI") && error.contains("dòng 1, cột 1"));
     }
     #[test]
@@ -321,6 +434,9 @@ mod tests {
         let md = BUILTINS.iter().find(|(id, _)| *id == "cad-3d-printing").unwrap().1;
         // The reduced form is what survives a small model budget.
         let short = guidance("cad-3d-printing", md, "", false).unwrap();
+        for rule in [r#""optional": true"#, "after all steps that shape the outline", "user-requested chamfer stays mandatory"] {
+            assert!(short.contains(rule), "{rule}");
+        }
         for number in ["45 degrees", "0.3 mm sliding", "1.2 mm", "220 × 220 × 250"] {
             assert!(short.contains(number), "{number}");
         }

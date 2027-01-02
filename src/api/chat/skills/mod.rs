@@ -35,21 +35,30 @@ fn inline_skill_names(content: &str) -> Vec<String> {
     names
 }
 
+pub(super) struct ExpandedMessage {
+    pub(super) content: String,
+    pub(super) skills: Vec<String>,
+}
+
 /// Work from the raw user message, before any chat rules or memory are added.
 pub(super) async fn expand_message(
     state: &AppState,
     content: &str,
     provider_kind: &str,
     model: &str,
-) -> ApiResult<Option<String>> {
+) -> ApiResult<Option<ExpandedMessage>> {
+    let cli = matches!(provider_kind, "claude_cli" | "codex_cli" | "antigravity_cli");
     if addons::cad::internal(content) {
         let path = state.config_path.clone();
         let prompt = content.to_owned();
         let limit = state.config.read().await.cad_prompt_limits.get(model).copied();
-        return tokio::task::spawn_blocking(move || addons::cad::expand(&path, &prompt, limit))
+        return tokio::task::spawn_blocking(move || addons::cad::expand(&path, &prompt, limit, cli))
             .await
             .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Không đọc được skill CAD"))?
-            .map(Some)
+            .map(|expanded| Some(ExpandedMessage {
+                content: expanded.prompt,
+                skills: expanded.skills,
+            }))
             .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e.to_string()));
     }
     let leading = slash_command(content).is_some();
@@ -58,7 +67,6 @@ pub(super) async fn expand_message(
         Some(_) => return Ok(None),
         None => inline_skill_names(content),
     };
-    let cli = matches!(provider_kind, "claude_cli" | "codex_cli" | "antigravity_cli");
     if names.is_empty() && !cli {
         return Ok(None);
     }
@@ -92,7 +100,10 @@ pub(super) async fn expand_message(
         )
     })?
     .map_err(|error| ApiError::new(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-    Ok((!context.is_empty()).then(|| format!("{context}\n\nYêu cầu của người dùng\n{content}")))
+    Ok((!context.is_empty()).then(|| ExpandedMessage {
+        content: format!("{context}\n\nYêu cầu của người dùng\n{content}"),
+        skills: Vec::new(),
+    }))
 }
 
 #[cfg(test)]

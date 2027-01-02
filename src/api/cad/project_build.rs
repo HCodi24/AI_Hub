@@ -53,6 +53,21 @@ async fn finish_recovery() {
     assert_eq!(s.meta["finishCorrections"][0]["step"],22);
     assert!((s.meta["volume"].as_f64().unwrap()-16010.).abs()<0.001);
 }
+#[cfg(all(test,feature="native-step"))]
+#[tokio::test]
+async fn finish_recovery_with_host_fit() {
+    let mut input:Input=serde_json::from_value(json!({"repair":true,"parts":[{
+        "id":"body","xyz":[0,0,0],"yaw":0,"shape":{"kind":"box","length":40,"width":40,"height":10},
+        "features":[{"kind":"chamfer","edges":["zmin"],"value":100,"optional":true}]
+    },{
+        "id":"screen","xyz":[0,0,10],"yaw":0,"shape":{"kind":"box","length":20,"width":20,"height":2},
+        "fits":[{"kind":"contact","host":"body"}]
+    }]})).unwrap();
+    let s=build_part(&input,0).await.unwrap();
+    assert_eq!(s.meta["finishCorrections"][0]["method"],"suppress");
+    input.parts[1]["fits"][0]["kind"]=json!("opening");
+    assert_eq!(build_part(&input,0).await.err().unwrap()["code"],"CHAMFER_FAILED");
+}
 #[cfg(feature="native-step")]
 mod linked;
 pub(super) mod silhouette;
@@ -221,7 +236,7 @@ pub(crate) async fn collisions(Json(input):Json<Input>)->Result<Json<Value>,Stat
 }
 
 pub(super) struct Quality {
-    solids: HashMap<String,usize>,
+    pub(super) solids: HashMap<String,usize>,
     pub deviation:f64,
     pub contours:HashMap<String,Vec<(String,f64)>>,
 }

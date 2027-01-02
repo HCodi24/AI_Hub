@@ -23,13 +23,14 @@ export const featureSchema = z.object({
   kind:z.enum(["extrude","cut","fuse","common","revolve","revolvecut","loft","sweep","curvedrod","curvedcut","fillet","chamfer","shell","pattern","mirror","ring","symmetry"]),
   value:axis, axis:z.number().int().min(0).max(2), count:z.number().int().min(2).max(64),
   sketch:z.string().uuid().optional(), second:z.string().uuid().optional(),
+  grow:z.number().positive().max(2).optional(),
   support:z.enum(["fixed","end","through"]).optional(),
   vertical:z.boolean().optional(),
   optional:z.boolean().optional(),suppressed:z.boolean().optional(),
   edgeBase:z.number().int().min(1).max(31).optional(),
   edges:z.array(z.string().max(179)).min(1).max(2).optional(),
   points:z.array(z.tuple([axis,axis,axis,mm])).min(3).max(16).optional(),
-}).strict().refine(f=>(!f.suppressed || f.optional===true) && (!f.optional || ["fillet","chamfer","cut"].includes(f.kind)) &&
+}).strict().refine(f=>f.grow===undefined || f.kind==="cut","grow requires cut").refine(f=>(!f.suppressed || f.optional===true) && (!f.optional || ["fillet","chamfer","cut"].includes(f.kind)) &&
   (!f.edgeBase || !!f.edges)).refine(f=>!f.edges || (!f.vertical && ["fillet","chamfer"].includes(f.kind) &&
   validEdgeGroups(f.edges))).refine(f=>(f.kind==="curvedrod"||f.kind==="curvedcut")===!!f.points && (!f.points || f.points.every(([x,y,z],i,p)=>
   !i || Math.hypot(x-p[i-1][0],y-p[i-1][1],z-p[i-1][2])>=0.001)));

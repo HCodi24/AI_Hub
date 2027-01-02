@@ -13,6 +13,7 @@ import {
   type History, type Part, type PartIssue, type Project, type Sketch, type Solid,
 } from "@/lib/cad/mscad";
 import { SaveNameButton } from "./save-name-button";
+import { SplitColorsButton } from "./split-colors-button";
 import { cadAction, compileCad } from "../preview/cad/cad-session";
 import { cadDeleted, drawingName, previewStoreFor, takeTab, thumbKey, updateCadFile } from "../preview/preview-file-store";
 import { PrimitiveDialog } from "./primitive-dialog";
@@ -53,6 +54,8 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
   const pending = file?.review?.incomplete ? file.review : undefined;
   const savedDoc = history.current;
   const doc = pending?.doc ?? savedDoc;
+  const [picks, setPicks] = useState<{ part: string; point: number[] }[]>([]);
+  useEffect(() => setPicks([]), [doc]);
   const [planeIndex, setPlane] = useState(0);
   const [menu, setMenu] = useState<"Sketch" | "Tạo khối" | "Thêm công cụ" | "Khung tên" | "Mặt cắt" | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
@@ -309,11 +312,13 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
     takeTab(storeId, path);
   };
   const extra = storeId !== null && !aiPane;
-  const commands = (
+  const commands = <>
     <Button size="sm" aria-label="Lắp ráp" aria-pressed={panel === "assembly"} onClick={() => setPanel(panel === "assembly" ? null : "assembly")}>
       <AssemblyIcon size={16} aria-hidden="true" />Lắp ráp
     </Button>
-  );
+    {!hidden && <SplitColorsButton picks={picks} storeId={storeId} path={path} parts={doc.parts}
+      building={!ready || !complete || !!waitingForEdit || !!file?.review || !!draft} />}
+  </>;
   const sketchTools = <>
     <Dropdown aria-label="Mặt phẳng" value={planeIndex} onChange={e => setPlane(Number(e.target.value))}>
       {planes.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
@@ -492,6 +497,7 @@ export function ProjectPane({ path, history, storeId, hidden, draft, waitingForE
         sketches={showing ? undefined : showProfiles ? doc.sketches : load?.visible}
         focusIssue={focusIssue} onSketch={showing || issues.length ? undefined : addSketch} onBack={toList}
         outline={showing ? undefined : outline}
+        onJointPick={showing ? undefined : setPicks}
         onPartSelect={showing ? undefined : partId => { if (id !== partId) select(partId); }}
         warnings={!showing && built?.doc === doc && built.warnings.length > 0 ? built.warnings : undefined} />}
     {file?.miss && file.miss.history === history && <div role="status" className={styles.miss}>Bản vẽ {file.miss.text}</div>}

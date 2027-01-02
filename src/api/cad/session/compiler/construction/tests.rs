@@ -97,6 +97,11 @@ fn construction_list_paths() {
     let mut cmd = json!({"op":"program","construction":{"body":"Pot","separate":[],"fits":[]},
         "parts":[{"name":"Pot","shape":{"kind":"box","length":20,"width":20,"height":40}}]});
     let empty = json!({"name":"QA","parts":[]});
+    let mut missing = cmd.clone();
+    missing["construction"] = json!({"fits":[]});
+    let patch = json!({"op":"constructionRepair","lists":{"body":"Pot","separate":[],
+        "integral":[],"uncertain":[],"sequence":["Build"]}});
+    assert!(compile_with_repairs(&empty, missing, None, &[patch]).unwrap()["doc"].is_object());
     for invalid in [false, true] {
         if invalid {
             cmd["construction"]["integral"] = json!(null);
@@ -424,6 +429,68 @@ async fn photo_outline_checks_resolved_body_profile() {
         bad["construction"]["views"][1]["edges"][0][key] = value;
         assert!(compile(&empty, &bad, None).is_err());
     }
+}
+
+#[cfg(feature = "native-step")]
+fn colour_program() -> V {
+    json!({"op":"program",
+        "construction":{"body":"Base","integral":[],"separate":["Insert"],
+            "fits":[{"part":"Insert","host":"Base","kind":"contact"}],
+            "uncertain":[],"sequence":["Cut recess","Place insert"]},
+        "sketches":[{"key":"mark","plane":"XY","offset":3.5,
+            "strokes":[{"kind":"rect","a":[5,5],"b":[15,15]}]}],
+        "parts":[{"name":"Base","shape":{"kind":"box","length":20,"width":20,"height":5},
+            "features":[{"kind":"cut","sketch":"mark","grow":0.15,"value":1.5}]},
+            {"name":"Insert","features":[{"kind":"extrude","sketch":"mark","value":2.1}]}]})
+}
+
+#[cfg(feature = "native-step")]
+#[test]
+fn new_insert_on_existing_body() {
+    let mut cmd = colour_program();
+    let base = json!({"op":"program","parts":[{"name":"Base","shape":cmd["parts"][0]["shape"]}]});
+    let old = &compile(&json!({"name":"QA","parts":[]}), &base, None).unwrap()["doc"];
+    cmd["parts"][0]["id"] = old["parts"][0]["id"].clone();
+    cmd["parts"].as_array_mut().unwrap().reverse();
+    let doc = &compile(old, &cmd, None).unwrap()["doc"];
+    assert_eq!(doc["parts"][1]["fits"][0]["host"], old["parts"][0]["id"]);
+}
+
+#[cfg(feature = "native-step")]
+#[tokio::test]
+async fn convert_opening_to_colour_insert() {
+    let mut cmd = colour_program();
+    let mut original = cmd.clone();
+    original["construction"]["fits"][0] = json!({"part":"Insert","host":"Base",
+        "kind":"opening","feature":1,"depth":1.5});
+    original["parts"][0]["features"][0].as_object_mut().unwrap().remove("grow");
+    let mut old = compile(&json!({"name":"QA","parts":[]}), &original, None).unwrap()["doc"].clone();
+    cmd["construction"] = json!({"fits":cmd["construction"]["fits"]});
+    for i in 0..2 {
+        cmd["parts"][i]["id"] = old["parts"][i]["id"].clone();
+    }
+    cmd["parts"].as_array_mut().unwrap().reverse();
+    let doc = &compile(&old, &cmd, None).unwrap()["doc"];
+    assert_eq!(doc["parts"][1]["fits"], json!([{"kind":"contact","host":old["parts"][0]["id"]}]));
+    build_body(doc).await;
+    old["parts"][1]["fits"][0]["kind"] = json!("slot");
+    assert!(compile(&old, &cmd, None).unwrap_err().to_string().contains("Declare fits only on new parts"));
+}
+
+#[cfg(feature = "native-step")]
+#[tokio::test]
+async fn colour_insert_shares_recess_profile() {
+    use crate::api::cad::{native_step, project_build};
+    let cmd = colour_program();
+    let doc = &compile(&json!({"name":"QA","parts":[]}), &cmd, None).unwrap()["doc"];
+    assert_eq!(doc["parts"][0]["features"][0]["grow"], 0.15);
+    assert_eq!(doc["sketches"][0]["plane"]["origin"], json!([0,0,3.5]));
+    let volume = build_body(doc).await["volume"].as_f64().unwrap();
+    let area = 100. + 40. * 0.15 + std::f64::consts::PI * 0.15 * 0.15;
+    assert!((volume - (2000. - 1.5 * area)).abs() < 1e-5);
+    let input: project_build::Input = serde_json::from_value(doc.clone()).unwrap();
+    let pair = [0,1].map(|i| serde_json::from_value(input.request(i).unwrap()).unwrap());
+    assert!(native_step::overlap(axum::Json(pair)).await.unwrap().0 < 1e-6);
 }
 
 #[tokio::test]

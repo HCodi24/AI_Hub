@@ -78,7 +78,7 @@ impl Provider for AntigravityCliProvider {
         }
         // The skill pointers in the message name folders outside the project.
         let data = crate::core::paths::data_dir(&crate::config::config_file_path()?)?;
-        for directory in ["builtin-skills", "skills"].map(|name| data.join(name)).iter().filter(|path| path.is_dir()) {
+        for directory in ["builtin-skills", "cad-skills", "skills"].map(|name| data.join(name)).iter().filter(|path| path.is_dir()) {
             args.extend([OsString::from("--add-dir"), directory.as_os_str().to_owned()]);
         }
         let home = clean_home(&request.provider.id)?;

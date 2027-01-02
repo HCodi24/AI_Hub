@@ -3,11 +3,12 @@ import {blankCadHistory,forgetCadDrawing,previewStoreFor,updateCadFile,type Prev
 
 type Action =
   | {op:"compile";command:unknown;outlinePatches?:unknown[];token?:string;selected?:string}
+  | {op:"splitjoint";picks:{part:string;point:number[]}[]}
   | {op:"open"}
   | {op:"select";selected?:string;face?:string}
   | {op:"stage";proposal:CadReview;run?:string}
   | {op:"apply";token:string;run?:string;finish?:boolean}
-  | {op:"cancel"|"redo"}
+  | {op:"cancel"|"redo"|"splitcolors"}
   | {op:"undo";chatUndo?:boolean}
   | {op:"change";doc:Project;selected?:string};
 
@@ -104,6 +105,7 @@ export async function cadAction(id:string|null,path:string,action:Exclude<Action
       : data.history.current.parts.length || data.history.past.length || data.history.future.length ? undefined : file.cadDraft)
       : undefined;
   }
-  updateCadFile(id,path,patch);
-  return patch;
+  const split: {count:number;skipped:string[]} | undefined = (action.op==="splitcolors" || action.op==="splitjoint") ? data.split : undefined;
+  if(split?.count!==0) updateCadFile(id,path,patch);
+  return {...patch,split};
 }

@@ -177,12 +177,28 @@ async fn feature_geometry() {
             "sketch":sketch("circle",[x,y],[x+5,y],5)}));
     }
     plate.push(json!({"kind":"fillet","vertical":true,"value":15}));
+    let mut island = disk.clone();
+    island["strokes"].as_array_mut().unwrap().push(sketch("circle",[50,25],[52,25],20)["strokes"][0].clone());
+    let mut close = disk.clone();
+    close["strokes"].as_array_mut().unwrap().push(sketch("circle",[61,25],[66,25],20)["strokes"][0].clone());
+    let block = json!({"kind":"extrude","value":5,"sketch":sketch("rect",[-10,-20],[30,20],0)});
+    let bezier = json!({"plane":{"origin":[0,0,3.5],"normal":[0,0,1]},"strokes":[
+        {"kind":"bezier","a":[0,0],"b":[20,0],"controls":[[3,12],[17,12]],"construction":false,"width":1,"sides":6,"sweep":90},
+        {"kind":"bezier","a":[20,0],"b":[0,0],"controls":[[17,-12],[3,-12]],"construction":false,"width":1,"sides":6,"sweep":90}
+    ]});
+    // Convex parallel area = area + perimeter * radius + pi * radius².
+    let grown_area = 266.4 + 58.1279654 * 0.15 + pi * 0.15_f64.powi(2);
     let requests = [
         (
             "plate",
             json!(plate),
             (500. * 300. - (4. - pi) * 225. - 100. * pi) * 5.,
         ),
+        ("bezier", json!([block,{"kind":"cut","value":1.5,"grow":0.15,"sketch":bezier}]), 8000. - 1.5 * grown_area),
+        ("grown", json!([base,{"kind":"cut","value":-2,"grow":1,"sketch":disk}]), 100000.-72.*pi),
+        ("island", json!([base,{"kind":"cut","value":-2,"grow":1,"sketch":island}]), 100000.-70.*pi),
+        ("close", json!([base,{"kind":"cut","value":-2,"grow":1,"sketch":close}]), 0.),
+        ("collapsed", json!([base,{"kind":"cut","value":-2,"grow":2,"sketch":island}]), 0.),
         ("extrude", json!([base]), 100000.),
         (
             "linked30",
@@ -288,8 +304,12 @@ async fn feature_geometry() {
         let result =
             build(mutis_cad::features::program(req.shape, req.placement, &req.features).unwrap());
         if expected == 0. {
+            let failure = result.unwrap_err();
+            if matches!(name, "close" | "collapsed") {
+                assert_eq!(failure.code, "CUT_OFFSET_FAILED");
+            }
             assert_eq!(
-                result.unwrap_err().location.step,
+                failure.location.step,
                 if name == "open" { 1 } else { 2 },
                 "{name}"
             );
@@ -381,6 +401,25 @@ async fn curved_cut_bores_along_the_rod_that_made_the_part() {
     assert_eq!(missed.unwrap_err().1["code"], "CUT_NO_EFFECT");
     let first = build(json!([away])).await;
     assert_eq!(first.unwrap_err().1["code"], "INVALID_OPERATION");
+}
+
+#[tokio::test]
+async fn bottom_finishes_follow_the_outline_across_coplanar_fuse_seams() {
+    use serde_json::json;
+    let rect = |a: [i32; 2], b: [i32; 2]| {
+        json!({"plane":{"origin":[0,0,0],"normal":[0,0,1]},
+            "strokes":[{"kind":"rect","a":a,"b":b,"sides":6,"width":10,"sweep":90}]})
+    };
+    for (kind, area) in [("chamfer", 0.5), ("fillet", 1. - std::f64::consts::PI / 4.)] {
+        let part = json!({"features":[
+            {"kind":"extrude","value":8,"sketch":rect([0,0],[20,20])},
+            {"kind":"fuse","value":5,"sketch":rect([15,5],[25,15])},
+            {"kind":kind,"edges":["zmin"],"value":1}
+        ]});
+        let (_, _, m) = generate(serde_json::from_value(part).unwrap()).await.unwrap();
+        // Sweep along the 90 mm perimeter, allowing for overlap at corners.
+        assert!((3450. - m[6] - 90. * area).abs() < 2., "{kind} {m:?}");
+    }
 }
 
 #[tokio::test]

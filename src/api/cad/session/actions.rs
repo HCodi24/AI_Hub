@@ -34,7 +34,9 @@ impl Session {
                 self.check_run(run)?;
                 validate(&proposal.doc)?;
                 let prior=self.pending.as_ref().map_or(&self.history.current, |p| &p.doc);
-                if run.is_some() && prior.get("dimensionTarget").is_some() &&
+                // A repair can be reserved before the user's edit is first staged.
+                if run.is_some() && self.pending.as_ref().is_some_and(|p| p.token == proposal.token || Some(p.token) == run)
+                    && prior.get("dimensionTarget").is_some() &&
                     prior["dimensionTarget"]!=proposal.doc["dimensionTarget"] {
                     return Err(BAD);
                 }

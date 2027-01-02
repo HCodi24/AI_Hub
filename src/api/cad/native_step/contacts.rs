@@ -43,6 +43,22 @@ pub(in super::super) async fn receiver(mut host:Request,step:usize,insert:Reques
 }
 
 #[cfg(feature="native-step")]
+pub(in super::super) async fn full_stock(request:Request)->Result<bool,StatusCode>{
+    let step=request.features.len();
+    let program=request.program()?;
+    let ticket=solid_cache::ADMISSION.try_acquire().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    let permit=SLOT.acquire().await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move || {
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_full_stock(p:*const f64,count:usize,step:usize)->bool;
+        }
+        // The checked program lives until the synchronous OCCT call returns.
+        unsafe {mutis_full_stock(program.as_ptr(),program.len(),step)}
+    }).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+#[cfg(feature="native-step")]
 pub(in super::super) async fn cut_volume(mut request:Request,step:usize,depth:f64)->Option<f64>{
     request.features.truncate(step);
     let program=request.program().ok()?;
@@ -181,4 +197,24 @@ pub(crate) async fn overlap(
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+#[cfg(feature="native-step")]
+pub(in super::super) async fn joint(base:Request, limb:Request, host:Request, point:[f64;5])->Option<(i32,[f64;17])>{
+    let a=base.program().ok()?;
+    let b=limb.program().ok()?;
+    let c=host.program().ok()?;
+    let ticket=solid_cache::ADMISSION.try_acquire().ok()?;
+    let permit=SLOT.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _held=(ticket,permit);
+        unsafe extern "C" {
+            fn mutis_joint(p:*const f64,n:usize,q:*const f64,m:usize,r:*const f64,k:usize,
+                point:*const f64,out:*mut f64)->i32;
+        }
+        let mut out=[0.;17];
+        // Programs, pick and seventeen output doubles live through the call.
+        let status=unsafe {mutis_joint(a.as_ptr(),a.len(),b.as_ptr(),b.len(),c.as_ptr(),c.len(),point.as_ptr(),out.as_mut_ptr())};
+        (status,out)
+    }).await.ok()
 }

@@ -56,7 +56,7 @@ pub(crate) fn builtin_skill_catalogue(config_path: &Path) -> String {
     }
 }
 
-fn write_if_changed(file: &Path, content: &str) -> anyhow::Result<()> {
+pub(super) fn write_if_changed(file: &Path, content: &str) -> anyhow::Result<()> {
     if std::fs::read_to_string(file).ok().as_deref() == Some(content) {
         return Ok(());
     }

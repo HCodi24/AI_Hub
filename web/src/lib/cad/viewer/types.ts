@@ -12,6 +12,7 @@ export type PickedFace = {
   /** B-rep face index, or the triangle index for plain mesh formats. */
   face: number;
   brep: boolean;
+  /** Model coordinates before any exploded-view translation. */
   point: THREE.Vector3;
   area: number;
   surface?: StepSurface;

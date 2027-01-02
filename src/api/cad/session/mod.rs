@@ -16,6 +16,10 @@ use uuid::Uuid;
 mod actions;
 mod intent;
 mod storage;
+#[cfg(feature="native-step")]
+mod split_colors;
+#[cfg(feature="native-step")]
+mod split_joint;
 
 use intent::{intent, refers_to_drawing};
 use storage::transact;
@@ -90,8 +94,12 @@ pub(crate) struct Session {
     reviews: std::collections::HashMap<Uuid, coordinator::Review>,
 }
 #[derive(Deserialize)]
+pub(crate) struct JointPick { part: Uuid, point: [f64; 3] }
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub(crate) enum Action {
+    SplitColors,
+    SplitJoint { picks: Vec<JointPick> },
     Coordinate { token: Uuid, event: coordinator::Event },
     Trace {
         token: Uuid,
@@ -199,6 +207,11 @@ pub(crate) async fn handle(
     State(state): State<AppState>,
     Json(input): Json<Input>,
 ) -> Result<Json<Value>> {
+    #[cfg(feature="native-step")]
+    if matches!(input.action, Action::SplitColors | Action::SplitJoint { .. }) {
+        let root = crate::core::paths::data_dir(&state.config_path).map_err(|_| IO)?;
+        return split_colors::save(root, input).await;
+    }
     if let Action::Intent { text, face } = &input.action {
         if input.revision.is_none() || intent(text, *face) == "chat" {
             return Ok(Json(json!({"action":intent(text,*face)})));
