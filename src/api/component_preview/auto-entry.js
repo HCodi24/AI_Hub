@@ -86,9 +86,9 @@ class Boundary extends React.Component<{ children: React.ReactNode }, { error: E
     if (!this.state.error) return this.props.children;
     return (
       <div role="alert" style={{ margin: 16, padding: 16, border: "1px solid #fecdd3", borderRadius: 10, background: "#fff1f2", color: "#9f1220", font: "14px/1.5 system-ui, sans-serif" }}>
-        <strong>Component chưa dựng được khi chưa có dữ liệu.</strong>
+        <strong>Component cần props hoặc dữ liệu để hiển thị.</strong>
         <pre style={{ whiteSpace: "pre-wrap", font: "12px/1.45 ui-monospace, monospace" }}>{String(this.state.error.message || this.state.error)}</pre>
-        <button type="button" onClick={() => window.parent.postMessage({ type: "mutis-preview-need-data", file: ${JSON.stringify(target)} }, "*")}>Nhờ AI viết dữ liệu mẫu</button>
+        <button type="button" onClick={() => window.parent.postMessage({ type: "mutis-preview-need-data", file: ${JSON.stringify(target)} }, "*")}>Nhờ AI tạo kịch bản xem thử</button>
       </div>
     );
   }
@@ -112,10 +112,10 @@ setTimeout(() => {
   if (root.querySelector("[role=alert]") || root.innerText.trim() || root.querySelector("img, svg, input, select, textarea, canvas, button")) return;
   const hint = document.createElement("div");
   hint.style.cssText = "margin:16px;padding:16px;border:1px solid #e5e7eb;border-radius:10px;background:#fff;color:#334155;font:14px/1.5 system-ui,sans-serif";
-  hint.textContent = "Component dựng được nhưng chưa hiển thị gì, có thể vì chưa có props hoặc dữ liệu. ";
+  hint.textContent = "Component dựng được nhưng chưa hiển thị gì (có thể thiếu props hoặc dữ liệu). ";
   const ask = document.createElement("button");
   ask.type = "button";
-  ask.textContent = "Nhờ AI viết dữ liệu mẫu";
+  ask.textContent = "Nhờ AI tạo kịch bản xem thử";
   ask.onclick = () => window.parent.postMessage({ type: "mutis-preview-need-data", file: ${JSON.stringify(target)} }, "*");
   hint.append(ask);
   root.append(hint);

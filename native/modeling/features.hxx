@@ -21,6 +21,8 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Builder.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopExp.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <gp_Circ.hxx>
@@ -334,6 +336,18 @@ static bool reachesMaterial(const TopoDS_Shape& shape,const TopoDS_Shape& tool,
     return true;
 }
 
+// Subtracts a turned or lofted tool that has no flat profile to aim at the body.
+bool cutSolid(TopoDS_Shape& shape,const TopoDS_Shape& tool,BuildFailure& failure) {
+    failure.code="UNKNOWN";
+    const double before=volume(shape);
+    shape=BRepAlgoAPI_Cut(shape,tool).Shape();
+    if(shape.IsNull() || !TopExp_Explorer(shape,TopAbs_SOLID).More())
+        return failure.fail("INVALID_SOLID");
+    // A tool that only touches the body changes the volume sum by roundoff.
+    if(!(before-volume(shape)>before*1e-12)) return failure.fail("CUT_NO_EFFECT");
+    return true;
+}
+
 struct FitCut {
     size_t step;
     gp_Ax2 axes;
@@ -349,6 +363,28 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                    std::vector<FitCut>* cuts=nullptr,std::vector<StepSolid>* solids=nullptr) {
     size_t step=0;
     std::vector<TopoDS_Shape> inputs;
+    std::vector<TopoDS_Shape> joints; // Edges where fused material meets the part.
+    // An edge between an added face and an older one. Section edges alone would
+    // miss material that sits flush on a face.
+    auto remember=[&](BRepAlgoAPI_Fuse& join,const TopoDS_Shape& added) {
+        TopTools_IndexedMapOfShape mine;
+        for(TopExp_Explorer it(added,TopAbs_FACE);it.More();it.Next()) {
+            const auto& split=join.Modified(it.Current());
+            if(split.IsEmpty() && !join.IsDeleted(it.Current())) mine.Add(it.Current());
+            for(NCollection_List<TopoDS_Shape>::Iterator face(split);face.More();face.Next())
+                mine.Add(face.Value());
+        }
+        TopTools_IndexedDataMapOfShapeListOfShape faces;
+        TopExp::MapShapesAndAncestors(join.Shape(),TopAbs_EDGE,TopAbs_FACE,faces);
+        for(int i=1;i<=faces.Extent();i++) {
+            bool fresh=false,old=false;
+            for(NCollection_List<TopoDS_Shape>::Iterator face(faces(i));face.More();face.Next())
+                (mine.Contains(face.Value()) ? fresh : old)=true;
+            if(fresh && old) joints.push_back(faces.FindKey(i));
+        }
+    };
+    TopoDS_Shape lastTool; // What a following ring repeats.
+    bool lastCut=false;
     while(p<end) {
         // Set before invoking OCCT so exceptions preserve the failing step too.
         failure={};
@@ -359,10 +395,13 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
         p+=4;
         inputs.push_back(shape);
         if(op==20) continue; // suppressed cosmetic finish, preserve feature indices
+        const TopoDS_Shape previous=lastTool;
+        lastTool.Nullify();
         const gp_Dir dir=axis==0?gp::DX():axis==1?gp::DY():gp::DZ();
-        if(op<=7) {
+        const bool turned=op==5 || op==21; // revolve, revolve cut
+        if(op<=7 || turned) {
             failure.sketch=1;
-            Profile a(p,end,failure,op==5?axis:-1);
+            Profile a(p,end,failure,turned?axis:-1);
             std::vector<size_t> regions;
             bool nested=false;
             auto face=a.face(failure,op==2 ? &regions : nullptr,(op==2 || op==3) ? &nested : nullptr);
@@ -399,6 +438,7 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                     const TopoDS_Shape stock=shape;
                     const double before=volume(stock);
                     shape=BRepAlgoAPI_Cut(shape,tool).Shape();
+                    lastTool=tool; lastCut=true;
                     if(shape.IsNull()) return failure.fail("INVALID_SOLID");
                     const double removed=before-volume(shape);
                     if(removed<=0.) return failure.fail("CUT_NO_EFFECT");
@@ -417,12 +457,18 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                         if(solids.More()) return failure.fail("INVALID_SOLID");
                     }
                 }
-                if(op==3) { shape=BRepAlgoAPI_Fuse(shape,tool).Shape(); if(solids && step<=32) solids->push_back({step,tool}); }
+                if(op==3) { BRepAlgoAPI_Fuse join(shape,tool); shape=join.Shape(); remember(join,tool); lastTool=tool; lastCut=false; if(solids && step<=32) solids->push_back({step,tool}); }
                 if(op==4) shape=BRepAlgoAPI_Common(shape,tool).Shape();
-            } else if(op==5) {
+            } else if(turned) {
                 gp_Ax1 ax(a.axes.Location(),axis==0?a.axes.XDirection():a.axes.YDirection());
-                shape=BRepPrimAPI_MakeRevol(face,ax,value*3.141592653589793/180.).Shape();
-                if(solids && step<=32) solids->push_back({step,shape});
+                auto tool=BRepPrimAPI_MakeRevol(face,ax,value*3.141592653589793/180.).Shape();
+                if(op==5) {
+                    shape=tool;
+                    if(solids && step<=32) solids->push_back({step,shape});
+                } else {
+                    if(!cutSolid(shape,tool,failure)) return false;
+                    lastTool=tool; lastCut=true;
+                }
             } else {
                 failure.sketch=2;
                 Profile b(p,end,failure);
@@ -447,7 +493,7 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                     if(solids && step<=32) solids->push_back({step,shape});
                 }
             }
-        } else if(op==15) {
+        } else if(op==15 || op==22) { // curved rod, curved cut
             if(count<3 || count>16 || end-p<4*count) return false;
             auto point=[&](int i){return gp_Pnt(p[4*i],p[4*i+1],p[4*i+2]);};
             BRepOffsetAPI_ThruSections loft(true,false);
@@ -469,17 +515,23 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
             loft.Build();
             if(!loft.IsDone() || loft.Shape().ShapeType()!=TopAbs_SOLID) return false;
             const auto rod=loft.Shape();
-            if(shape.IsNull()) shape=rod;
-            else {
-                BRepAlgoAPI_Fuse join(shape,rod);
-                if(!join.IsDone() || join.Shape().IsNull()) return failure.fail("INVALID_SOLID");
-                TopExp_Explorer bodies(join.Shape(),TopAbs_SOLID);
-                if(!bodies.More()) return failure.fail("INVALID_SOLID");
-                bodies.Next();
-                if(bodies.More()) return failure.fail("DISCONNECTED_ROD");
-                shape=join.Shape();
+            lastTool=rod; lastCut=op==22;
+            if(op==22) {
+                if(!cutSolid(shape,rod,failure)) return false;
+            } else {
+                if(shape.IsNull()) shape=rod;
+                else {
+                    BRepAlgoAPI_Fuse join(shape,rod);
+                    if(!join.IsDone() || join.Shape().IsNull()) return failure.fail("INVALID_SOLID");
+                    TopExp_Explorer bodies(join.Shape(),TopAbs_SOLID);
+                    if(!bodies.More()) return failure.fail("INVALID_SOLID");
+                    bodies.Next();
+                    if(bodies.More()) return failure.fail("DISCONNECTED_ROD");
+                    shape=join.Shape();
+                    remember(join,rod);
+                }
+                if(solids && step<=32) solids->push_back({step,rod});
             }
-            if(solids && step<=32) solids->push_back({step,rod});
         } else if(op==8 || op==9 || op==13 || (op>=16 && op<=19)) {
             const bool bevel=op==9 || op==17 || op==19;
             const bool selected=op>=16;
@@ -521,6 +573,8 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
                         // The whole edge must lie on every requested plane.
                         if(std::abs(edge[(k+3)%6]-part[k])<=1e-6) planes|=1<<k;
                     }
+                    // Bit 6 is the "joint" selection, not a bounding plane.
+                    for(const auto& joint:joints) if(joint.IsSame(e)) planes|=64;
                     unsigned hits=0;
                     for(size_t k=0;k<groups.size();k++)
                         if((planes & groups[k])==groups[k]) hits|=1u<<k;
@@ -603,9 +657,12 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
             TopoDS_Compound copies;
             BRep_Builder builder;
             builder.MakeCompound(copies);
+            const size_t own=joints.size();
             for(int i=0;i<count;i++) {
                 gp_Trsf tr;tr.SetTranslation(gp_Vec(dir)*(i*value));
-                builder.Add(copies,shape.Moved(TopLoc_Location(tr)));
+                const TopLoc_Location at(tr); // One datum, or the moved edges compare unequal.
+                builder.Add(copies,shape.Moved(at));
+                for(size_t k=0;k<own;k++) joints.push_back(joints[k].Moved(at));
             }
             if(solids) solids->clear();
             shape=copies;
@@ -614,6 +671,36 @@ bool applyFeatures(TopoDS_Shape& shape,const double* p,const double* end,BuildFa
             if(cuts) cuts->clear(); // A reflected profile needs a new handedness.
             if(solids) solids->clear();
             shape=BRepBuilderAPI_Transform(shape,tr,true).Shape();
+        } else if(op==23) { // ring: repeat the previous cut or join around an axis
+            if(previous.IsNull() || count<2) return failure.fail("INVALID_OPERATION");
+            for(int i=1;i<count;i++) {
+                gp_Trsf turn;
+                turn.SetRotation(gp_Ax1(gp::Origin(),dir),i*value*3.141592653589793/180.);
+                const auto copy=previous.Moved(TopLoc_Location(turn));
+                if(lastCut) {
+                    if(!cutSolid(shape,copy,failure)) return false;
+                } else {
+                    BRepAlgoAPI_Fuse join(shape,copy);
+                    if(!join.IsDone() || join.Shape().IsNull()) return failure.fail("INVALID_SOLID");
+                    shape=join.Shape();
+                    remember(join,copy);
+                }
+            }
+        } else if(op==24) { // symmetry: keep the part and join its mirror image
+            gp_Trsf tr;tr.SetMirror(gp_Ax2(gp::Origin(),dir));
+            BRepBuilderAPI_Transform flip(shape,tr,true);
+            TopTools_IndexedMapOfShape present;
+            TopExp::MapShapes(shape,TopAbs_EDGE,present);
+            for(size_t k=0,own=joints.size();k<own;k++)
+                if(present.Contains(joints[k])) joints.push_back(flip.ModifiedShape(joints[k]));
+            BRepAlgoAPI_Fuse join(shape,flip.Shape());
+            if(!join.IsDone() || join.Shape().IsNull()) return failure.fail("INVALID_SOLID");
+            // Merge the faces split on the mirror plane so no seam is left to fillet.
+            ShapeUpgrade_UnifySameDomain merge(join.Shape());
+            merge.Build();
+            if(cuts) cuts->clear();
+            if(solids) solids->clear();
+            shape=merge.Shape();
         } else if(op==14 && end-p==7) {
             gp_Trsf tr;
             tr.SetRotation(gp_Quaternion(p[3],p[4],p[5],p[6]));

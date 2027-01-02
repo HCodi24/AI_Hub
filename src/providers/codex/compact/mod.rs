@@ -19,6 +19,7 @@ pub(crate) fn note_size(thread_id: &str, tokens: u64) {
 
 pub(crate) fn forget(thread_id: &str) {
     sizes().lock().unwrap_or_else(|e| e.into_inner()).remove(thread_id);
+    crate::providers::cli_support::session_rules::note_compacted(thread_id);
 }
 
 /// The size the thread had at its last model call, when it is at least `budget` (0 = never compact).

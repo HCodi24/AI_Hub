@@ -317,8 +317,25 @@ test("retries only the latest failed turn in the same chat with its original att
   assert.deepEqual(request.attachments, lamp.attachments);
   assert.match(request.content, /Drawing brief: Đèn USB 60 mm/);
   const marker = request.content.match(/CAD_[\da-f-]{36}/)[0];
-  reply("delta", { text:marker+'\n{"op":"plate","length":60,"width":60,"thickness":10}' });
+  // Broken JSON is sent back once by itself; a second broken reply stops there.
+  const broken = content => content.match(/CAD_[\da-f-]{36}/)[0]+'\n{"op":"plate","length":[60]+""}';
+  reply("delta", { text:broken(request.content) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 6);
+  const resent = calls.at(-1).messages.at(-1);
+  assert.deepEqual(resent.attachments, lamp.attachments);
+  assert.match(resent.content, /Drawing brief: Đèn USB 60 mm[^]*fixing only the syntax[^]*\[60\]\+""/);
+  assert.equal(aiCad.cadRepairNote(resent.content), "sửa bản vẽ: lệnh sai cú pháp JSON");
+  assert.equal(aiCad.cadChatText(resent.content, true, false), lamp.content);
+  reply("delta", { text:broken(resent.content) });
   await rebuild;
+  assert.equal(calls.length, 6);
+  assert.match(store().messages.at(-1).error, /sai định dạng/);
+  const again = retryTurn(id, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(calls.at(-1).messages.at(-1).content, /fixing only the syntax/);
+  reply("delta", { text:calls.at(-1).messages.at(-1).content.match(/CAD_[\da-f-]{36}/)[0]+'\n{"op":"plate","length":60,"width":60,"thickness":10}' });
+  await again;
   assert.equal(store().drawingBrief, undefined);
   assert.equal(failedTurnIndex(store()), -1);
   assert.equal(preview.activeCad(id).cadDraft.request, "Đèn USB 60 mm");

@@ -33,13 +33,96 @@ pub(super) fn labels<'a>(plan: &'a V, key: &str) -> Result<Vec<&'a str>> {
         .collect()
 }
 
+pub(super) fn normalize_names(cmd: &mut V) -> Result<()> {
+    let key = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut exact = HashSet::new();
+    let mut aliases = HashMap::new();
+    for part in list(&cmd["parts"])? {
+        if let Some(name) = part["name"].as_str().map(str::trim) {
+            exact.insert(name.to_owned());
+            aliases.entry(key(name)).and_modify(|v| *v = None).or_insert(Some(name.to_owned()));
+        }
+    }
+    let resolve = |value: &mut V| {
+        if let Some(name) = value.as_str() {
+            if exact.contains(name.trim()) {
+                *value = json!(name.trim());
+            } else if let Some(Some(unique)) = aliases.get(&key(name)) {
+                *value = json!(unique);
+            }
+        }
+    };
+    let plan = &mut cmd["construction"];
+    if let Some(body) = plan.get_mut("body") {
+        resolve(body);
+    }
+    for field in ["separate", "integral"] {
+        if let Some(items) = plan[field].as_array_mut() {
+            for item in items {
+                resolve(item);
+            }
+        }
+    }
+    if let Some(fits) = plan["fits"].as_array_mut() {
+        for fit in fits {
+            for field in ["part", "host"] {
+                if let Some(value) = fit.get_mut(field) {
+                    resolve(value);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn repair_names(cmd: &mut V, patch: &V) -> Result<()> {
+    fields(patch, "op body separate integral names", "$.constructionRepair")?;
+    ensure!(patch["op"] == "constructionRepair", "Expected constructionRepair");
+    normalize_names(cmd)?;
+    let mut counts = HashMap::new();
+    for part in list(&cmd["parts"])? {
+        let name = part["name"].as_str().unwrap_or_default().trim();
+        *counts.entry(name.to_owned()).or_insert(0usize) += 1;
+    }
+    if patch.get("names").is_some() {
+        let names = labels(patch, "names")?;
+        let parts = cmd["parts"].as_array_mut().context("Missing parts")?;
+        ensure!(names.len() == parts.len(), "Expected one name per part");
+        for (part, name) in parts.iter_mut().zip(names) {
+            let old = part["name"].as_str().unwrap_or_default().trim();
+            ensure!(part.is_object() && part.get("id").is_none(), "Expected new part");
+            if old != name {
+                ensure!(old.is_empty() || counts[old] > 1, "Cannot rename {old}");
+                part["name"] = json!(name);
+            }
+        }
+    }
+    let plan = &mut cmd["construction"];
+    let body = plan["body"].as_str().unwrap_or_default().trim();
+    if !body.is_empty() && counts.get(body) == Some(&1) {
+        ensure!(patch["body"] == body, "Cannot replace body {body}");
+    }
+    for key in ["separate", "integral"] {
+        let updated = labels(patch, key)?;
+        for name in labels(plan, key)? {
+            if name != body && counts.get(name) == Some(&1) {
+                ensure!(updated.contains(&name), "Cannot change {key} role of {name}");
+            }
+        }
+    }
+    for key in ["body", "separate", "integral"] {
+        plan[key] = patch.get(key).context("Incomplete name repair")?.clone();
+    }
+    Ok(())
+}
+
 fn check_plan(plan: &V, parts: &[V]) -> Result<()> {
     labeled_fields(
         plan,
         "body integral separate uncertain sequence views fits name",
         "$.construction",
     )?;
-    let body = plan["body"].as_str().context("Missing body")?.trim();
+    let body = plan["body"].as_str().unwrap_or_default().trim();
     let lists = ["separate", "integral", "uncertain", "sequence"]
         .map(|key| labels(plan, key));
     let errors: Vec<_> = lists.iter().filter_map(|r| r.as_ref().err())
@@ -47,22 +130,34 @@ fn check_plan(plan: &V, parts: &[V]) -> Result<()> {
     ensure!(errors.is_empty(), "{}", errors.join("; "));
     let [separate, integral, _, _] = lists;
     let (separate, integral) = (separate?, integral?);
-    let names: HashSet<_> = parts
-        .iter()
-        .filter_map(|p| p["name"].as_str().map(str::trim))
-        .collect();
-    let mut declared: HashSet<_> = separate.iter().copied().chain([body]).collect();
-    ensure!(
-        integral.iter().all(|name| *name != body && !separate.contains(name)),
-        "Integral features cannot also be the body or a separate part"
-    );
-    let unique = declared.len() == separate.len() + 1;
-    // A curved handle or spout cannot be an extruded fuse: it stays its own part, see attach_fits.
-    declared.extend(integral.iter().copied().filter(|name| names.contains(name)));
-    ensure!(
-        !body.is_empty() && unique && names == declared && names.len() == parts.len(),
-        "Construction must name the body and every separate part once"
-    );
+    use std::collections::BTreeSet;
+    let mut names = BTreeSet::new();
+    let mut errors = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let name = part["name"].as_str().unwrap_or_default().trim();
+        if name.is_empty() {
+            errors.push(format!("missing parts[{i}].name"));
+        } else if !names.insert(name) {
+            errors.push(format!("duplicate parts[{i}].name {name:?}"));
+        }
+    }
+    if body.is_empty() {
+        errors.push("missing body".to_owned());
+    }
+    let mut declared = BTreeSet::new();
+    // Integral labels can describe features without their own CAD part.
+    for name in std::iter::once(body).chain(separate).chain(integral.into_iter().filter(|n| names.contains(n))) {
+        if !declared.insert(name) {
+            errors.push(format!("duplicate declaration {name:?}"));
+        }
+    }
+    for name in names.difference(&declared) {
+        errors.push(format!("missing {name:?}"));
+    }
+    for name in declared.difference(&names) {
+        errors.push(format!("extra {name:?}"));
+    }
+    ensure!(errors.is_empty(), "$.construction.names: {}", errors.join("; "));
     let main = parts
         .iter()
         .find(|p| p["name"].as_str().map(str::trim) == Some(body))

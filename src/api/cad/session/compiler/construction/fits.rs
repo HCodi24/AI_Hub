@@ -98,8 +98,13 @@ pub(in super::super) fn attach_fits(cmd: &V, doc: &mut V) -> Result<()> {
                 let cut = &doc["parts"][parent]["features"][step];
                 ensure!(
                     cut["kind"] == "cut" && cut["sketch"].is_string(),
-                    "{host} needs a receiving cut at step {}",
-                    step + 1
+                    "{host} needs a receiving cut at step {}{}",
+                    step + 1,
+                    if cut["kind"] == "revolvecut" {
+                        ": a revolvecut cannot receive a fit, use {\"kind\":\"contact\"} for a part resting on its rim"
+                    } else {
+                        ""
+                    }
                 );
                 fit["sketch"] = cut["sketch"].clone();
                 ensure!(

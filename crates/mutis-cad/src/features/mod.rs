@@ -11,7 +11,9 @@ enum Op {
     Fuse,
     Common,
     Revolve,
+    RevolveCut,
     Curvedrod,
+    CurvedCut,
     Loft,
     Sweep,
     Fillet,
@@ -19,11 +21,14 @@ enum Op {
     Shell,
     Pattern,
     Mirror,
+    Ring,
+    Symmetry,
 }
 impl Op {
     fn uses_profile(self) -> bool {
         matches!(self, Self::Extrude | Self::Cut | Self::Fuse | Self::Common
-            | Self::Revolve | Self::Loft | Self::Sweep)
+            | Self::Revolve | Self::RevolveCut
+            | Self::Loft | Self::Sweep)
     }
 }
 
@@ -93,6 +98,11 @@ impl Feature {
         let expression = edges.join("+");
         let mut masks = Vec::new();
         for term in expression.split('|') {
+            // Bit 6: the edges where fused material meets the part.
+            if term == "joint" {
+                masks.push(64);
+                continue;
+            }
             let mut mask = 0u8;
             for edge in term.split('+') {
                 let bit = ["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"]
@@ -161,9 +171,9 @@ pub fn checked_program(
         }
         if !f.value.is_finite()
             || f.value.abs() > 1e6
-            || (!matches!(f.kind, Mirror | Curvedrod | Loft | Sweep) && f.value.abs() < 0.001)
+            || (!matches!(f.kind, Mirror | Symmetry | Curvedrod | CurvedCut | Loft | Sweep) && f.value.abs() < 0.001)
             || (matches!(f.kind, Fillet | Chamfer | Shell) && f.value <= 0.)
-            || (matches!(f.kind, Revolve) && f.value.abs() > 360.)
+            || (matches!(f.kind, Revolve | RevolveCut | Ring) && f.value.abs() > 360.)
         {
             return Err(error(if radius {
                 "INVALID_RADIUS"
@@ -176,6 +186,9 @@ pub fn checked_program(
                 return Err(error("INVALID_VALUE"));
             }
             instances *= f.count as usize;
+        }
+        if matches!(f.kind, Ring) && !(2..=64).contains(&f.count) {
+            return Err(error("INVALID_VALUE"));
         }
         if instances > 64 {
             return Err(error("INVALID_VALUE"));
@@ -193,7 +206,9 @@ pub fn checked_program(
             Fuse => 3.,
             Common => 4.,
             Revolve => 5.,
+            RevolveCut => 21.,
             Curvedrod => 15.,
+            CurvedCut => 22.,
             Loft => 6.,
             Sweep => 7.,
             Fillet if masks.len()>1 => 18.,
@@ -206,6 +221,8 @@ pub fn checked_program(
             Shell => 10.,
             Pattern => 11.,
             Mirror => 12.,
+            Ring => 23.,
+            Symmetry => 24.,
         };
         let linked = !matches!(f.support, Support::Fixed);
         if linked
@@ -215,7 +232,7 @@ pub fn checked_program(
         {
             return Err(error("INVALID_SUPPORT"));
         }
-        if matches!(f.kind, Curvedrod) != f.points.is_some() {
+        if matches!(f.kind, Curvedrod | CurvedCut) != f.points.is_some() {
             return Err(error("INVALID_OPERATION"));
         }
         if let Some(points) = &f.points {
@@ -260,7 +277,7 @@ pub fn checked_program(
                 sketch,
                 ..error("MISSING_SKETCH")
             };
-            let revolve = matches!(f.kind, Revolve).then_some(usize::from(f.axis != 0));
+            let revolve = matches!(f.kind, Revolve | RevolveCut).then_some(usize::from(f.axis != 0));
             profile(input.as_ref().ok_or_else(missing)?, &mut out, revolve).map_err(|(code, stroke)| {
                 ProgramError {
                     sketch,

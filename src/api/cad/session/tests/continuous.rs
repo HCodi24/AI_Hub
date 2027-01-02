@@ -147,3 +147,60 @@ async fn native_bezier() {
         assert!((m[6] - volume).abs() < 1e-5);
     }
 }
+
+#[test]
+fn a_program_can_turn_and_bend_its_cuts() {
+    let ring = |a: f64, b: f64| json!([{"kind":"rect","a":[a,0],"b":[b,40]}]);
+    let points = json!([[0,0,20,3],[15,0,22,3],[40,0,30,3]]);
+    let cmd = json!({"op":"program","sketches":[
+        {"key":"outer","name":"Outer","plane":{"origin":[0,0,0],"normal":[0,-1,0]},"strokes":ring(0.,30.)},
+        {"key":"inner","name":"Inner","plane":{"origin":[0,0,0],"normal":[0,-1,0]},"strokes":ring(0.,27.)}],
+        "parts":[{"name":"Pot","features":[
+            {"kind":"revolve","sketch":"outer","axis":1,"value":360},
+            {"kind":"revolvecut","sketch":"inner","axis":1,"value":360},
+            {"kind":"curvedcut","points":points},
+            {"kind":"ring","count":3,"value":120,"axis":2},
+            {"kind":"symmetry","axis":0}]}]});
+    let built = compiler::compile(&json!({"name":"P","sketches":[],"parts":[]}), &cmd, None).unwrap();
+    assert_eq!(built["doc"]["parts"][0]["features"][2]["kind"], "curvedcut");
+    assert_eq!(built["doc"]["parts"][0]["features"][3]["count"], 3);
+    assert_eq!(built["doc"]["parts"][0]["features"][4]["kind"], "symmetry");
+}
+
+#[test]
+fn a_lid_on_a_revolve_cut_is_a_contact_fit() {
+    let ring = |r: f64, z: f64| json!([{"kind":"rect","a":[0,z],"b":[r,40]}]);
+    let cmd = json!({"op":"program","construction":{"body":"Pot","integral":[],"separate":["Lid"],
+        "fits":[{"part":"Lid","host":"Pot","kind":"opening","feature":2,"depth":5}],
+        "uncertain":[],"sequence":["pot","lid"]},"sketches":[
+        {"key":"outer","name":"Outer","plane":{"origin":[0,0,0],"normal":[0,-1,0]},"strokes":ring(30.,0.)},
+        {"key":"inner","name":"Inner","plane":{"origin":[0,0,0],"normal":[0,-1,0]},"strokes":ring(27.,3.)}],
+        "parts":[{"name":"Pot","features":[{"kind":"revolve","sketch":"outer","axis":1,"value":360},
+            {"kind":"revolvecut","sketch":"inner","axis":1,"value":360}]},
+            {"name":"Lid","xyz":[0,0,40],"features":[{"kind":"revolve","sketch":"outer","axis":1,"value":360}]}]});
+    let empty = json!({"name":"P","sketches":[],"parts":[]});
+    let refused = compiler::compile(&empty, &cmd, None).unwrap_err().to_string();
+    assert!(refused.contains("needs a receiving cut") && refused.contains("contact"), "{refused}");
+    let mut cmd = cmd;
+    cmd["construction"]["fits"] = json!([{"part":"Lid","host":"Pot","kind":"contact"}]);
+    let built = compiler::compile(&empty, &cmd, None).unwrap();
+    assert_eq!(built["doc"]["parts"][1]["fits"][0]["kind"], "contact");
+}
+
+#[test]
+fn a_stroke_number_that_counted_the_move_to_needs_no_ai_call() {
+    let cmd = |kind: &str| json!({"op":"program","construction":{"body":"Pot","integral":[],"separate":[],
+        "uncertain":[],"sequence":["pot"],"views":[{"outline":"side","hidden":[],"perspective":"photo",
+        "edges":[{"plane":"XZ","feature":1,"stroke":3,"kind":kind}]}]},
+        "sketches":[{"key":"p","name":"P","plane":{"origin":[0,0,0],"normal":[0,-1,0]},"strokes":[
+            {"kind":"moveTo","to":[0,0]},{"kind":"lineTo","to":[40,0]},{"kind":"lineTo","to":[40,10]},
+            {"kind":"lineTo","to":[0,10]},{"kind":"close"}]}],
+        "parts":[{"name":"Pot","features":[{"kind":"revolve","sketch":"p","axis":1,"value":360}]}]});
+    let empty = json!({"name":"P","sketches":[],"parts":[]});
+    // Stroke 3 is the third entry (the upright wall) but the second drawn line.
+    let built = compiler::compile_with_repairs(&empty, cmd("vertical"), None, &[]).unwrap();
+    assert!(built["doc"].is_object(), "{built}");
+    // No line near that number is inclined, so the AI is still asked, about its own number.
+    let asked = compiler::compile_with_repairs(&empty, cmd("inclined"), None, &[]).unwrap();
+    assert_eq!(asked["outlineRepair"]["diagnostic"]["stroke"], 3, "{asked}");
+}

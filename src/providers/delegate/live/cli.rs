@@ -41,6 +41,7 @@ impl Live {
         let request = ProviderRequest {
             provider: self.worker.clone(), model: self.model.clone(), folder: self.folder.clone(), permission: self.worker_permission, effort: self.effort,
             messages: vec![message_with_images(self.with_codegraph_note(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + CLI_WORK_NOTE, &mcp), &self.images)],
+            system_rules: Vec::new(),
             session_id: session.lock().unwrap().clone(), mutis: self.mutis.clone(), mcp,
             // shortcut: a CLI cannot be scoped to files; the checker judges the diff instead.
             write_scope: Vec::new(), checker_session_id: None,

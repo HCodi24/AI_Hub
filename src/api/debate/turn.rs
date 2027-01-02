@@ -67,6 +67,7 @@ pub(super) async fn run_turn(
             model: String::new(),
             error: None,
         }],
+        system_rules: Vec::new(),
         session_id: debater.session.clone(),
         mutis: env.mutis.clone(),
         mcp: Vec::new(),

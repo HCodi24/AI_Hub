@@ -171,6 +171,53 @@ mod provider_tests {
         parser.parse(r#"{"type":"result","subtype":"success","result":"ok"}"#);
         assert!(parser.result_seen);
     }
+
+    #[test]
+    fn append_system_prompt_combines_project_context_and_system_rules() {
+        assert_eq!(super::super::append_system_prompt("", None), None);
+        assert_eq!(
+            super::super::append_system_prompt("project ctx", None),
+            Some("project ctx".into())
+        );
+        assert_eq!(
+            super::super::append_system_prompt("", Some("rule 1\n\nrule 2".into())),
+            Some("rule 1\n\nrule 2".into())
+        );
+        assert_eq!(
+            super::super::append_system_prompt("project ctx", Some("rule 1".into())),
+            Some("project ctx\n\nrule 1".into())
+        );
+    }
+
+    #[test]
+    fn build_args_passes_system_rules_via_append_system_prompt() {
+        use crate::providers::ProviderRequest;
+        let dir = std::env::temp_dir().join(format!("mutis-claude-sys-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let request = ProviderRequest {
+            provider: crate::config::ProviderConfig { kind: "claude_cli".into(), ..Default::default() },
+            model: "sonnet".into(),
+            folder: dir.to_string_lossy().into_owned(),
+            permission: Permission::Read,
+            effort: Default::default(),
+            messages: vec![serde_json::from_value(serde_json::json!({"role":"user","content":"xin chào"})).unwrap()],
+            system_rules: vec!["rule A".into(), "rule B".into()],
+            session_id: None,
+            mutis: Default::default(),
+            mcp: Vec::new(),
+            write_scope: Vec::new(),
+            checker_session_id: None,
+        };
+        let settings = crate::config::ClaudeConfig {
+            project_instructions: false,
+            project_skills: false,
+            ..Default::default()
+        };
+        let args = super::super::build_args(&request, &dir, &settings).unwrap();
+        let flag = args.iter().position(|a| a == "--append-system-prompt").expect("flag present");
+        assert_eq!(args[flag + 1], "rule A\n\nrule B");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 mod separator_tests {

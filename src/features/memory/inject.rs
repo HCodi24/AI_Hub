@@ -46,6 +46,7 @@ mod tests {
                     permission: Default::default(),
                     effort: Default::default(),
                     messages: messages.clone(),
+                    system_rules: Vec::new(),
                     session_id: session.clone(),
                     mutis: Default::default(),
                     mcp: Vec::new(),

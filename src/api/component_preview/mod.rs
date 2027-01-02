@@ -78,6 +78,31 @@ fn find_projects(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The installed Node project inside `folder` that contains `file`.
+fn project_for_file(folder: &Path, file: &Path) -> Option<PathBuf> {
+    file.ancestors().skip(1).find(|dir| dir.starts_with(folder) && is_project(dir)).map(Path::to_path_buf)
+}
+
+/// Relative project folder inside `folder` for `file`, or `None` when the project is `folder` itself.
+pub(super) fn project_rel_for_file(folder: &Path, file: &Path) -> Option<String> {
+    let project = project_for_file(folder, file)?;
+    let rel = project.strip_prefix(folder).ok()?;
+    let text = rel.to_string_lossy().replace('\\', "/");
+    (!text.is_empty()).then_some(text)
+}
+
+fn resolve_build_root(chat_folder: &Path, root: Option<&str>, source: &Source<'_>) -> ApiResult<PathBuf> {
+    if root.map(str::trim).is_some_and(|r| !r.is_empty()) {
+        return project_root(chat_folder, root);
+    }
+    if let Source::File(file) = source {
+        if let Some(project) = project_for_file(chat_folder, file) {
+            return Ok(project);
+        }
+    }
+    project_root(chat_folder, None)
+}
+
 /// The folder whose tsconfig and node_modules the bundle uses: the named `root`, else the only project found.
 fn project_root(folder: &Path, root: Option<&str>) -> ApiResult<PathBuf> {
     if let Some(root) = root.map(str::trim).filter(|root| !root.is_empty()) {
@@ -104,9 +129,27 @@ fn npm() -> Command {
     command
 }
 
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// The last part of a tool's output: build errors put the useful lines at the end.
 fn tail(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
+    let text = strip_ansi(&String::from_utf8_lossy(bytes));
     let text = text.trim();
     let start = text.char_indices().rev().nth(2000).map_or(0, |(index, _)| index);
     text[start..].to_owned()
@@ -235,12 +278,37 @@ pub(crate) async fn save_entry(State(state): State<AppState>, Json(request): Jso
     Ok(Json(json!({ "saved": true })))
 }
 
+pub(crate) async fn get_entry(State(state): State<AppState>, Json(request): Json<FileRequest>) -> ApiResult<Json<Value>> {
+    let folder = project_folder(&request.folder)?;
+    let path = saved_path(&state, &folder, &request.file)?;
+    let saved: Option<Saved> = tokio::fs::read(&path).await.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    Ok(Json(match saved {
+        Some(saved) => json!({ "exists": true, "entry": saved.entry, "root": saved.root }),
+        None => json!({ "exists": false, "entry": null, "root": null }),
+    }))
+}
+
+pub(crate) async fn delete_entry(State(state): State<AppState>, Json(request): Json<FileRequest>) -> ApiResult<Json<Value>> {
+    let folder = project_folder(&request.folder)?;
+    let path = saved_path(&state, &folder, &request.file)?;
+    let deleted = match tokio::fs::remove_file(&path).await {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
+    };
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
 pub(crate) async fn build_saved(State(state): State<AppState>, Json(request): Json<FileRequest>) -> ApiResult<Json<Value>> {
     let folder = project_folder(&request.folder)?;
     let path = saved_path(&state, &folder, &request.file)?;
     let saved: Option<Saved> = tokio::fs::read(&path).await.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
     if let Some(saved) = &saved {
-        return run_build(&state, &request.folder, saved.root.as_deref(), Source::Entry(&saved.entry)).await;
+        let inferred_root = saved
+            .root
+            .clone()
+            .or_else(|| source_file(&folder, &request.file).ok().and_then(|file| project_rel_for_file(&folder, &file)));
+        return run_build(&state, &request.folder, inferred_root.as_deref(), Source::Entry(&saved.entry)).await;
     }
     // No entry from the AI yet: the app renders the file's component by itself, with empty props.
     let file = source_file(&folder, &request.file)?;
@@ -254,17 +322,11 @@ enum Source<'a> {
 }
 
 async fn run_build(state: &AppState, folder: &str, root: Option<&str>, source: Source<'_>) -> ApiResult<Json<Value>> {
-    let folder = project_folder(folder)?;
-    let mut folder = project_root(&folder, root)?;
+    let chat_folder = project_folder(folder)?;
+    let folder = resolve_build_root(&chat_folder, root, &source)?;
     if let Source::Entry(entry) = source {
         if entry.trim().is_empty() || entry.len() > MAX_ENTRY_BYTES {
             return Err(failure(StatusCode::BAD_REQUEST, "Nội dung entry rỗng hoặc quá lớn"));
-        }
-    }
-    if let Source::File(file) = source {
-        // A chat opened on a parent folder: the project is the one that holds the file.
-        if let Some(project) = file.ancestors().skip(1).find(|dir| dir.starts_with(&folder) && is_project(dir)) {
-            folder = project.to_path_buf();
         }
     }
     let root = crate::core::paths::data_dir(&state.config_path)

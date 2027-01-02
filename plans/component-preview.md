@@ -1,0 +1,7 @@
+# Kế hoạch hoàn thiện tính năng Component Preview
+
+| Giai đoạn | Tên | Done looks like | Trạng thái | Bằng chứng |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | Độ ổn định & UX cho AI Author | `author.rs` có vòng retry 1–2 lần khi `esbuild` lỗi (gửi lại `stderr` cho AI tự sửa) kèm unit test; frontend chia sẻ trạng thái authoring theo file (`preview-author.ts`) để chống gọi trùng (dedup), hỗ trợ hủy (`AbortController`), giữ trạng thái khi đổi tab và hiển thị lỗi đọc được rõ ràng thay vì chỉ toast thoáng qua. | done | `cargo test api::component_preview` (12 pass, 0 fail, 3 ignored); `npm run typecheck` (0 lỗi) |
+| 2 | Mở rộng Bundler & Auto-Entry | `build.js` có shim nhẹ cho `next/navigation`, `next/image`, `next/link`, `next/font/*` và xử lý CSS/Tailwind ổn định hơn; `canRender` loại trừ file test (`*.test.*`, `*.spec.*`); có API/trạng thái báo file đã có entry AI lưu sẵn hay chưa; có test kiểm chứng. | done | `node --check src/api/component_preview/build.js`; `cargo test api::component_preview` (13 pass, 0 fail, 3 ignored) |
+| 3 | Vòng lặp Rebuild & tinh gọn UI | Preview lưu metadata file nguồn để Refresh/Rebuild đóng gói lại trực tiếp bản mới nhất; gộp 2 nút dài trên header `FilePane` thành 1 nút chính gọn + menu thao tác (`Dữ liệu mẫu (AI)`, `Xóa dữ liệu mẫu`, xem/sửa entry) tuân thủ `shared-ui.test.cjs`; toàn bộ test Rust & Web + build/typecheck/lint xanh. | done | `cargo test api::component_preview` (13 pass, 0 fail, 3 ignored); `cargo check` ok; `node --test` (30 pass, 0 fail); `npm run typecheck` ok; `npm run lint` (0 errors); `npm run build` ok |

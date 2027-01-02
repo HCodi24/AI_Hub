@@ -121,8 +121,8 @@ fn build_args(request: &ProviderRequest, home: &Path, settings: &ClaudeConfig) -
         Path::new(&request.folder),
         settings,
     )?;
-    if !context.is_empty() {
-        args.extend([OsString::from("--append-system-prompt"), context.into()]);
+    if let Some(system_prompt) = append_system_prompt(&context, request.joined_system_rules()) {
+        args.extend([OsString::from("--append-system-prompt"), system_prompt.into()]);
     }
     args.extend(permission_args(request.permission));
     if !request.model.is_empty() {
@@ -240,6 +240,15 @@ pub(super) fn jsonl_command<'a>(
         prompt,
         watchdog_minutes: None,
         interact,
+    }
+}
+
+fn append_system_prompt(project_context: &str, system_rules: Option<String>) -> Option<String> {
+    match (project_context.trim().is_empty(), system_rules) {
+        (true, None) => None,
+        (false, None) => Some(project_context.to_owned()),
+        (true, Some(rules)) => Some(rules),
+        (false, Some(rules)) => Some(format!("{project_context}\n\n{rules}")),
     }
 }
 

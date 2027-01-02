@@ -13,13 +13,14 @@ export function validEdgeGroups(edges:string[]){
   if(edges.length===2 && edges.some(e=>e.length!==4))return false;
   const groups=edges.join("+").split("|");
   return groups.length<=18 && groups.every(group=>{
+    if(group==="joint")return true;
     const planes=group.split("+");
     return planes.length<=2 && planes.every(p=>/^[xyz](min|max)$/.test(p)) &&
       new Set(planes.map(p=>p[0])).size===planes.length;
   });
 }
 export const featureSchema = z.object({
-  kind:z.enum(["extrude","cut","fuse","common","revolve","loft","sweep","curvedrod","fillet","chamfer","shell","pattern","mirror"]),
+  kind:z.enum(["extrude","cut","fuse","common","revolve","revolvecut","loft","sweep","curvedrod","curvedcut","fillet","chamfer","shell","pattern","mirror","ring","symmetry"]),
   value:axis, axis:z.number().int().min(0).max(2), count:z.number().int().min(2).max(64),
   sketch:z.string().uuid().optional(), second:z.string().uuid().optional(),
   support:z.enum(["fixed","end","through"]).optional(),
@@ -30,7 +31,7 @@ export const featureSchema = z.object({
   points:z.array(z.tuple([axis,axis,axis,mm])).min(3).max(16).optional(),
 }).strict().refine(f=>(!f.suppressed || f.optional===true) && (!f.optional || ["fillet","chamfer","cut"].includes(f.kind)) &&
   (!f.edgeBase || !!f.edges)).refine(f=>!f.edges || (!f.vertical && ["fillet","chamfer"].includes(f.kind) &&
-  validEdgeGroups(f.edges))).refine(f=>(f.kind==="curvedrod")===!!f.points && (!f.points || f.points.every(([x,y,z],i,p)=>
+  validEdgeGroups(f.edges))).refine(f=>(f.kind==="curvedrod"||f.kind==="curvedcut")===!!f.points && (!f.points || f.points.every(([x,y,z],i,p)=>
   !i || Math.hypot(x-p[i-1][0],y-p[i-1][1],z-p[i-1][2])>=0.001)));
 export type Feature = z.infer<typeof featureSchema>;
 export const partSchema = z.object({

@@ -13,13 +13,17 @@ const featureMeta: Record<Feature["kind"], { name: string; tone: "add" | "cut" |
   loft: { name: "Nối tiết diện", tone: "add", icon: <Layers size={13} aria-hidden="true" /> },
   sweep: { name: "Quét đường dẫn", tone: "add", icon: <Spline size={13} aria-hidden="true" /> },
   curvedrod: { name: "Thanh cong", tone: "add", icon: <Spline size={13} aria-hidden="true" /> },
+  curvedcut: { name: "Khoét cong", tone: "cut", icon: <Spline size={13} aria-hidden="true" /> },
   cut: { name: "Cắt đùn", tone: "cut", icon: <Scissors size={13} aria-hidden="true" /> },
+  revolvecut: { name: "Khoét xoay", tone: "cut", icon: <RotateCw size={13} aria-hidden="true" /> },
   common: { name: "Giữ phần giao", tone: "cut", icon: <Layers size={13} aria-hidden="true" /> },
   shell: { name: "Tạo vỏ", tone: "cut", icon: <Square size={13} aria-hidden="true" /> },
   fillet: { name: "Bo cạnh", tone: "finish", icon: <Radius size={13} aria-hidden="true" /> },
   chamfer: { name: "Vát cạnh", tone: "finish", icon: <Slash size={13} aria-hidden="true" /> },
   pattern: { name: "Nhân bản", tone: "transform", icon: <Copy size={13} aria-hidden="true" /> },
   mirror: { name: "Đối xứng", tone: "transform", icon: <FlipHorizontal2 size={13} aria-hidden="true" /> },
+  ring: { name: "Xếp vòng", tone: "transform", icon: <RotateCw size={13} aria-hidden="true" /> },
+  symmetry: { name: "Đối xứng giữ gốc", tone: "transform", icon: <FlipHorizontal2 size={13} aria-hidden="true" /> },
 };
 
 function shapeSummary(shape: NonNullable<Part["shape"]>) {
@@ -62,9 +66,9 @@ export function PartOutline({
       const meta = featureMeta[f.kind];
       const label = `${meta.name} ${String(n).padStart(2, "0")}`;
       const dimension = f.kind === "pattern" ? `${f.count}× · ${f.value} mm` :
-        f.kind === "revolve" ? `${f.value}°` : f.kind === "mirror" ? ["YZ", "XZ", "XY"][f.axis] :
+        f.kind === "revolve" || f.kind === "revolvecut" ? `${f.value}°` : f.kind === "mirror" || f.kind === "symmetry" ? ["YZ", "XZ", "XY"][f.axis] : f.kind === "ring" ? `${f.count}× · ${f.value}°` :
         f.support === "through" ? `Xuyên · ${Math.abs(list[0].value)} mm` :
-        ["loft", "sweep", "curvedrod"].includes(f.kind) ? "" : `${f.kind === "fillet" ? "R" : ""}${f.value} mm`;
+        ["loft", "sweep", "curvedrod", "curvedcut"].includes(f.kind) ? "" : `${f.kind === "fillet" ? "R" : ""}${f.value} mm`;
       const detail = (f.support === "end" ? "Mặt cuối · " : "") + dimension;
       const failed = failedStep === i + 1;
       const childSketches = [f.sketch, f.second]

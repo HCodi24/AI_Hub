@@ -52,6 +52,140 @@
   color: var(--danger);
 }
 
+.previewError {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--code);
+  color: var(--danger);
+  font-size: var(--font-12);
+}
+
+.previewErrorText {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 140px;
+  overflow: auto;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-12);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.previewActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+}
+
+.sampleBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.sampleSaved {
+  border-color: color-mix(in srgb, var(--success, #22c55e) 35%, transparent);
+  background: color-mix(in srgb, var(--success, #22c55e) 12%, transparent);
+  color: var(--success, #16a34a);
+}
+
+.sampleMissing {
+  background: var(--code);
+  color: var(--muted);
+}
+
+.actionMenuStatus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--space-2);
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.actionMenuStatusSaved {
+  color: var(--success, #16a34a);
+}
+
+.actionMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--space-1);
+  min-width: 200px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface, var(--bg));
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.16));
+}
+
+.actionMenu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.actionMenuItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  justify-content: flex-start;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-12);
+  text-align: left;
+}
+
+.actionMenuDanger {
+  color: var(--danger);
+}
+
+.entryEditor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.entryTextarea {
+  width: 100%;
+  min-height: 360px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--code);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--font-12);
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.entryActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 .viewer {
   flex: 1 1 auto;
   min-height: 0;

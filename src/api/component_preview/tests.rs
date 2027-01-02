@@ -224,3 +224,94 @@ async fn the_project_postcss_config_processes_imported_css() {
     assert_eq!(css.matches("rebeccapurple").count(), 2, "{css}");
     let _ = std::fs::remove_dir_all(project);
 }
+
+
+#[test]
+fn fix_prompt_includes_file_and_truncates_long_errors() {
+    let long_err = "E".repeat(6_000);
+    let msg = author::fix_prompt("src/App.tsx", &long_err);
+    assert!(msg.contains("src/App.tsx"));
+    assert!(msg.contains("// preview-for: src/App.tsx"));
+    assert!(msg.len() < 4_500);
+}
+
+
+#[tokio::test]
+async fn get_and_delete_entry_roundtrip() {
+    let state = state();
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let file = "src/roundtrip.tsx".to_owned();
+
+    let Json(before) = get_entry(State(state.clone()), Json(FileRequest { folder: folder.clone(), file: file.clone() })).await.unwrap();
+    assert_eq!(before["exists"], false);
+
+    let _ = save_entry(
+        State(state.clone()),
+        Json(SaveRequest { folder: folder.clone(), file: file.clone(), entry: "export const x = 1;".into(), root: Some("web".into()) }),
+    )
+    .await
+    .unwrap();
+
+    let Json(after_save) = get_entry(State(state.clone()), Json(FileRequest { folder: folder.clone(), file: file.clone() })).await.unwrap();
+    assert_eq!(after_save["exists"], true);
+    assert_eq!(after_save["entry"], "export const x = 1;");
+    assert_eq!(after_save["root"], "web");
+
+    let Json(deleted) = delete_entry(State(state.clone()), Json(FileRequest { folder: folder.clone(), file: file.clone() })).await.unwrap();
+    assert_eq!(deleted["deleted"], true);
+
+    let Json(after_delete) = get_entry(State(state.clone()), Json(FileRequest { folder: folder.clone(), file: file.clone() })).await.unwrap();
+    assert_eq!(after_delete["exists"], false);
+
+    let Json(deleted_again) = delete_entry(State(state), Json(FileRequest { folder, file })).await.unwrap();
+    assert_eq!(deleted_again["deleted"], false);
+}
+
+
+#[test]
+fn resolve_build_root_picks_project_containing_file_in_monorepo() {
+    let root = std::env::temp_dir().join(format!("mutis-cp-mono-{}", uuid::Uuid::new_v4()));
+    project(&root.join("desktop"));
+    project(&root.join("web"));
+    let file_path = root.join("web/src/components/card.tsx");
+    std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
+    std::fs::write(&file_path, "export function Card() { return null; }").unwrap();
+
+    let folder = project_folder(root.to_str().unwrap()).unwrap();
+    let file = source_file(&folder, "web/src/components/card.tsx").unwrap();
+
+    assert_eq!(resolve_build_root(&folder, None, &Source::File(&file)).unwrap(), folder.join("web"));
+    assert_eq!(project_rel_for_file(&folder, &file).as_deref(), Some("web"));
+    // Without a file or explicit root, multiple projects still require naming one.
+    assert_eq!(resolve_build_root(&folder, None, &Source::Entry("x")).unwrap_err().status, StatusCode::BAD_REQUEST);
+    // An explicit root still overrides.
+    assert_eq!(resolve_build_root(&folder, Some("desktop"), &Source::File(&file)).unwrap(), folder.join("desktop"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+
+#[test]
+fn tail_strips_ansi_escape_sequences() {
+    let raw = b"\x1b[1m\x1b[33mwarn\x1b[39m\x1b[22m - sample message\n";
+    assert_eq!(tail(raw), "warn - sample message");
+}
+
+
+#[test]
+fn find_entry_falls_back_to_tsx_block_when_it_looks_like_preview_entry() {
+    let with_marker = "Đây là mã:\n```tsx\n// preview-for: src/card.tsx\nexport const ok = true;\n```";
+    assert_eq!(
+        author::find_entry(with_marker),
+        Some(("".into(), "// preview-for: src/card.tsx\nexport const ok = true;".into()))
+    );
+    let with_root = "```tsx\nimport { createRoot } from 'react-dom/client';\ncreateRoot(document.getElementById('root')!).render(<App />);\n```";
+    assert!(author::find_entry(with_root).is_some());
+    // Explicit mutis-preview always wins over an earlier tsx block.
+    let both = "```tsx\n// preview-for: wrong.tsx\n```\n```mutis-preview web\n// preview-for: right.tsx\n```";
+    assert_eq!(author::find_entry(both), Some(("web".into(), "// preview-for: right.tsx".into())));
+    // Plain tsx snippet without preview markers is still rejected.
+    assert_eq!(author::find_entry("```tsx\nconst x = 1;\n```"), None);
+    let retry_msg = author::format_fix_prompt("src/card.tsx");
+    assert!(retry_msg.contains("mutis-preview"));
+    assert!(retry_msg.contains("// preview-for: src/card.tsx"));
+}

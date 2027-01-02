@@ -75,3 +75,39 @@ fn auth_headers_sets_key_and_version() {
     assert!(headers.contains(&("x-api-key".into(), "k".into())));
     assert!(headers.contains(&("anthropic-version".into(), "2023-06-01".into())));
 }
+
+#[test]
+fn build_system_and_messages_routes_system_rules_and_keeps_agent_prompt() {
+    use crate::providers::ProviderRequest;
+    let source: Vec<ChatMessage> = serde_json::from_value(serde_json::json!([
+        {"role": "system", "content": "existing system"},
+        {"role": "user", "content": "xin chào"}
+    ]))
+    .unwrap();
+    let request = ProviderRequest {
+        provider: crate::config::ProviderConfig {
+            kind: "anthropic".into(),
+            agent_capable: true,
+            ..Default::default()
+        },
+        model: "claude".into(),
+        folder: String::new(),
+        permission: crate::chat::Permission::Write,
+        effort: Default::default(),
+        messages: source.clone(),
+        system_rules: vec!["rule 1".into(), "rule 2".into()],
+        session_id: None,
+        mutis: Default::default(),
+        mcp: Vec::new(),
+        write_scope: Vec::new(),
+        checker_session_id: None,
+    };
+    let (system, messages) = super::build_system_and_messages(&request, &source, true).unwrap();
+    assert_eq!(system.len(), 3);
+    assert_eq!(system[0], "existing system");
+    assert_eq!(system[1], super::AGENT_WRITE);
+    assert_eq!(system[2], "rule 1\n\nrule 2");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"][0]["text"], "xin chào");
+}

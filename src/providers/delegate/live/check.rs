@@ -39,6 +39,7 @@ impl Live {
             // The checker uses its configured permission; the prompt forbids editing.
             provider, model: model.clone(), folder: self.folder.clone(), permission: self.checker_permission, effort,
             messages: vec![message_with_images(self.with_codegraph_note(mutis_checker::prompt(&task.title, &task.files, &task.acceptance, &work.summary, &work.diff, &commands, self.mutis.checker_app_rules, &self.mutis.checker_rules), &mcp), &self.images)],
+            system_rules: Vec::new(),
             session_id: session, mutis: self.mutis.clone(), mcp, write_scope: Vec::new(), checker_session_id: None,
         };
         let inner = match for_kind(&kind) {

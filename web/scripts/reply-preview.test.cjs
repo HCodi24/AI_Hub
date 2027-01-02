@@ -819,14 +819,17 @@ test("four-view review reads only photos belonging to the drawing and marks miss
   assert.deepEqual([...tiles[0].slice(0,8)],[230,80,32,255,30,116,214,255]);
 });
 test("AI CAD reserves each repair before sending, rejects late answers and never retries on reopen",async t=>{
+  t.after(()=>localStorage.removeItem("mscad-photo-review"));
   // Run the pane's draft callback with real project validation, build loop and session client.
   const cad=require("../src/lib/cad/mscad/index.ts"), ai=require("../src/lib/cad/ai-cad.ts");
   const session=load("preview/cad/cad-session.ts",{"../preview-file-store":lib,"@/lib/cad/mscad":cad});
   for(const scenario of ["mismatch","still-invalid","null","empty","truncated","invalid-json","log-failure","repair-photo-correct","repair-photo-cancel","switch","cancel","revision","offline","conflict","wrong-token","foreign","reopen",
-    "photo-ok","photo-switch","photo-cancel","photo-correct","photo-worse","photo-fail","photo-revision","photo-chat","photo-close"]){
+    "photo-off","photo-ok","photo-switch","photo-cancel","photo-correct","photo-worse","photo-fail","photo-revision","photo-chat","photo-close"]){
     const registered=scenario==="photo-correct" || scenario==="photo-worse";
     const photo=scenario.startsWith("photo-");
     const repairPhoto=scenario.startsWith("repair-photo-");
+    if(scenario==="photo-off")localStorage.removeItem("mscad-photo-review");
+    else localStorage.setItem("mscad-photo-review","on");
     const id=crypto.randomUUID(),token=crypto.randomUUID(),key=lib.cadDraftPath(id,token);
     const history=cad.start({name:"QA",parts:[]}),view=lib.previewStoreFor(id);
     const part={id:crypto.randomUUID(),name:"Rim",folder:"",xyz:[0,0,0],yaw:0,color:"#224466",
@@ -992,6 +995,15 @@ test("AI CAD reserves each repair before sending, rejects late answers and never
       assert.equal(view.getState().turns[token].repairAttempts,1);
       assert.equal(view.getState().turns[token].looked,true);
       assert.equal(view.getState().turns[token].stopped,cancelled?"cancel":undefined);
+      continue;
+    }
+    if(scenario==="photo-off"){
+      // Without the opt-in a good build is saved with no second AI pass.
+      assert.equal(sends,0);
+      assert.deepEqual(events,[]);
+      assert.deepEqual(writes,["stage","apply"]);
+      assert.equal(applied,1);
+      fetch.mock.restore();
       continue;
     }
     if(photo){

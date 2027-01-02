@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { AlertTriangle, ChevronRight, Download, Eye, EyeOff, Focus, PanelLeft, X, ZoomIn } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { AlertTriangle, ArrowRight, Check, ChevronRight, Copy, Download, Eye, EyeOff, Focus, PanelLeft, X, ZoomIn } from "lucide-react";
 import { Input } from "@/components/input/input";
 import { Button } from "@/components/button/button";
 import { CadFileIcon } from "@/components/icons/cad-file-icon";
@@ -10,7 +10,118 @@ import type { ProjectStream } from "@/lib/cad/geometry-cache";
 import { localModelDisplayName } from "@/lib/cad/local-model-cache";
 import { StepExportDialog } from "./step-export-dialog";
 import { AssemblyTree, SinglePartRow, type GroupControls } from "./assembly-tree";
+import { parseReferenceWarning } from "./reference-warnings";
 import treeStyles from "./model-tree.module.css";
+
+export function ReferenceWarningCardBody({
+  warnings,
+  onClose,
+  onFocusPart,
+  canFocusPart,
+}: {
+  warnings: string[];
+  onClose?: () => void;
+  onFocusPart?: (partName: string) => void;
+  canFocusPart?: (partName: string) => boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  const parsed = useMemo(() => warnings.map(parseReferenceWarning), [warnings]);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const copyAll = () => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(warnings.join("\n")).catch(() => {});
+    }
+    setCopied(true);
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <>
+      <div className={treeStyles.warningHeader}>
+        <div className={treeStyles.warningTitleRow}>
+          <AlertTriangle size={14} className={treeStyles.warningTitleIcon} aria-hidden="true" />
+          <span className={treeStyles.warningTitle}>Cảnh báo tham chiếu</span>
+          <span className={treeStyles.warningNum}>{parsed.length}</span>
+        </div>
+        <div className={treeStyles.warningHeaderActions}>
+          <Button
+            variant="plain"
+            type="button"
+            className={treeStyles.warningActionBtn}
+            aria-label="Sao chép cảnh báo"
+            title={copied ? "Đã sao chép" : "Sao chép cảnh báo"}
+            onClick={copyAll}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </Button>
+          {onClose && (
+            <Button
+              variant="plain"
+              type="button"
+              className={treeStyles.warningActionBtn}
+              aria-label="Đóng cảnh báo"
+              title="Đóng"
+              onClick={onClose}
+            >
+              <X size={14} />
+            </Button>
+          )}
+        </div>
+      </div>
+      <ul className={treeStyles.warningList}>
+        {parsed.map((item, i) => (
+          <li key={i} className={treeStyles.warningItem} title={item.tags.length ? item.tags.join(" · ") : undefined}>
+            {(item.part || item.metric?.delta) && (
+              <div className={treeStyles.warningItemTop}>
+                {item.part && (onFocusPart && (!canFocusPart || canFocusPart(item.part)) ? (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={treeStyles.warningPartBtn}
+                    title={`Chọn và phóng tới ${item.part}`}
+                    onClick={() => onFocusPart(item.part!)}
+                  >
+                    {item.part}
+                  </Button>
+                ) : (
+                  <span className={treeStyles.warningPart}>{item.part}</span>
+                ))}
+                {item.metric?.delta && (
+                  <span className={treeStyles.warningDelta} title="Độ lệch (thực tế − dự kiến)">
+                    Δ {item.metric.delta}
+                  </span>
+                )}
+              </div>
+            )}
+            <p className={treeStyles.warningMsg}>
+              {item.headline}
+              {item.secondary && <span className={treeStyles.warningMsgSec}> · {item.secondary}</span>}
+            </p>
+            {item.metric && (
+              <div className={treeStyles.warningMetric}>
+                <span className={treeStyles.warningMetricPair}>
+                  <span className={treeStyles.warningMetricLbl}>{item.metric.expectedLabel}</span>
+                  <span className={treeStyles.warningMetricVal}>{item.metric.expected}</span>
+                </span>
+                <ArrowRight size={12} className={treeStyles.warningMetricArrow} aria-hidden="true" />
+                <span className={treeStyles.warningMetricPair}>
+                  <span className={treeStyles.warningMetricLbl}>{item.metric.actualLabel}</span>
+                  <span className={`${treeStyles.warningMetricVal} ${treeStyles.warningMetricActual}`}>{item.metric.actual}</span>
+                </span>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 export function ModelTreePanel({
   path,
@@ -121,6 +232,16 @@ export function ModelTreePanel({
     }
   };
 
+  const findWarningPart = (partName: string) =>
+    parts.find(part => part.name === partName || part.label === partName);
+
+  const focusWarningPart = (partName: string) => {
+    const target = findWarningPart(partName);
+    if (!target) return;
+    selectPart(target);
+    onZoomToPart(target.index);
+  };
+
   const setBranchesOpen = (open: boolean) => {
     cardsRef.current?.querySelectorAll("details").forEach(branch => { branch.open = open; });
   };
@@ -170,30 +291,18 @@ export function ModelTreePanel({
             id={warningMenuId}
             ref={warningMenuRef}
             popover="auto"
+            data-glass="overlay"
             className={treeStyles.warningPopover}
             role="region"
             aria-label="Cảnh báo tham chiếu"
             onToggle={event => setWarningOpen(event.currentTarget.matches(":popover-open"))}
           >
-            <div className={treeStyles.warningHeader}>
-              <span className={treeStyles.warningTitle}>
-                <AlertTriangle size={14} aria-hidden="true" />
-                Cảnh báo tham chiếu ({warningCount})
-              </span>
-              <Button variant="plain"
-                type="button"
-                className={treeStyles.warningClose}
-                aria-label="Đóng cảnh báo"
-                title="Đóng"
-                onClick={() => warningMenuRef.current?.hidePopover()}
-              >
-                <X size={14} />
-              </Button>
-            </div>
-            <p className={treeStyles.warningNote}>Không chặn lưu hoặc xuất STEP.</p>
-            <ul className={treeStyles.warningList}>
-              {warnings!.map((warning, i) => <li key={i}>{warning}</li>)}
-            </ul>
+            <ReferenceWarningCardBody
+              warnings={warnings!}
+              onClose={() => warningMenuRef.current?.hidePopover()}
+              onFocusPart={parts.length ? focusWarningPart : undefined}
+              canFocusPart={parts.length ? name => Boolean(findWarningPart(name)) : undefined}
+            />
           </div>
         </>
       )}

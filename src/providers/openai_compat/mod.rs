@@ -40,10 +40,7 @@ impl Provider for OpenAiCompatibleProvider {
             )
             .await?;
         }
-        let messages: Vec<Value> = source_messages
-            .iter()
-            .map(openai_message)
-            .collect::<Result<Vec<_>>>()?;
+        let messages = build_messages(&source_messages, request.joined_system_rules())?;
         let mut body = json!({
             "model": request.model,
             "messages": messages,
@@ -131,6 +128,20 @@ impl Provider for OpenAiCompatibleProvider {
         }
         Ok(())
     }
+}
+
+fn build_messages(
+    source_messages: &[crate::chat::ChatMessage],
+    system_rules: Option<String>,
+) -> Result<Vec<Value>> {
+    let mut messages = Vec::with_capacity(source_messages.len() + usize::from(system_rules.is_some()));
+    if let Some(rules) = system_rules {
+        messages.push(json!({"role": "system", "content": rules}));
+    }
+    for message in source_messages {
+        messages.push(openai_message(message)?);
+    }
+    Ok(messages)
 }
 
 fn images_rejected(messages: &[crate::chat::ChatMessage], body: &str) -> bool {

@@ -109,7 +109,7 @@ impl Input {
     fn protected_revolve(&self, i: usize) -> bool {
         list(&self.parts[i]["features"]).iter().any(|f| {
             let id = &f["sketch"];
-            f["kind"] == "revolve" && (self.bound(id) || !self.unique(id)
+            matches!(f["kind"].as_str(), Some("revolve" | "revolvecut")) && (self.bound(id) || !self.unique(id)
                 || self.sketch(id).is_some_and(|s| !list(&s["outline"]).is_empty()))
         })
     }
@@ -177,7 +177,7 @@ impl Input {
                     || json!({"code":"MISSING_SKETCH","step":step+1,"sketch":slot+1}),
                 )?;
                 let mut profile = json!({"plane":s["plane"],"strokes":s["strokes"],"constraints":s.get("constraints").unwrap_or(&json!([]))});
-                if f["kind"] == "revolve" {
+                if matches!(f["kind"].as_str(), Some("revolve" | "revolvecut")) {
                     let bindings = self.bindings.iter().filter(|b| b["id"] == s["id"]);
                     if !self.unique(&s["id"]) || !list(&s["outline"]).is_empty()
                         || bindings.clone().any(|b| !b["field"].is_string()) {

@@ -319,3 +319,143 @@ async fn feature_geometry() {
         assert!(decode(&data[..n]).is_some(), "{name} STEP");
     }
 }
+
+#[tokio::test]
+async fn revolve_cut_hollows_and_trims_a_fused_rod() {
+    use serde_json::json;
+    // XZ half profiles, turned about sketch Y (world Z).
+    let half = |x0: i32, x1: i32, z0: i32, z1: i32| {
+        json!({"plane":{"origin":[0,0,0],"normal":[0,-1,0]},
+            "strokes":[{"kind":"rect","a":[x0,z0],"b":[x1,z1],"sides":6,"width":10,"sweep":90}]})
+    };
+    let turn = |kind: &str, value: i32, sketch: serde_json::Value| {
+        json!({"kind":kind,"value":value,"axis":1,"sketch":sketch})
+    };
+    let build = |features: serde_json::Value| async move {
+        generate(serde_json::from_value(json!({"features":features})).unwrap()).await
+    };
+    let pi = std::f64::consts::PI;
+    let body = turn("revolve", 360, half(0, 30, 0, 50));
+    let rod = json!({"kind":"curvedrod","value":0,"points":[[0,0,25,3],[25,0,25,3],[50,0,25,3]]});
+    let (_, _, m) = build(json!([body, rod, turn("revolvecut", 360, half(0, 27, 3, 51))]))
+        .await
+        .unwrap();
+    // Shell plus the rod outside R30. The stub left inside the cavity would add about 760 mm3.
+    let expected = pi * (900. * 50. - 729. * 47.) + pi * 9. * 20.;
+    assert!((m[6] - expected).abs() < 5., "{m:?}");
+    assert!((m[3] - 50.).abs() < 1e-6 && m[7] == 1., "{m:?}");
+    // A profile away from the axis turns into a ring groove, here only half way round.
+    let (_, _, m) = build(json!([body, turn("revolvecut", 180, half(25, 31, 20, 24))]))
+        .await
+        .unwrap();
+    assert!((m[6] - pi * (900. * 50. - (900. - 625.) * 4. / 2.)).abs() < 1e-4, "{m:?}");
+    let missed = build(json!([body, turn("revolvecut", 360, half(40, 45, 0, 10))])).await;
+    assert_eq!(missed.unwrap_err().1["code"], "CUT_NO_EFFECT");
+    let first = build(json!([turn("revolvecut", 360, half(0, 30, 0, 50))])).await;
+    assert_eq!(first.unwrap_err().1["code"], "INVALID_OPERATION");
+}
+
+#[tokio::test]
+async fn curved_cut_bores_along_the_rod_that_made_the_part() {
+    use serde_json::json;
+    let bend = |kind: &str, radius: f64| {
+        // A gentle arc in XZ, ends pushed past the rod so the bore is open.
+        let points: Vec<_> = (-1..=9)
+            .map(|i| {
+                let t = f64::from(i) * 0.1;
+                json!([100. * t.sin(), 0., 100. * (1. - t.cos()), radius])
+            })
+            .collect();
+        let points = if kind == "curvedrod" { points[1..10].to_vec() } else { points };
+        json!({"kind":kind,"value":0,"points":points})
+    };
+    let build = |features: serde_json::Value| async move {
+        generate(serde_json::from_value(json!({"features":features})).unwrap()).await
+    };
+    let (_, _, m) = build(json!([bend("curvedrod", 10.), bend("curvedcut", 7.)])).await.unwrap();
+    // A tube: annulus area times the 80 mm arc.
+    let expected = std::f64::consts::PI * (100. - 49.) * 80.;
+    assert!((m[6] - expected).abs() < expected * 0.005 && m[7] == 1., "{m:?}");
+    let away = json!({"kind":"curvedcut","value":0,"points":[[0,50,0,2],[10,50,0,2],[20,50,0,2]]});
+    let missed = build(json!([bend("curvedrod", 10.), away.clone()])).await;
+    assert_eq!(missed.unwrap_err().1["code"], "CUT_NO_EFFECT");
+    let first = build(json!([away])).await;
+    assert_eq!(first.unwrap_err().1["code"], "INVALID_OPERATION");
+}
+
+#[tokio::test]
+async fn a_joint_selection_rounds_only_where_fused_material_meets() {
+    use serde_json::json;
+    let sketch = |kind: &str, a: [i32; 2], b: [i32; 2], z: i32| {
+        json!({"plane":{"origin":[0,0,z],"normal":[0,0,1]},
+            "strokes":[{"kind":kind,"a":a,"b":b,"sides":6,"width":10,"sweep":90}]})
+    };
+    let build = |features: serde_json::Value| async move {
+        generate(serde_json::from_value(json!({"features":features})).unwrap()).await
+    };
+    let plate = json!({"kind":"extrude","value":10,"sketch":sketch("rect",[-20,-20],[20,20],0)});
+    let boss = json!({"kind":"fuse","value":10,"sketch":sketch("circle",[0,0],[5,0],10)});
+    // A later cut elsewhere must not lose the remembered edges.
+    let hole = json!({"kind":"cut","value":-10,"sketch":sketch("circle",[12,12],[15,12],10)});
+    let round = json!({"kind":"fillet","value":2,"edges":["joint"]});
+    let (_, _, plain) = build(json!([plate, boss, hole])).await.unwrap();
+    let (_, _, m) = build(json!([plate, boss, hole, round])).await.unwrap();
+    // Area (1 - pi/4) r^2 swept round the boss at its centroid radius.
+    let pi = std::f64::consts::PI;
+    let added = (1. - pi / 4.) * 4. * 2. * pi * (5. + 0.2234 * 2.);
+    assert!((m[6] - plain[6] - added).abs() < added * 0.01, "{} {added}", m[6] - plain[6]);
+    let rod = json!({"kind":"curvedrod","value":0,"points":[[0,0,5,4],[25,0,8,4],[40,0,20,4]]});
+    let (_, _, plain) = build(json!([plate, rod])).await.unwrap();
+    let (_, _, m) = build(json!([plate, rod, round])).await.unwrap();
+    assert!(m[6] > plain[6] && m[7] == 1., "{m:?} {plain:?}");
+    let none = build(json!([plate, round])).await;
+    assert_eq!(none.unwrap_err().1["code"], "NO_MATCHING_EDGE");
+}
+
+#[tokio::test]
+async fn a_ring_repeats_the_last_cut_or_join_and_symmetry_keeps_the_original() {
+    use serde_json::json;
+    let sketch = |a: [i32; 2], b: [i32; 2], z: i32| {
+        json!({"plane":{"origin":[0,0,z],"normal":[0,0,1]},
+            "strokes":[{"kind":"circle","a":a,"b":b,"sides":6,"width":10,"sweep":90}]})
+    };
+    let build = |features: serde_json::Value| async move {
+        generate(serde_json::from_value(json!({"features":features})).unwrap()).await
+    };
+    let pi = std::f64::consts::PI;
+    let disc = json!({"kind":"extrude","value":10,"sketch":sketch([0,0],[30,0],0)});
+    let hole = json!({"kind":"cut","value":-10,"sketch":sketch([20,0],[23,0],10)});
+    let ring = json!({"kind":"ring","count":6,"value":60,"axis":2});
+    let (_, _, m) = build(json!([disc, hole, ring])).await.unwrap();
+    assert!((m[6] - (pi * 900. * 10. - 6. * pi * 9. * 10.)).abs() < 1e-3, "{}", m[6]);
+    let boss = json!({"kind":"fuse","value":5,"sketch":sketch([20,0],[23,0],10)});
+    let round = json!({"kind":"fillet","value":1,"edges":["joint"]});
+    let (_, _, sharp) = build(json!([disc, boss, ring])).await.unwrap();
+    assert!((sharp[6] - (pi * 900. * 10. + 6. * pi * 9. * 5.)).abs() < 1e-3, "{}", sharp[6]);
+    let (_, _, rounded) = build(json!([disc, boss, ring, round])).await.unwrap();
+    // All six copies are joints, not just the first.
+    let (_, _, one) = build(json!([disc, boss, round])).await.unwrap();
+    let each = one[6] - (pi * 900. * 10. + pi * 9. * 5.);
+    assert!((rounded[6] - sharp[6] - 6. * each).abs() < 6. * each * 0.01, "{each}");
+    let alone = build(json!([disc, ring])).await;
+    assert_eq!(alone.unwrap_err().1["code"], "INVALID_OPERATION");
+    let half = json!({"kind":"extrude","value":10,"sketch":sketch([8,0],[18,0],0)});
+    let both = json!({"kind":"symmetry","value":0,"axis":0});
+    let (_, _, m) = build(json!([half, both])).await.unwrap();
+    // Two radius-10 circles centred 16 apart, overlapping in the middle.
+    let lens = 2. * 100. * (0.8_f64).acos() - 8. * (400_f64 - 256.).sqrt();
+    assert!((m[6] - (2. * pi * 100. - lens) * 10.).abs() < 1e-3, "{}", m[6]);
+    assert!((m[0] + 18.).abs() < 1e-3 && (m[3] - 18.).abs() < 1e-3, "{m:?}");
+    // Copies keep their joints, so both sides get rounded.
+    let plate = json!({"kind":"extrude","value":10,"sketch":sketch([0,0],[30,0],0)});
+    let rib = json!({"kind":"fuse","value":5,"sketch":sketch([18,0],[21,0],10)});
+    let (_, _, plain) = build(json!([plate, rib])).await.unwrap();
+    let (_, _, one) = build(json!([plate, rib, round])).await.unwrap();
+    let each = one[6] - plain[6];
+    for (copy, value) in [("symmetry", 0), ("pattern", 80)] {
+        let again = json!({"kind":copy,"value":value,"count":2,"axis":0});
+        let (_, _, sharp) = build(json!([plate, rib, again])).await.unwrap();
+        let (_, _, m) = build(json!([plate, rib, again, round])).await.unwrap();
+        assert!((m[6] - sharp[6] - 2. * each).abs() < each * 0.02, "{copy} {} {each}", m[6] - sharp[6]);
+    }
+}

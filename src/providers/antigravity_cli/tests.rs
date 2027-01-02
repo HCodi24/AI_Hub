@@ -47,6 +47,7 @@ async fn antigravity_live_turn_streams_text_and_resumes_the_conversation() {
         permission: Permission::Read,
         effort: crate::providers::Effort::Default,
         messages: vec![serde_json::from_value(json!({"role": "user", "content": text})).unwrap()],
+        system_rules: Vec::new(),
         session_id: session,
         mutis: crate::config::Config::seeded().mutis,
         mcp: Vec::new(),

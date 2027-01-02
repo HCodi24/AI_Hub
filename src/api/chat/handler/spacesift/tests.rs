@@ -263,3 +263,16 @@ fn spacesift_static_grants_missing_model_and_registration() {
     assert!(servers.is_empty());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_camera_angle_is_reported_only_when_photos_agree() {
+    let photos = |angles: &[f64]| angles.iter().map(|a| Some(json!({"edges":1,"tilt":a}))).collect::<Vec<_>>();
+    let mut agreed = photos(&[26.8, 25.9, 49.9]);
+    agreed.push(None);
+    let hint = super::camera_hint(&mut agreed);
+    assert!(hint.contains("about 26 degrees") && hint.contains("in 2 photos"), "{hint}");
+    assert_eq!(agreed[2], Some(json!({"edges":1})), "a lone wrong angle never reaches the model");
+    for angles in [&[][..], &[30.], &[10., 30., 50.], &[10., 11., 40., 41.]] {
+        assert_eq!(super::camera_hint(&mut photos(angles)), "", "{angles:?}");
+    }
+}

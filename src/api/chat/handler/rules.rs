@@ -10,26 +10,38 @@ fn is_cli_provider(request: &ProviderRequest) -> bool {
 }
 
 /// First user message of the conversation gets the fixed rules in front of it. Before that the app builds or syncs
-/// the project's CodeGraph index; problems go to the chat's activity log through `events`.
+/// the project's CodeGraph index when enabled; problems go to the chat's activity log through `events`.
 #[cfg(test)]
 pub(super) async fn add_first_request_rules(request: &mut ProviderRequest, events: &mpsc::Sender<ProviderEvent>) {
-    add_first_request_rules_if(request, events, true, false).await;
+    add_first_request_rules_if(request, events, true, true, false).await;
 }
 
 /// `app_rules` off (MutiS lead switch): the first message is left as it is.
-pub(super) async fn add_first_request_rules_if(request: &mut ProviderRequest, events: &mpsc::Sender<ProviderEvent>, app_rules: bool, skip_guides: bool) {
+/// `codegraph_enabled` controls only CodeGraph preparation and its rule; other first-request rules still apply.
+pub(super) async fn add_first_request_rules_if(
+    request: &mut ProviderRequest,
+    events: &mpsc::Sender<ProviderEvent>,
+    app_rules: bool,
+    codegraph_enabled: bool,
+    skip_guides: bool,
+) {
     if !app_rules || !is_cli_provider(request) || request.messages.iter().filter(|m| m.role == "user").count() != 1 {
         return;
     }
-    let prepared = crate::features::extensions::prepare(std::path::Path::new(&request.folder)).await;
-    for note in prepared.notes {
-        let _ = providers::emit_text(events, "log", note).await;
-    }
+    let codegraph = if codegraph_enabled {
+        let prepared = crate::features::extensions::prepare(std::path::Path::new(&request.folder)).await;
+        for note in prepared.notes {
+            let _ = providers::emit_text(events, "log", note).await;
+        }
+        Some((prepared.indexed, prepared.synced))
+    } else {
+        None
+    };
     if let Some(message) = request.messages.iter_mut().find(|m| m.role == "user") {
         let guides = if skip_guides { format!("\n{}", crate::core::rule::project_guides::RULE) } else { String::new() };
         message.content = format!(
             "{}{guides}\n\n{}",
-            crate::core::rule::first_request_rules(prepared.indexed, prepared.synced),
+            crate::core::rule::first_request_rules_for(codegraph),
             message.content
         );
     }
@@ -92,27 +104,23 @@ pub(super) async fn attach_webtest(request: &mut ProviderRequest, chat_id: &str,
 /// Every turn except the app's own CAD prompts. A plain `openai_compat` turn runs no tools, so only MSCAD is offered.
 pub(super) fn add_draw_rule(request: &mut ProviderRequest, servers: &[crate::config::McpServerConfig]) {
     let external: &[_] = if request.provider.kind == "openai_compat" { &[] } else { servers };
-    let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") else { return };
+    let Some(message) = request.messages.iter().rev().find(|m| m.role == "user") else { return };
     if !crate::features::addons::cad::internal(message.content.trim_start()) {
-        message.content = format!("{}\n\n{}", crate::core::rule::cad::draw_rule(external), message.content);
+        request.system_rules.push(crate::core::rule::cad::draw_rule(external));
     }
 }
 
 pub(super) fn add_question_rules(request: &mut ProviderRequest) {
-    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
-        message.content = format!(
-            "{}\n\n{}",
-            crate::core::rule::chat_questions::RULE,
-            message.content
-        );
+    if request.messages.iter().any(|m| m.role == "user") {
+        request.system_rules.push(crate::core::rule::chat_questions::RULE.to_owned());
     }
 }
 
 /// Every turn of a single-model chat, API or CLI: the reply opens with the task list the app draws as a board.
 /// MutiS replies already have the worker board.
 pub(super) fn add_task_rule(request: &mut ProviderRequest) {
-    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
-        message.content = format!("{}\n\n{}", crate::core::rule::task_list::RULE, message.content);
+    if request.messages.iter().any(|m| m.role == "user") {
+        request.system_rules.push(crate::core::rule::task_list::RULE.to_owned());
     }
 }
 
@@ -122,8 +130,8 @@ pub(super) fn add_cad_rule(request: &mut ProviderRequest) {
         return;
     }
     let Some(rule) = crate::core::rule::cad::rule(&request.mcp) else { return };
-    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
-        message.content = format!("{rule}\n\n{}", message.content);
+    if request.messages.iter().any(|m| m.role == "user") {
+        request.system_rules.push(rule);
     }
 }
 
@@ -132,15 +140,15 @@ pub(super) fn add_plan_rule(request: &mut ProviderRequest) {
     if request.provider.kind == "openai_compat" {
         return;
     }
-    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
-        message.content = format!("{}\n\n{}", crate::core::rule::plan_files::RULE, message.content);
+    if request.messages.iter().any(|m| m.role == "user") {
+        request.system_rules.push(crate::core::rule::plan_files::RULE.to_owned());
     }
 }
 
 /// Every turn, while the setting is on.
 pub(super) fn add_diagram_rule(request: &mut ProviderRequest) {
-    if let Some(message) = request.messages.iter_mut().rev().find(|m| m.role == "user") {
-        message.content = format!("{}\n\n{}", crate::core::rule::diagrams::RULE, message.content);
+    if request.messages.iter().any(|m| m.role == "user") {
+        request.system_rules.push(crate::core::rule::diagrams::RULE.to_owned());
     }
 }
 
@@ -157,7 +165,6 @@ pub(super) async fn apply_rules(
     has_delegate_checker: bool,
 ) {
     if !is_plan_task {
-        // First, while an internal CAD prompt still starts the message.
         add_draw_rule(provider_request, &state.config.read().await.mcp_servers);
         add_question_rules(provider_request);
         add_cad_rule(provider_request);
@@ -184,20 +191,13 @@ pub(super) async fn apply_rules(
                     }),
                 has_worker,
             );
-            if !rule.is_empty() {
+            if !rule.is_empty() && provider_request.messages.iter().any(|m| m.role == "user") {
                 let rule = if has_delegate_checker {
                     format!("{rule}\n{}", crate::core::rule::mutis_checker::NOTE)
                 } else {
                     rule.to_owned()
                 };
-                if let Some(message) = provider_request
-                    .messages
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.role == "user")
-                {
-                    message.content = format!("{rule}\n\n{}", message.content);
-                }
+                provider_request.system_rules.push(rule);
             }
         }
     }
@@ -222,28 +222,28 @@ pub(super) async fn apply_rules(
         .await;
     }
     // Plan task workers cannot stop to ask the user, so they skip the first-request rules.
-    let skip_guides = if !is_plan_task && !plain_chat {
-        let config = state.config.read().await;
-        config
-            .codegraph_enabled
-            .then(|| match provider_request.provider.kind.as_str() {
+    if !is_plan_task && !plain_chat {
+        let (codegraph_enabled, skip_guides) = {
+            let config = state.config.read().await;
+            let skip = match provider_request.provider.kind.as_str() {
                 "codex_cli" => !config.codex.project_instructions,
                 "claude_cli" => !config.claude.project_instructions,
                 "antigravity_cli" => !config.antigravity.project_instructions,
                 _ => false,
-            })
-    } else {
-        None
-    };
-    if let Some(skip_guides) = skip_guides {
+            };
+            (config.codegraph_enabled, skip)
+        };
         add_first_request_rules_if(
             provider_request,
             provider_sender,
             !is_mutis || mutis_config.lead_app_rules,
+            codegraph_enabled,
             skip_guides,
         )
         .await;
-        attach_codegraph(provider_request);
+        if codegraph_enabled {
+            attach_codegraph(provider_request);
+        }
     }
     attach_desktop(provider_request);
     // The user's own rules for the MutiS lead go in front of the first message, after the app's.

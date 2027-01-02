@@ -26,7 +26,24 @@ Xử lý tại BE theo thứ tự 5A → 5B → 5C → 5D. Trước khi sửa, l
 | 5C.1 | Dựng curvedrod sau Revolve và Cut | Phát lại lệnh gốc, kiểm tra giao và liền khối quai, vòi, đường nước và nắp rời. Báo nguyên nhân nếu không ghép được. | done | 01/01/2027. Lệnh phiên 65473eca-ba86-41d1-8aa5-9ea0f241d178 trong target/test-reports/5c1.json. Trước sửa INVALID_OPERATION bước 3 (5c1-red.log). Sau sửa OCCT dựng thân liền quai và vòi cùng nắp rời, mỗi phần một khối, tổng 226,25 × 140 × 150 mm. Kiểm tra lắp không báo lỗi. Năm đoạn trụ Ø2 mm nối từ lòng ra ngoài vòi đều không gặp vật liệu. Ba bài phát lại 5A–5C.1 đạt (5c1-replay.log). CAD mặc định 90 đạt, 13 bỏ qua, gồm kiểm tra thể tích sau ghép và DISCONNECTED_ROD khi rời (5c1-cad.log). Web 36 đạt, 10 bỏ qua, TypeScript đạt. Bài riêng replay_revolve_teapot thiếu doc trong tệp cũ, lệnh thử bản lan1 bị từ chối. Chưa thử giao diện sau build. |
 | 5C.2 | Lỗi JSON khi sửa | Truy nhật ký, phân biệt phản hồi rỗng, ngắt, sai định dạng và lỗi kết nối. Giữ nháp. | done | Phiên 65473eca-ba86-41d1-8aa5-9ea0f241d178 chỉ lưu hai tin gốc. Tái hiện lỗi dòng 1 cột 1 trước khi gọi AI do chữ Original command đứng sau dấu mốc JSON. Web gói originalCommand và chẩn đoán vào một đối tượng cho cả hai nhánh. Rust báo rõ lỗi đầu vào. Kiểm thử repair_prompt_rejects_text_in_project_data_before_provider_call và nhóm skills đạt 9/9 khi đặt TEMP và TMP trong dự án. Web test-ai-cad, test-cad-program, test-cad-exports và reply-preview đạt 83, bỏ qua 13. Bốn ca mô phỏng giữ nguyên nháp, TypeScript đạt. Lệnh thử riêng với tệp ấm gốc bị từ chối trước khi chạy. Nghiệm thu AI thật ở 5C.3. |
 | 5C.3 | Nghiệm thu tự phục hồi | Kiểm tra AI thật tối đa một lượt, token, thời gian, giữ phần đúng, xuất STEP và MSCAD khi đạt. | done | 01/01/2027. Hai ca gọi AI một lần mỗi ca, đối chứng không gọi. Giữ thân và tham số. STEP và MSCAD của cả hai bản mở lại đủ hai chi tiết. Xem nhật ký 5C.3. |
-| 5D | Nghiệm thu trên ứng dụng | Chạy mới cùng ảnh và điều kiện với SpaceSift bật và tắt, xác nhận dữ liệu tới AI. Kiểm tra tự lưu, mở lại, hiển thị và đo kích thước. Mẫu chuẩn Ø140 đạt 4/4 khối. Kiểm tra riêng mẫu thân liền quai và vòi với nắp rời theo hai khối. Báo IoU bốn góc và thể tích, đối chiếu bình hoa, chai, ly với mốc trước sửa theo tiêu chí đợt 5. | todo | Cần nhật ký, tệp mở lại, ảnh và bảng đo trước/sau. |
+| 5C.4 | Đối chiếu tên chi tiết | Khớp construction với parts, chỉ tự sửa tên duy nhất, báo thiếu/thừa/trùng, cho AI sửa tối đa một lượt khi mơ hồ. Kiểm thử robot và ấm. | partial | 01/01/2027. Rust chuẩn hóa hoa thường và khoảng trắng khi duy nhất, báo tên thiếu/thừa/trùng, CONSTRUCTION_NAMES cho một lượt sửa. Robot rút gọn tái hiện lỗi trước sửa và đạt sau sửa, có kiểm tra tên mơ hồ và bản sửa vượt phạm vi. Chưa phát lại lệnh robot gốc hoặc gọi AI thật cho lỗi tên. target/test-reports/5c4-final.log đạt 92 CAD, bỏ qua 14. 5c4-replay.log đạt 11/11 gồm replay_stage5a_commands và replay_stage5b_assembly. Web test-ai-cad.mjs đạt 27, bỏ qua 2. |
+| 5D | Nghiệm thu trên ứng dụng | Chạy mới cùng ảnh và điều kiện với SpaceSift bật và tắt, xác nhận dữ liệu tới AI. Kiểm tra tự lưu, mở lại, hiển thị và đo kích thước. Mẫu chuẩn Ø140 đạt 4/4 khối. Kiểm tra riêng mẫu thân liền quai và vòi với nắp rời theo hai khối. Báo IoU bốn góc và thể tích, đối chiếu bình hoa, chai, ly với mốc trước sửa theo tiêu chí đợt 5. | partial | 01/01/2027. Cặp bổ sung 4/4, mẫu liền 2/2. Còn thiếu xác nhận đầu vào SpaceSift tại nhà cung cấp, tự lưu và hiển thị trên UI. Cặp đầu còn lỗi lắp. |
+
+### Kết quả 5D ngày 01/01/2027
+
+Tệp trong `target/test-reports/cad-3way/stage5d/` gồm QA-5D-*.json, *.scores.json, *.mscad và shapes.json. Bốn ảnh, gpt-6.3-astra low, API 7878. IoU theo %, góc nâng 25°, thể tích voxel 1 mm so với STEP chuẩn. Mỗi chế độ một lần cho mỗi đề.
+
+| Mẫu | 20° | 110° | 200° | 300° | TB | Thể tích |
+|---|---:|---:|---:|---:|---:|---:|
+| Off 8188ddec | 87,58 | 94,07 | 86,32 | 88,87 | 89,21 | 43,03 |
+| Auto 374e3bfc | 88,56 | 93,41 | 82,85 | 87,16 | 88,00 | 32,76 |
+| Integral off c08fdf91 | 87,86 | 96,32 | 86,63 | 91,10 | 90,48 | 27,60 |
+| Integral auto 101f1bd5 | 85,02 | 95,74 | 83,50 | 89,36 | 88,41 | 41,90 |
+| Two, phát lại 5C3 build 79a552b3 | 90,93 | 93,57 | 81,69 | 87,34 | 88,38 | 23,19 |
+
+Cặp đầu Ø140 có 4 khối nhưng bản nháp còn giao quai và vòi với thân sau một lượt yêu cầu sửa. check.mjs kiểm tra dựng và mở tệp riêng, không thay cho kiểm tra lắp ráp của live.mjs. Cặp bổ sung chỉ rõ integral, mỗi bản 4 khối Ø140, không lỗi lắp, không gọi sửa. Off 50,82 s, 30161/2087 token vào/ra, cụm 234,131 × 140 × 154,3 mm. Auto 64,90 s, 32697/2307 token, 231,659 × 140 × 149,5 mm. Cả hai stage/apply/open thành công, mở lại MSCAD khớp kích thước và thể tích. Auto chỉ xác nhận chế độ yêu cầu. Edge không tải được trang. Chưa kết luận tác động riêng của SpaceSift.
+
+Mẫu Two mở lại đủ thân liền và nắp Ø94. Bình hoa Ø92 × 150, chai Ø70 × 190, ly Ø86 × 95 mm trước và sau như nhau, mở lại đạt, thể tích khớp công thức trong sai số số thực.
 
 ## Đợt 5C.3 — 01/01/2027
 

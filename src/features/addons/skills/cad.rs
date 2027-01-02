@@ -313,6 +313,19 @@ mod tests {
         println!("24 skills, full {total} chars, default sections {default_size} chars");
     }
     #[test]
+    fn a_print_request_gets_the_printing_numbers() {
+        let doc = serde_json::json!({"parts":[]});
+        for request in ["Vẽ hộp có nắp để in 3D", "Vẽ móc treo in3D", "A 3D printed bracket"] {
+            assert!(selected(&doc, request).contains(&"cad-3d-printing"), "{request}");
+        }
+        let md = BUILTINS.iter().find(|(id, _)| *id == "cad-3d-printing").unwrap().1;
+        // The reduced form is what survives a small model budget.
+        let short = guidance("cad-3d-printing", md, "", false).unwrap();
+        for number in ["45 degrees", "0.3 mm sliding", "1.2 mm", "220 × 220 × 250"] {
+            assert!(short.contains(number), "{number}");
+        }
+    }
+    #[test]
     fn cad_topics_and_defaults() {
         let fit = serde_json::json!({"assembly":{"code":"INVALID_FIT"}});
         assert!(selected(&fit,"Repair CAD step 1 (INVALID_FIT)").contains(&"cad-assemblies"));

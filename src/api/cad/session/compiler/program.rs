@@ -178,7 +178,7 @@ pub(super) fn program(mut doc: V, cmd: &V) -> Result<V> {
                                 f["value"] = json!(-1)
                             } else if matches!(
                                 f["kind"].as_str(),
-                                Some("mirror" | "loft" | "sweep" | "curvedrod")
+                                Some("mirror" | "symmetry" | "loft" | "sweep" | "curvedrod" | "curvedcut")
                             ) {
                                 f["value"] = json!(0)
                             }
@@ -333,7 +333,12 @@ pub(super) fn program(mut doc: V, cmd: &V) -> Result<V> {
                     p["name"],index+1,f["kind"],f["vertical"]);
             }
             if f["kind"] == "curvedrod" || f.get("points").is_some() {
-                let feature = serde_json::from_value(f.clone())?;
+                // A curved cut cannot start a part, so its points are checked as a rod.
+                let mut probe = f.clone();
+                if probe["kind"] == "curvedcut" {
+                    probe["kind"] = json!("curvedrod");
+                }
+                let feature = serde_json::from_value(probe)?;
                 ensure!(
                     mutis_cad::features::program(None, Default::default(), &[feature]).is_some(),
                     "Invalid curvedrod points"

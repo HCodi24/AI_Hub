@@ -7,20 +7,22 @@ import { buildWithRepair, partSchema, validEdgeGroups, type Feature, type Part, 
 import styles from "./primitive-dialog.module.css";
 
 const names = {
-  curvedrod:"Thanh cong", extrude:"Đùn khối", revolve:"Xoay tạo khối", loft:"Nối tiết diện", sweep:"Quét theo đường dẫn",
+  curvedrod:"Thanh cong", curvedcut:"Khoét theo đường cong", extrude:"Đùn khối", revolve:"Xoay tạo khối", revolvecut:"Khoét tròn xoay", loft:"Nối tiết diện", sweep:"Quét theo đường dẫn",
   cut:"Cắt đùn", fuse:"Cộng khối", common:"Giữ phần giao", fillet:"Bo cạnh", chamfer:"Vát cạnh",
-  shell:"Tạo vỏ", pattern:"Nhân bản thẳng", mirror:"Đối xứng",
+  shell:"Tạo vỏ", pattern:"Nhân bản thẳng", mirror:"Đối xứng", ring:"Xếp theo vòng", symmetry:"Đối xứng giữ gốc",
 };
 type Op=Feature["kind"];
 const starts:Op[]=["extrude","revolve","loft","sweep","curvedrod"];
-const modifies:Op[]=["cut","fuse","common","fillet","chamfer","shell","pattern","mirror"];
+const modifies:Op[]=["cut","revolvecut","curvedcut","fuse","common","fillet","chamfer","shell","pattern","mirror","ring","symmetry"];
 const hints:Record<Op,string>={
   curvedrod:"Nhập 3–16 dòng, mỗi dòng gồm X Y Z và bán kính (mm).",
+  curvedcut:"Nhập 3–16 dòng X Y Z và bán kính lỗ (mm). Hai đầu phải vượt ra ngoài thành để lỗ thông.",
   extrude:"Đùn theo pháp tuyến mặt vẽ. Nhập số âm để đảo chiều.",
   cut:"Để cắt vào mặt ngoài, nhập chiều sâu âm. Dao cắt phải chạm vật liệu.",
   fuse:"Thêm phần đùn vào chi tiết đang chọn.",
   common:"Chỉ giữ phần chung giữa chi tiết và phần đùn.",
   revolve:"Trục đi qua gốc tọa độ Sketch. Đặt tiết diện về một phía của trục.",
+  revolvecut:"Xoay tiết diện quanh trục qua gốc tọa độ Sketch rồi trừ khỏi khối. Đặt tiết diện về một phía của trục.",
   loft:"Chọn hai tiết diện kín trên hai mặt phẳng khác nhau.",
   sweep:"Đường dẫn phải bắt đầu trên mặt tiết diện và nối liền, không gãy góc.",
   fillet:"Bo tất cả cạnh phù hợp của chi tiết.",
@@ -28,10 +30,13 @@ const hints:Record<Op,string>={
   shell:"Bỏ mặt phẳng ngoài cùng theo chiều dương của trục và tạo thành vào trong.",
   pattern:"Số lượng tính cả bản gốc. Các bản sao nằm trong cùng một chi tiết.",
   mirror:"Phản chiếu chi tiết qua mặt phẳng tọa độ đã chọn.",
+  ring:"Lặp lại lệnh cắt hoặc ghép ngay phía trước quanh trục qua gốc tọa độ. Số lượng tính cả bản gốc.",
+  symmetry:"Giữ chi tiết và ghép thêm bản phản chiếu qua mặt phẳng tọa độ đã chọn.",
 };
 function defaults(kind:Op) {
-  if(kind==="revolve") return 360;
+  if(kind==="revolve" || kind==="revolvecut") return 360;
   if(kind==="pattern") return 100;
+  if(kind==="ring") return 60;
   if(kind==="cut") return -20;
   return ["extrude","common","fuse"].includes(kind)?20:2;
 }
@@ -57,12 +62,16 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
   const old=list[index];
   const newPart=mode==="new";
   const first=newPart || (index===0 && !selected?.shape);
-  const profile=(op!=="curvedrod" && starts.includes(op))||["fuse","common","cut"].includes(op);
+  const curved=op==="curvedrod"||op==="curvedcut";
+  const profile=(op!=="curvedrod" && starts.includes(op))||["fuse","common","cut","revolvecut"].includes(op);
   const pair=op==="loft"||op==="sweep";
-  const showAxis=["pattern","shell","mirror","revolve"].includes(op);
-  const axisNames=op==="mirror"?["YZ","XZ","XY"]:op==="revolve"?["X","Y"]:["X","Y","Z"];
-  const signed=["extrude","cut","common","fuse","pattern","revolve"].includes(op);
-  const valueLabel=op==="revolve"?"Góc":op==="pattern"?"Bước":op==="fillet"?"Bán kính":op==="chamfer"?"Khoảng vát":op==="shell"?"Độ dày":"Chiều sâu";
+  const turned=op==="revolve"||op==="revolvecut";
+  const mirrored=op==="mirror"||op==="symmetry";
+  const degrees=turned||op==="ring";
+  const showAxis=mirrored||["pattern","shell","revolve","revolvecut","ring"].includes(op);
+  const axisNames=mirrored?["YZ","XZ","XY"]:turned?["X","Y"]:["X","Y","Z"];
+  const signed=["extrude","cut","common","fuse","pattern","revolve","revolvecut","ring"].includes(op);
+  const valueLabel=degrees?"Góc":op==="pattern"?"Bước":op==="fillet"?"Bán kính":op==="chamfer"?"Khoảng vát":op==="shell"?"Độ dày":"Chiều sâu";
   useEffect(()=>{
     const el=dialog.current!;
     el.showModal();
@@ -76,9 +85,9 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
     const feature:Feature={kind:op,value:Number(fields.get("value")??0),axis:Number(fields.get("axis")??0),
       count:Number(fields.get("count")??2),sketch:profile?String(fields.get("sketch")):undefined,
       second:pair?String(fields.get("second")):undefined,support:linked?support:undefined};
-    if(op==="curvedrod" && !remove){
+    if((op==="curvedrod"||op==="curvedcut") && !remove){
       const points=String(fields.get("points")).trim().split(/\r?\n/).map(row=>row.trim().split(/\s+/).map(Number));
-      if(points.some(p=>p.length!==4))return setError(hints.curvedrod);
+      if(points.some(p=>p.length!==4))return setError(hints[op]);
       feature.points=points as Feature["points"];
     }
     if(through) feature.value=-list[0].value;
@@ -136,7 +145,7 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
           {pair && <label>{op==="loft"?"Tiết diện 2":"Đường dẫn"}<Dropdown name="second" required defaultValue={old?.second??sketches.find(s=>s.id!==sketchId)?.id}>
             {sketches.map(s=><option key={s.id} value={s.id}>{s.name} · {s.plane.label}</option>)}
           </Dropdown></label>}
-          {showAxis && <label>{op==="mirror"?"Mặt phẳng":"Trục"}<Dropdown name="axis" defaultValue={old?.axis??(op==="shell"?2:0)}>
+          {showAxis && <label>{mirrored?"Mặt phẳng":"Trục"}<Dropdown name="axis" defaultValue={old?.axis??(op==="shell"?2:0)}>
             {axisNames.map((n,i)=><option key={n} value={i}>{n}</option>)}
           </Dropdown></label>}
           {linked && <label>Liên kết<Dropdown value={support} onChange={e=>setSupport(e.target.value as typeof support)}>
@@ -144,17 +153,17 @@ export function FeatureDialog({selected,preferred,full,close,save,initial,doc}:{
             <option value="end">Bám mặt cuối Extrude001</option>
             {op==="cut" && <option value="through">Cắt xuyên chiều đùn Extrude001</option>}
           </Dropdown></label>}
-          {op==="curvedrod" && <label>X Y Z R<Textarea name="points" required rows={5} maxLength={2048}
+          {curved && <label>X Y Z R<Textarea name="points" required rows={5} maxLength={2048}
             defaultValue={old?.points?.map(p=>p.join(" ")).join("\n")}/></label>}
-          {!through && op!=="curvedrod" && !pair && op!=="mirror" && <label>{valueLabel}<Input name="value" type="number" step="any" required min={op==="revolve"?-360:signed?-1e6:0.001}
-            max={op==="revolve"?360:1e6} defaultValue={old?.kind===op?old.value:defaults(op)}/>{op==="revolve"?"°":"mm"}</label>}
-          {op==="pattern" && <label>Số lượng<Input type="number" name="count" required min={2} max={64} defaultValue={old?.count??3}/></label>}
+          {!through && !curved && !pair && !mirrored && <label>{valueLabel}<Input name="value" type="number" step="any" required min={degrees?-360:signed?-1e6:0.001}
+            max={degrees?360:1e6} defaultValue={old?.kind===op?old.value:defaults(op)}/>{degrees?"°":"mm"}</label>}
+          {(op==="pattern" || op==="ring") && <label>Số lượng<Input type="number" name="count" required min={2} max={64} defaultValue={old?.count??3}/></label>}
           {(op==="fillet" || op==="chamfer") && <>
             <p>Chọn một mặt biên hoặc hai mặt giao nhau. Để trống để chọn tất cả cạnh.</p>
-            {(["xmin","xmax","ymin","ymax","zmin","zmax"] as const).map(edge=>
-              <label key={edge}><Input type="checkbox" name="edges" value={edge} defaultChecked={old?.edges?.includes(edge)}/>{edge}</label>)}
+            {(["xmin","xmax","ymin","ymax","zmin","zmax","joint"] as const).map(edge=>
+              <label key={edge}><Input type="checkbox" name="edges" value={edge} defaultChecked={old?.edges?.includes(edge)}/>{edge==="joint"?"chỗ giao":edge}</label>)}
             <label>Nhóm cạnh<Input name="groups" placeholder="xmin+ymax|xmax+ymax" maxLength={179}
-              defaultValue={old?.edges?.[0] && old.edges[0].length>4?old.edges[0]:""}/></label>
+              defaultValue={old?.edges?.[0] && old.edges[0].length>4 && old.edges[0]!=="joint"?old.edges[0]:""}/></label>
             <p>Dùng + để chọn giao hai mặt và | để tách các nhóm. Bỏ chọn các ô mặt khi nhập nhóm.</p>
           </>}
           {op==="fillet" && <label><Input type="checkbox" name="vertical" defaultChecked={old?.vertical}/>Chỉ bo cạnh đứng song song Z</label>}

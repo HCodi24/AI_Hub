@@ -15,11 +15,15 @@ export type PreviewFile = { path: string; name: string; assembly?: boolean; proj
 export type CadTurn={path:string;text?:string;failed?:boolean;saved?:boolean;looked?:boolean;repairAttempts?:number;
   stopped?:"cancel"|"switch"|"closed"|"chat"|"changed"};
 
+export type ComponentPreviewSource = { folder: string; file: string; url: string };
+
 type PreviewView = {
   turns: Record<string,CadTurn>;
   /** Only the running job owns this marker. Never restore it from chat history. */
   cadBuild?: {token:string;progress?:string};
   editingCadPath?: string;
+  /** Tracks the source file behind the current component preview URL so Reload can rebuild it. */
+  componentSource?: ComponentPreviewSource | null;
   files: PreviewFile[];
   active: string | null;
   open: boolean;

@@ -141,6 +141,7 @@ async fn check_image_rejection(cad: bool) {
         permission: crate::chat::Permission::Read,
         effort: Default::default(),
         messages: vec![serde_json::from_value(serde_json::json!({"role":"user","content":"trong anh co gi","attachments":[{"id":"a","mime":"image/png","path":picture}]})).unwrap()],
+        system_rules: Vec::new(),
         session_id: None,
         mutis: Default::default(),
         mcp: Vec::new(),
@@ -173,4 +174,22 @@ async fn check_image_rejection(cad: bool) {
     let bodies = server.await.unwrap();
     assert!(bodies[0].contains("image_url") && !bodies[1].contains("data:image/png"));
     std::fs::remove_file(picture).unwrap();
+}
+
+#[test]
+fn build_messages_puts_system_rules_in_system_role_and_keeps_user_clean() {
+    let source: Vec<ChatMessage> = serde_json::from_value(serde_json::json!([
+        {"role": "user", "content": "hello"}
+    ]))
+    .unwrap();
+    let with_rules = super::build_messages(&source, Some("rule A\n\nrule B".into())).unwrap();
+    assert_eq!(with_rules.len(), 2);
+    assert_eq!(with_rules[0]["role"], "system");
+    assert_eq!(with_rules[0]["content"], "rule A\n\nrule B");
+    assert_eq!(with_rules[1]["role"], "user");
+    assert_eq!(with_rules[1]["content"], "hello");
+
+    let without_rules = super::build_messages(&source, None).unwrap();
+    assert_eq!(without_rules.len(), 1);
+    assert_eq!(without_rules[0]["role"], "user");
 }

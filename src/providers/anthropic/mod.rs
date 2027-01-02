@@ -51,31 +51,9 @@ impl Provider for AnthropicProvider {
             )
             .await?;
         }
-        let mut system = Vec::new();
-        let mut messages = Vec::new();
-        for message in source_messages
-            .iter()
-            .filter(|message| !message.content.is_empty() || !message.attachments.is_empty())
-        {
-            if message.role == "system" {
-                system.push(message.content.clone());
-                continue;
-            }
-            let blocks = anthropic_content(message)?;
-            messages.push(json!({"role": message.role, "content": blocks}));
-        }
         // The handler marks this request-local copy for Anthropic file-agent mode.
         let files = request.provider.kind == "anthropic" && request.provider.agent_capable;
-        if files {
-            system.push(
-                match request.permission {
-                    crate::chat::Permission::Read => AGENT_READ,
-                    crate::chat::Permission::Write => AGENT_WRITE,
-                    crate::chat::Permission::Full => AGENT_FULL,
-                }
-                .to_owned(),
-            );
-        }
+        let (system, messages) = build_system_and_messages(&request, &source_messages, files)?;
         if files || !request.mcp.is_empty() {
             let start = super::mcp::McpTools::start(
                 &request.mcp,
@@ -184,6 +162,40 @@ impl Provider for AnthropicProvider {
         }
         Ok(())
     }
+}
+
+fn build_system_and_messages(
+    request: &ProviderRequest,
+    source_messages: &[crate::chat::ChatMessage],
+    files: bool,
+) -> Result<(Vec<String>, Vec<serde_json::Value>)> {
+    let mut system = Vec::new();
+    let mut messages = Vec::new();
+    for message in source_messages
+        .iter()
+        .filter(|message| !message.content.is_empty() || !message.attachments.is_empty())
+    {
+        if message.role == "system" {
+            system.push(message.content.clone());
+            continue;
+        }
+        let blocks = anthropic_content(message)?;
+        messages.push(json!({"role": message.role, "content": blocks}));
+    }
+    if files {
+        system.push(
+            match request.permission {
+                crate::chat::Permission::Read => AGENT_READ,
+                crate::chat::Permission::Write => AGENT_WRITE,
+                crate::chat::Permission::Full => AGENT_FULL,
+            }
+            .to_owned(),
+        );
+    }
+    if let Some(rules) = request.joined_system_rules() {
+        system.push(rules);
+    }
+    Ok((system, messages))
 }
 
 #[cfg(test)]

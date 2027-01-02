@@ -3,6 +3,7 @@ mod command;
 mod env;
 mod jsonl;
 mod prompt;
+pub mod session_rules;
 mod usage;
 
 use super::approvals;

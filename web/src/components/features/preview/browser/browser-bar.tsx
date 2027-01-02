@@ -1,5 +1,5 @@
 import { type FormEvent, type RefObject } from "react";
-import { ExternalLink, FlaskConical, Minus, MoreHorizontal, MousePointerClick, Plus, RotateCw, X } from "lucide-react";
+import { ExternalLink, FlaskConical, Minus, Moon, MoreHorizontal, MousePointerClick, Plus, RotateCw, Sun, X } from "lucide-react";
 import { Button } from "@/components/button/button";
 import { IconButton } from "@/components/icon-button/icon-button";
 import { Input } from "@/components/input/input";
@@ -51,6 +51,8 @@ export function BrowserBar({
   testing,
   picking,
   pickerReady,
+  componentPage,
+  previewTheme,
   hasDemo,
   demoFiles,
   removingDemo,
@@ -65,6 +67,7 @@ export function BrowserBar({
   onZoomReset,
   onToggleTest,
   onPick,
+  onTogglePreviewTheme,
   onHideMoreMenu,
 }: {
   barRef: RefObject<HTMLFormElement | null>;
@@ -82,6 +85,8 @@ export function BrowserBar({
   testing: boolean;
   picking: boolean;
   pickerReady: boolean;
+  componentPage: boolean;
+  previewTheme: "light" | "dark";
   hasDemo: boolean;
   demoFiles?: DemoFilesInfo;
   removingDemo: boolean;
@@ -96,6 +101,7 @@ export function BrowserBar({
   onZoomReset: () => void;
   onToggleTest: () => void;
   onPick: () => void;
+  onTogglePreviewTheme: () => void;
   onHideMoreMenu: () => void;
 }) {
   return <form ref={barRef} data-glass="preview-chrome" className={styles.bar} onSubmit={onSubmit}>
@@ -128,6 +134,16 @@ export function BrowserBar({
       {!collapseSecondary && (
         <ZoomControls className={styles.zoom} zoom={zoom} onZoomBy={onZoomBy} onZoomReset={onZoomReset} />
       )}
+      {componentPage && !collapseSecondary && (
+        <IconButton
+          type="button"
+          aria-label={previewTheme === "dark" ? t.themeToLight : t.themeToDark}
+          title={previewTheme === "dark" ? t.themeToLight : t.themeToDark}
+          onClick={onTogglePreviewTheme}
+        >
+          {previewTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+        </IconButton>
+      )}
       {!collapseSecondary && <IconButton type="button" aria-label={t.openExternal} title={t.openExternal} disabled={!safe}
         onClick={() => { if (safe) window.open(safe, "_blank", "noopener,noreferrer"); }}>
         <ExternalLink size={16} />
@@ -155,6 +171,16 @@ export function BrowserBar({
     </div>
     {collapseSecondary && <div id={moreMenuId} ref={moreMenuRef} popover="auto" className={styles.moreMenu}>
       <ZoomControls className={styles.moreZoomRow} zoom={zoom} onZoomBy={onZoomBy} onZoomReset={onZoomReset} />
+      {componentPage && (
+        <Button variant="plain" type="button" className={styles.moreItem}
+          onClick={() => {
+            onHideMoreMenu();
+            onTogglePreviewTheme();
+          }}>
+          {previewTheme === "dark" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
+          <span>{previewTheme === "dark" ? t.themeToLight : t.themeToDark}</span>
+        </Button>
+      )}
       <Button variant="plain" type="button" className={styles.moreItem} disabled={!safe}
         onClick={() => {
           onHideMoreMenu();

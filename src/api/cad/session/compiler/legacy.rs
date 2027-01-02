@@ -97,7 +97,7 @@ pub(super) fn legacy(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
                                 && f["support"] != "through"
                                 && !matches!(
                                     f["kind"].as_str(),
-                                    Some("mirror" | "loft" | "sweep" | "curvedrod")
+                                    Some("mirror" | "symmetry" | "loft" | "sweep" | "curvedrod" | "curvedcut")
                                 ),
                             "Invalid value"
                         );

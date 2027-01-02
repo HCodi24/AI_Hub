@@ -70,6 +70,9 @@ pub(super) fn system_prompt(request: &ProviderRequest, files: bool) -> String {
             system.push_str(&format!("\n\n{}", crate::core::rule::deepseek_flash::RULE));
         }
     }
+    if let Some(rules) = request.joined_system_rules() {
+        system.push_str(&format!("\n\n{rules}"));
+    }
     system
 }
 

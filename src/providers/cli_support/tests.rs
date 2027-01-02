@@ -142,3 +142,53 @@ mod prompt_tests {
         assert_eq!(compose_prompt_for(&chat, true, "deepseek"), "q3");
     }
 }
+
+mod session_rules_tests {
+    use super::session_rules::{
+        prepend_rules, record_injected, rules_for_turn, REFRESH_EVERY_TURNS,
+    };
+
+    #[test]
+    fn new_session_injects_and_intermediate_turns_keep_clean_user_message_and_memory() {
+        let sid = format!("sr-new-{}", uuid::Uuid::new_v4());
+        let rules = "rule 1\n\nrule 2";
+        assert_eq!(rules_for_turn(None, Some(rules)), Some(rules));
+        record_injected(&sid, rules);
+
+        let next = rules_for_turn(Some(&sid), Some(rules));
+        assert_eq!(next, None);
+        let user_with_memory = "tiếp tục nhé\n\nEnd with <memory>{...}</memory>";
+        assert_eq!(prepend_rules(user_with_memory.into(), next), user_with_memory);
+    }
+
+    #[test]
+    fn rules_reinject_when_rules_hash_changes() {
+        let sid = format!("sr-hash-{}", uuid::Uuid::new_v4());
+        record_injected(&sid, "rule A");
+        assert_eq!(rules_for_turn(Some(&sid), Some("rule A")), None);
+        assert_eq!(rules_for_turn(Some(&sid), Some("rule A\n\nrule B")), Some("rule A\n\nrule B"));
+        assert_eq!(rules_for_turn(Some(&sid), Some("rule A\n\nrule B")), None);
+    }
+
+    #[test]
+    fn rules_reinject_after_compaction_forget() {
+        let sid = format!("sr-compact-{}", uuid::Uuid::new_v4());
+        record_injected(&sid, "rule A");
+        assert_eq!(rules_for_turn(Some(&sid), Some("rule A")), None);
+        crate::providers::codex::compact::forget(&sid);
+        assert_eq!(rules_for_turn(Some(&sid), Some("rule A")), Some("rule A"));
+        assert_eq!(rules_for_turn(Some(&sid), Some("rule A")), None);
+    }
+
+    #[test]
+    fn rules_reinject_periodically_every_ten_turns() {
+        let sid = format!("sr-periodic-{}", uuid::Uuid::new_v4());
+        let rules = "rule periodic";
+        record_injected(&sid, rules);
+        for _ in 1..REFRESH_EVERY_TURNS {
+            assert_eq!(rules_for_turn(Some(&sid), Some(rules)), None);
+        }
+        assert_eq!(rules_for_turn(Some(&sid), Some(rules)), Some(rules));
+        assert_eq!(rules_for_turn(Some(&sid), Some(rules)), None);
+    }
+}

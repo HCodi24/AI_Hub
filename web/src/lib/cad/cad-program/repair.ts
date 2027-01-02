@@ -191,7 +191,7 @@ function scopeFor(doc:Project,issue:PartIssue,canAdvance:boolean){
   const refs=[feature.sketch,feature.second,part.features?.[0].sketch];
   if(diagnostic.code==="CUT_NO_EFFECT") {
     for(const prior of part.features?.slice(0,step-1)??[]){
-      if(prior.kind==="cut" || prior.kind==="fuse")refs.push(prior.sketch);
+      if(prior.kind==="cut" || prior.kind==="fuse" || prior.kind==="revolvecut")refs.push(prior.sketch);
     }
   }
   const sketches=doc.sketches?.filter(s=>refs.includes(s.id));

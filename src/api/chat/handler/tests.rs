@@ -135,6 +135,7 @@ fn request(messages: serde_json::Value) -> ProviderRequest {
         permission: Default::default(),
         effort: Default::default(),
         messages: serde_json::from_value(messages).unwrap(),
+        system_rules: Vec::new(),
         session_id: None,
         mutis: Default::default(),
         mcp: Vec::new(),
@@ -172,17 +173,19 @@ fn deepseek_models_get_their_own_avatar_label() {
 }
 
 #[test]
-fn plan_rule_goes_on_the_latest_message_of_sources_that_have_file_tools() {
+fn plan_rule_goes_to_system_rules_of_sources_that_have_file_tools() {
     let messages = json!([{"role":"user","content":"a"}, {"role":"assistant","content":"b"}, {"role":"user","content":"giai đoạn 6"}]);
     let mut cli = request(messages.clone());
     cli.provider.kind = "codex_cli".into();
     add_plan_rule(&mut cli);
     assert_eq!(cli.messages[0].content, "a");
-    assert!(cli.messages[2].content.contains("plans/<topic-slug>.md") && cli.messages[2].content.ends_with("giai đoạn 6"));
+    assert_eq!(cli.messages[2].content, "giai đoạn 6");
+    assert!(cli.system_rules.iter().any(|r| r.contains("plans/<topic-slug>.md")));
     let mut plain = request(messages);
     plain.provider.kind = "openai_compat".into();
     add_plan_rule(&mut plain);
     assert_eq!(plain.messages[2].content, "giai đoạn 6");
+    assert!(plain.system_rules.is_empty());
 }
 
 #[tokio::test]
@@ -194,8 +197,17 @@ async fn rules_go_only_on_the_first_user_message() {
     assert!(first.messages[0].content.contains(".codegraph"));
     let mut off = request(json!([{"role":"user","content":"làm đi"}]));
     off.provider.kind = "codex_cli".into();
-    add_first_request_rules_if(&mut off, &events, true, true).await;
+    add_first_request_rules_if(&mut off, &events, true, true, true).await;
     assert!(off.messages[0].content.contains("AGENTS.md") && !first.messages[0].content.contains("AGENTS.md"));
+    // Disabling CodeGraph omits .codegraph rules but keeps independent first-request rules and skip_guides.
+    let mut no_cg = request(json!([{"role":"user","content":"làm đi"}]));
+    no_cg.provider.kind = "codex_cli".into();
+    add_first_request_rules_if(&mut no_cg, &events, true, false, true).await;
+    assert!(!no_cg.messages[0].content.contains(".codegraph"));
+    assert!(no_cg.messages[0].content.contains(crate::core::rule::test_before_done::RULE));
+    assert!(no_cg.messages[0].content.contains(crate::core::rule::stay_in_folder::RULE));
+    assert!(no_cg.messages[0].content.contains("AGENTS.md"));
+    assert!(no_cg.messages[0].content.ends_with("làm đi"));
     // A folder that does not exist is skipped quietly: nothing is built and no failure is logged.
     assert!(log.try_recv().is_err());
     assert!(first.messages[0].content.ends_with("làm đi"));
@@ -280,7 +292,7 @@ fn desktop_tool_is_attached_once_to_cli_chats_that_request_it() {
 }
 
 #[test]
-fn question_rules_reach_only_the_current_user_message() {
+fn question_rules_go_to_system_rules_and_keep_user_messages_clean() {
     let mut turn = request(json!([
         {"role":"user","content":"first"},
         {"role":"assistant","content":"reply"},
@@ -289,29 +301,40 @@ fn question_rules_reach_only_the_current_user_message() {
     add_question_rules(&mut turn);
     assert_eq!(turn.messages[0].content, "first");
     assert_eq!(turn.messages[1].content, "reply");
-    assert!(turn.messages[2]
-        .content
-        .starts_with(crate::core::rule::chat_questions::RULE));
-    assert!(turn.messages[2].content.ends_with("follow up"));
+    assert_eq!(turn.messages[2].content, "follow up");
+    assert_eq!(turn.system_rules, vec![crate::core::rule::chat_questions::RULE]);
+    assert_eq!(
+        turn.joined_system_rules().as_deref(),
+        Some(crate::core::rule::chat_questions::RULE)
+    );
 }
 
 #[test]
-fn the_task_list_rule_goes_in_front_of_the_latest_user_message() {
+fn the_task_list_rule_goes_to_system_rules() {
     let mut provider_request = request(json!([]));
     provider_request.messages = serde_json::from_value(json!([
         {"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "second"}
     ])).unwrap();
     super::rules::add_task_rule(&mut provider_request);
     assert_eq!(provider_request.messages[0].content, "first");
-    assert!(provider_request.messages[2].content.starts_with("- For a request that takes three or more steps"));
-    assert!(provider_request.messages[2].content.ends_with("second"));
+    assert_eq!(provider_request.messages[2].content, "second");
+    assert!(provider_request.system_rules[0].starts_with("- For a request that takes three or more steps"));
 }
 
 #[test]
-fn the_diagram_rule_goes_in_front_of_the_latest_user_message() {
+fn the_diagram_rule_goes_to_system_rules() {
     let mut turn = request(json!([{"role":"user","content":"first"},{"role":"user","content":"second"}]));
     super::rules::add_diagram_rule(&mut turn);
     assert_eq!(turn.messages[0].content, "first");
-    assert!(turn.messages[1].content.starts_with(crate::core::rule::diagrams::RULE));
-    assert!(turn.messages[1].content.ends_with("second"));
+    assert_eq!(turn.messages[1].content, "second");
+    assert_eq!(turn.system_rules, vec![crate::core::rule::diagrams::RULE]);
+}
+
+#[test]
+fn draw_rule_checks_clean_user_content_even_after_other_system_rules() {
+    let mut turn = request(json!([{"role":"user","content":"MutiS CAD conversation. Draw a box"}]));
+    add_question_rules(&mut turn);
+    super::rules::add_diagram_rule(&mut turn);
+    super::rules::add_draw_rule(&mut turn, &[]);
+    assert!(!turn.system_rules.iter().any(|r| r.contains("MUTIS_DRAW")));
 }

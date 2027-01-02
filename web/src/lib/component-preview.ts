@@ -12,6 +12,15 @@ export function isComponentPreview(address: URL | null): boolean {
   return address?.hostname === "127.0.0.1" && /^\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/index\.html$/.test(address.pathname);
 }
 
+/** Source files eligible for UI preview (JSX/TSX components, excluding test/spec/story files). */
+export function isRenderableComponentFile(path: string): boolean {
+  if (!/\.(tsx|jsx)$/i.test(path)) return false;
+  const normalized = path.replace(/\\/g, "/");
+  if (/(?:^|\/)__tests__\//i.test(normalized)) return false;
+  if (/\.(test|spec|stories)\.(tsx|jsx)$/i.test(normalized)) return false;
+  return true;
+}
+
 /** Hide an in-progress `mutis-preview` fenced block while the message streams. */
 export function hideStreamingComponentPreview(content: string): string {
   return content.replace(/^```mutis-preview\s*$[\s\S]*$/m, "");

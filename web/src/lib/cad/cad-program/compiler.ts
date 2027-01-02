@@ -173,7 +173,7 @@ export function compileProgram(doc:Project,input:unknown,validate:(data:unknown)
             throw Error("Chỉ backend được phép khôi phục hoặc bỏ qua bước bo cạnh.");
           const op:Dict={...f,axis:f.axis??0,count:f.count??2};
           if(op.kind==="cut"&&op.support==="through"&&op.value===undefined)op.value=-1;
-          if(op.value===undefined&&["mirror","loft","sweep","curvedrod"].includes(String(op.kind)))op.value=0;
+          if(op.value===undefined&&["mirror","symmetry","loft","sweep","curvedrod","curvedcut"].includes(String(op.kind)))op.value=0;
           for(const k of ["sketch","second"])if(typeof op[k]==="string")op[k]=refs.get(op[k])??op[k];
           return op;
         });

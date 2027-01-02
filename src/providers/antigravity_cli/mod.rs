@@ -98,6 +98,10 @@ impl Provider for AntigravityCliProvider {
                 let _ = events.send(ProviderEvent::text("log", note)).await;
             }
         }
+        let joined_rules = request.joined_system_rules();
+        let injected_rules = cli_support::session_rules::rules_for_turn(native.as_deref(), joined_rules.as_deref());
+        let mut pending_record_rules = native.is_none().then(|| injected_rules.map(str::to_owned)).flatten();
+        let prompt = cli_support::session_rules::prepend_rules(prompt, injected_rules);
         let mut message = format!("{}\n", json!({"event": "user", "message": {"content": prompt}}));
         let mut conversation = native.clone();
         // agy cannot be asked in the middle of a turn (headless, it auto-denies): a denied command is put to the user, then the turn
@@ -169,6 +173,9 @@ impl Provider for AntigravityCliProvider {
                 if let (Some(id), Some(input)) = (parser.conversation.as_deref(), parser.input_tokens) { note_input(id, input); }
                 (parser.result_seen, parser.denied.clone(), parser.conversation.clone(), parser.delta_seen)
             };
+            if let (Some(conv_id), Some(rules_text)) = (seen_conversation.as_deref(), pending_record_rules.take()) {
+                cli_support::session_rules::record_injected(conv_id, &rules_text);
+            }
             if cancel.is_cancelled() || result.is_err() || denied.is_empty() || round == MAX_ROUNDS {
                 if !denied.is_empty() && round == MAX_ROUNDS && !spoke && !cancel.is_cancelled() {
                     // Out of re-runs with a step still refused: say so instead of leaving an empty reply.

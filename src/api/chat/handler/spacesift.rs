@@ -60,7 +60,7 @@ async fn summary(
     if data["image_id"] != id {
         return None;
     }
-    let mut value = json!({"edges":data["edges_2d"],"near":data["near_pct_grid"],"detail":data["evidence_2d"]});
+    let mut value = json!({"edges":data["edges_2d"],"near":data["near_pct_grid"],"detail":data["evidence_2d"],"tilt":data["camera_tilt"]["deg"]});
     if let Some(mut old) = cached {
         old["edges"] = value["edges"].take();
         return Some(old);
@@ -143,6 +143,22 @@ async fn bounded_hints(
     hints
 }
 
+// One photo can be fooled by an ornament, so the angle counts only when photos agree.
+// The per-photo numbers are removed: a lone wrong one would mislead the model.
+fn camera_hint(photos: &mut [Option<Value>]) -> String {
+    let found: Vec<f64> = photos.iter_mut().flatten()
+        .filter_map(|p| p.as_object_mut()?.remove("tilt")?.as_f64()).collect();
+    let near = |a: f64| found.iter().copied().filter(move |b| (a - b).abs() <= 5.);
+    let Some(group) = found.iter().map(|&a| near(a).collect::<Vec<_>>()).max_by_key(Vec::len) else {
+        return String::new();
+    };
+    if group.len() < 2 || group.len() * 2 <= found.len() {
+        return String::new();
+    }
+    let tilt = (group.iter().sum::<f64>() / group.len() as f64).round();
+    format!("\nThe camera looks down about {tilt} degrees (level circular rims in {} photos). Heights read straight off these photos are too large: a round object also shows its depth. Real height = (picture height - (r_top + r_foot) * sin {tilt}) / cos {tilt}, where picture height is scaled by a known width, r_top is the radius of the highest circular part and r_foot of the base. Apply this before choosing any vertical size.", group.len())
+}
+
 async fn individual(server: &McpServerConfig, chat: &str, folder: &str) -> String {
     let mut result = Vec::new();
     for args in server.args.windows(3).filter(|a| a[0] == "--image") {
@@ -151,7 +167,8 @@ async fn individual(server: &McpServerConfig, chat: &str, folder: &str) -> Strin
     if result.iter().all(Option::is_none) {
         return "\nSpaceSift unavailable. Use the original images only.".into();
     }
-    format!("\nSpaceSift 2D hints in reference order. near is an 8x8 grid (fallback 4x4), rows from top left. regions16 contains selected 4x4 tiles at zero-based xy on a 16x16 grid. known16 counts reliable cells out of 256. Higher is closer within that photo only, never mm. Null means unknown. No tool calls. {DETAIL} {}",json!(result))
+    let camera = camera_hint(&mut result);
+    format!("\nSpaceSift 2D hints in reference order. near is an 8x8 grid (fallback 4x4), rows from top left. regions16 contains selected 4x4 tiles at zero-based xy on a 16x16 grid. known16 counts reliable cells out of 256. Higher is closer within that photo only, never mm. Null means unknown. No tool calls. {DETAIL} {}",json!(result)) + &camera
 }
 
 const DETAIL: &str = "detail/evidence_2d has aligned 10x10 rows top-left first: rgb is 3 hex digits per cell, edges 0-9 indicates color edge density, near 0-9 relative closeness, '-' unknown. Check the original RGB for openings, separate panels, ribs and fine grilles even where depth is smooth. Exclude rulers, hands, reflections and background. Color transitions are not proof of a joint or cut.";

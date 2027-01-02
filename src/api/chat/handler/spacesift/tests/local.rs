@@ -202,6 +202,7 @@ async fn spacesift_local_providers() {
                 permission: req.permission,
                 effort: run.effort,
                 messages: req.messages,
+                system_rules: Vec::new(),
                 session_id: None,
                 mutis: Default::default(),
                 mcp: run.mcp,

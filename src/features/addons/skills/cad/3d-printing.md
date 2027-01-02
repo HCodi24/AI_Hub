@@ -1,53 +1,59 @@
 ---
 id: 3d-printing
-version: 3
-when: in 3d|fdm|fff|3d print|soi nhua|vo in rong
+version: 4
+when: in 3d|in3d|fdm|fff|3d print|3d printing|3d printed|soi nhua|vo in rong
 ---
 
 ## Purpose
 
-Adapt a model for filament deposition.
+Shape a model so it prints well on a filament (FDM) printer.
 
 ## When to use
 
-FDM or FFF is the intended process.
+The user means to print the parts with filament.
 
 ## Design rules
 
-- Confirm the process first. For hollow resin or powder parts, check drainage or powder escape and vent paths. Apply the following rules only to FDM.
-- Ask for nozzle size, line width, layer height and material.
-- Size walls in extrusion lines.
-- Orient layers for load, especially at clip roots.
-- Check support needs and test fit with a coupon.
-- Overhang limits vary by printer.
+- Apply these only when the part will be printed: "in 3D" may just mean a 3D view. Resin and powder printing follow other rules.
+- The printer settings under Technical parameters are given inputs. Do not ask for them; use the user's values when stated. Say which settings and print orientation you assumed.
+- Choose the print orientation first: a large flat face on the bed, and loads that do not pull layers apart.
+- Unsupported overhangs up to 45 degrees from vertical, bridges up to 10 mm. Otherwise split the part or say where it needs support.
+- Walls at least 1.2 mm, small features at least 0.8 mm, pins at least 2 mm, gaps at least 0.5 mm.
+- Bed-facing edges get a 0.5 to 1 mm chamfer, not a fillet.
+- Clearance per side: 0.3 mm sliding or turning (PETG 0.4 mm), 0.1 mm or less for a press fit. Seating faces may touch; the side walls around them need the clearance.
+- Large horizontal holes get a teardrop top. Model screw holes 0.2 mm larger.
+- No printed metric threads below M6. Text at least 5 mm tall and 0.6 mm raised or sunk.
+- Split parts larger than the bed and add alignment pins.
+- For food or hot drinks, warn that PLA softens from about 55 °C and that layer lines are hard to clean.
 
 ## Technical parameters
 
-Specify material, extrusion width w, layer height h, nozzle, build volume, orientation and mating clearance.
+Defaults: PLA, nozzle 0.4 mm, line width 0.45 mm, layer height 0.2 mm, build volume 220 × 220 × 250 mm.
 
 ## Workflow
 
-1. Orient the main load path.
-2. Plan perimeter count, supported bridges and accessible support removal.
-3. Inspect slicing near thin ribs and overhangs.
-4. Print a fit coupon.
+1. Choose the print orientation.
+2. Split the part if it needs support that cannot be removed or does not fit the bed.
+3. Set walls and clearances.
+4. Chamfer the bed edges.
+5. Run the checks under Validation.
 
 ## Formulas
 
-A first wall estimate is n*w for n adjacent lines. Approximate layer count is height/h for uniform layers. Verify the actual slicer paths.
+Wall = number of lines × line width, so three lines are 1.35 mm. Layer count = height / layer height.
 
 ## Examples
 
-Three 0.45 mm lines suggest a 1.35 mm wall. Compare with the sliced perimeter count before changing a functional wall.
+A box with a lid: 1.35 mm walls, a lid rim with 0.3 mm clearance per side, a 0.6 mm chamfer around the bottom.
 
 ## Common mistakes
 
-Nozzle diameter alone does not determine line width. A flat print may load a clip across weak layers.
+A fillet on the bottom edge. A lid or plug with no side clearance. Walls thinner than two lines. Clips or pins printed upright, across the layers.
 
 ## Validation
 
-Inspect first-layer swelling, hole size, layer orientation and assembled clearance on the coupon.
+Before answering, check and report: print orientation, places that need support, thinnest wall, smallest clearance, and fit inside the build volume.
 
 ## Limitations
 
-Do not guarantee bridge length, strength or dimensional accuracy from CAD alone.
+These numbers are starting points; print a test piece for fits. CAD shape alone does not guarantee strength or accuracy, and the app does not yet check overhangs or wall thickness.

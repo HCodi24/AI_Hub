@@ -103,3 +103,7 @@
 .dropOverlay > span { padding: var(--space-3) var(--space-4); border: 1.5px dashed var(--accent); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--font-14); font-weight: 500; box-shadow: var(--shadow-edge); }
 .page { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .page[hidden] { display: none; }
+.authorBanner { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface); }
+.authorBannerFile { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--font-12); color: var(--muted); }
+.authorErrorBanner { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); background: var(--code); color: var(--danger); font-size: var(--font-12); }
+.authorErrorText { flex: 1 1 auto; min-width: 0; max-height: 120px; overflow: auto; margin: 0; font-family: var(--font-mono); font-size: var(--font-12); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }

@@ -156,6 +156,7 @@ pub(crate) async fn chat_handler(
                 message
             })
             .collect(),
+        system_rules: Vec::new(),
         session_id: record.session_id.clone(),
         mutis: mutis_config.clone(),
         mcp,

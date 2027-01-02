@@ -26,6 +26,12 @@ const stoppedText={
   changed:"Đã dừng vì bản vẽ hoặc phiên CAD đã thay đổi."
 };
 
+// Off by default: the extra pass cost about half of a drawing's tokens without changing the result.
+function photoReview(){
+  try{return localStorage.getItem("mscad-photo-review")==="on";}
+  catch{return false;} // Storage may be disabled.
+}
+
 function reason(e:unknown){
   if(e instanceof ZodError)return "Lệnh AI không hợp lệ ở "+(e.issues[0]?.path.join(".")||"dữ liệu gốc")+". Hãy gửi lại yêu cầu.";
   return e instanceof Error?e.message:"Không dựng được bản vẽ.";
@@ -300,7 +306,7 @@ export function AiCadPane({path,storeId,history,selected,applied,cache,draft,wai
       check();
       if(!incoming?.restored)await stage(result,key);
       // Mark the whole review before starting so reopening cannot restart the loop.
-      if(automatic && result.program && chatReady()){
+      if(automatic && result.program && chatReady() && photoReview()){
         if(storeId){
           try{
             photos=await referenceViews(storeId,useChatStore.getState().messages,[key,...drawingTurns(store.getState().turns,path)],signal);

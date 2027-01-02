@@ -45,8 +45,8 @@ pub(super) fn expire(path: &Path) {
 
 // No free text, original names, prompts, expressions, attachments or credentials.
 fn safe(value: &Value, key: &str) -> bool {
-    const KEYS: &str = "geometry parts sketches id name folder color shape kind length width height radius xyz yaw mount parent offset rotation fixed value features axis count sketch second support vertical optional suppressed edgeBase edges points plane label origin normal strokes a b construction sides sweep grid constraints i j end other y result issues partId status code step sketchId stroke instance contours errorMm solids size expected changes auto";
-    const KINDS: &str = "box cylinder cone sphere free concentric plane distance angle extrude cut fuse common revolve loft sweep curvedrod fillet chamfer shell pattern mirror line rect circle arc polygon slot horizontal vertical parallel perpendicular coincident tangent equal length radius diameter fix width height contact opening latch through clearance hinge embed";
+    const KEYS: &str = "geometry parts sketches id name folder color shape kind length width height radius xyz yaw mount parent offset rotation fixed value features axis count sketch second support vertical optional suppressed edgeBase edges points plane label origin normal strokes a b controls construction sides sweep grid constraints i j end other y result issues partId status code step sketchId stroke instance contours errorMm solids size expected changes auto";
+    const KINDS: &str = "box cylinder cone sphere free concentric plane distance angle extrude cut fuse common revolve revolvecut loft sweep curvedrod curvedcut fillet chamfer shell pattern mirror ring symmetry bezier line rect circle arc polygon slot horizontal vertical parallel perpendicular coincident tangent equal length radius diameter fix width height contact opening latch through clearance hinge embed";
     const MECHANICAL: &str = "assemblyChecked fits host feature depth clearance angle ventCuts slideAxis travel
         fitErrors index reason gapMm coverage volumeMm3 pointMm travelMm hingeIndices movingFace obstacleFace
         reverseMovingFace reverseObstacleFace axialShift reverseShift reverseClear reverseObstacle reverseAngle
@@ -72,7 +72,7 @@ fn safe(value: &Value, key: &str) -> bool {
             "color" => s == "#888888",
             "folder" => s.is_empty(),
             "edges" => s.len()<=179 && s.split('|').all(|group|group.split('+').all(|plane|
-                matches!(plane,"xmin"|"ymin"|"zmin"|"xmax"|"ymax"|"zmax"))),
+                matches!(plane,"xmin"|"ymin"|"zmin"|"xmax"|"ymax"|"zmax"|"joint"))),
             "support" => matches!(s.as_str(), "fixed" | "through" | "end"),
             "status" => matches!(s.as_str(), "waiting" | "failed" | "built" | "mismatch"),
             "code" => {

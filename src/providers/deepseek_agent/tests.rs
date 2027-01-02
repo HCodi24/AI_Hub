@@ -40,6 +40,40 @@ fn token_usage_is_summed_and_logged_only_when_there_is_any() {
     assert_eq!(usage.line(), Some("Token: vào 10 (cache 4), ra 5 (suy luận 0)".into()));
 }
 
+#[test]
+fn system_rules_go_into_system_prompt_leaving_task_clean() {
+    use crate::providers::ProviderRequest;
+    let request = ProviderRequest {
+        provider: Default::default(),
+        model: "deepseek-chat".into(),
+        folder: ".".into(),
+        permission: crate::chat::Permission::Write,
+        effort: Default::default(),
+        messages: vec![serde_json::from_value(json!({"role":"user","content":"sửa lỗi A"})).unwrap()],
+        system_rules: vec!["rule X".into(), "rule Y".into()],
+        session_id: None,
+        mutis: Default::default(),
+        mcp: Vec::new(),
+        write_scope: Vec::new(),
+        checker_session_id: None,
+    };
+    let system = super::prompt::system_prompt(&request, true);
+    assert!(system.contains("rule X\n\nrule Y"));
+    let messages = super::prompt::build_messages(
+        &request,
+        std::path::Path::new("."),
+        "sửa lỗi A",
+        vec![("a.rs".into(), "fn main() {}".into())],
+        system,
+    )
+    .unwrap();
+    assert_eq!(messages[0]["role"], "system");
+    assert!(messages[0]["content"].as_str().unwrap().contains("rule X\n\nrule Y"));
+    let user_prompt = messages[1]["content"].as_str().unwrap();
+    assert!(user_prompt.contains("Task:\nsửa lỗi A\n"));
+    assert!(!user_prompt.contains("rule X"));
+}
+
 /// A reply that is cut off must be asked for again, not end the task, and the second call must not use up a step.
 #[tokio::test]
 async fn a_lost_reply_body_is_asked_for_again() {
@@ -76,6 +110,7 @@ async fn a_lost_reply_body_is_asked_for_again() {
         permission: crate::chat::Permission::Read,
         effort: Default::default(),
         messages: vec![serde_json::from_value(json!({"role":"user","content":"hi"})).unwrap()],
+        system_rules: Vec::new(),
         session_id: None,
         mutis: Default::default(),
         mcp: Vec::new(),

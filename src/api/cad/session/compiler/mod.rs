@@ -128,6 +128,43 @@ fn display_name(value: &V) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+// The AI often counts the moveTo of a path as stroke 1. Try the entry it pointed
+// at, and keep it only when that same edge then passes.
+fn compile_recounted(doc: &V, cmd: &mut V, selected: Option<Uuid>) -> Result<V> {
+    loop {
+        let err = match compile(doc, cmd, selected) {
+            Ok(result) => return Ok(result),
+            Err(e) => e,
+        };
+        let Some(issue) = err.downcast_ref::<construction::OutlineIssue>() else { return Err(err) };
+        let Some(next) = recount(doc, cmd, issue) else { return Err(err) };
+        let same = |e: &anyhow::Error| e.downcast_ref::<construction::OutlineIssue>()
+            .is_some_and(|n| (n.view, n.edge) == (issue.view, issue.edge));
+        if compile(doc, &next, selected).is_err_and(|e| same(&e)) {
+            return Err(err);
+        }
+        *cmd = next;
+    }
+}
+
+// Only for a new single-path sketch, where the two counts differ by exactly one.
+fn recount(doc: &V, cmd: &V, issue: &construction::OutlineIssue) -> Option<V> {
+    if !list(&doc["sketches"]).ok()?.is_empty() {
+        return None;
+    }
+    let n = cmd["construction"]["views"][issue.view]["edges"][issue.edge]["stroke"].as_u64()?;
+    let head = cmd["sketches"][issue.profile?]["strokes"].as_array()?.get(..usize::try_from(n).ok()?)?;
+    let one_path = head.first()?["kind"] == "moveTo"
+        && head.last()?["kind"] == "lineTo"
+        && !head[1..].iter().any(|s| matches!(s["kind"].as_str(), Some("moveTo" | "close")));
+    if !one_path {
+        return None;
+    }
+    let mut next = cmd.clone();
+    next["construction"]["views"][issue.view]["edges"][issue.edge]["stroke"] = json!(n - 1);
+    Some(next)
+}
+
 // Replay only validated patches against the original command. No patch can
 // change the observed direction, plane, parameters, or other parts.
 pub(super) fn compile_with_repairs(
@@ -141,7 +178,7 @@ pub(super) fn compile_with_repairs(
         "Too many outline repairs"
     );
     for pass in 0..=patches.len() {
-        let err = match compile(doc, &cmd, selected) {
+        let err = match compile_recounted(doc, &mut cmd, selected) {
             Ok(result) => {
                 ensure!(pass == patches.len(), "Unexpected outline patch");
                 return Ok(result);
@@ -150,6 +187,16 @@ pub(super) fn compile_with_repairs(
         };
         let Some(issue) = err.downcast_ref::<construction::OutlineIssue>() else {
             let message = err.to_string();
+            if message.starts_with("$.construction.names:") {
+                ensure!(pass == 0 && patches.len() <= 1, "{message}");
+                let Some(patch) = patches.first() else {
+                    let feedback = format!(r#"Return only {{"op":"constructionRepair","body":"exact part name","separate":[],"integral":[]}} or null. For missing or duplicate parts[].name also include "names" in original part order, changing only missing or duplicate names. Use each part exactly once. Keep valid roles, integral features and fits. Do not guess. Errors: {message}"#);
+                    return Ok(json!({"error":message,"outlineRepair":{"feedback":feedback,
+                        "diagnostic":{"partId":Uuid::nil(),"step":1,"code":"CONSTRUCTION_NAMES"}}}));
+                };
+                construction::repair_names(&mut cmd, patch)?;
+                continue;
+            }
             if cmd["op"] != "program" || !message.starts_with("$.construction.") {
                 return Err(err);
             }
@@ -267,7 +314,11 @@ pub(super) fn compile(doc: &V, cmd: &V, selected: Option<Uuid>) -> Result<V> {
     ensure!(cmd.to_string().len() <= 512000, "Command too large");
     let prepared;
     let cmd = if cmd["op"] == "program" {
-        prepared = primitives::prepare(cmd)?;
+        let mut program = primitives::prepare(cmd)?;
+        if program["construction"].is_object() {
+            construction::normalize_names(&mut program)?;
+        }
+        prepared = program;
         &prepared
     } else { cmd };
     let mut result = if cmd["op"] == "program" && construction::requested(cmd) {

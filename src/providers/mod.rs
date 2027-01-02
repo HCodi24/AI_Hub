@@ -47,6 +47,8 @@ pub struct ProviderRequest {
     pub permission: Permission,
     pub effort: Effort,
     pub messages: Vec<ChatMessage>,
+    /// Fixed application rules for this turn (routed to system prompt or session-level injection by each provider).
+    pub system_rules: Vec<String>,
     pub session_id: Option<String>,
     pub mutis: MutisConfig,
     /// App-managed MCP servers for API agents and the isolated Codex adapter.
@@ -55,6 +57,23 @@ pub struct ProviderRequest {
     pub write_scope: Vec<String>,
     /// Native thread of the independent checker (see `ChatRecord::checker_session_id`); None = start a new one.
     pub checker_session_id: Option<String>,
+}
+
+impl ProviderRequest {
+    /// Join non-empty `system_rules` in order, separated by blank lines.
+    pub fn joined_system_rules(&self) -> Option<String> {
+        let non_empty: Vec<&str> = self
+            .system_rules
+            .iter()
+            .map(String::as_str)
+            .filter(|rule| !rule.trim().is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            None
+        } else {
+            Some(non_empty.join("\n\n"))
+        }
+    }
 }
 
 pub(crate) fn is_deepseek_flash(model: &str) -> bool {

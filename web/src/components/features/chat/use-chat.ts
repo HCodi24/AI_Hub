@@ -13,7 +13,7 @@ import { ApiError } from "@/lib/http";
 import { chatStoreFor, failedTurnIndex, forgetActiveChat, hasRunningChat, releaseRunningChat, restoreRunningChat, trackRunningChat, useChatStore } from "./chat-store";
 import { activeCad, clearChatPreview, continueCad, openCadDraft, previewStoreFor, updateCadFile } from "../preview/preview-file-store";
 import { cadAction, cadIntent } from "../preview/cad/cad-session";
-import { CAD_COMMAND, drawBrief, cadPrompt, cadInspection, drawingTurns, cadPayload, optionalCadPayload } from "@/lib/cad/ai-cad";
+import { CAD_COMMAND, drawBrief, cadPrompt, cadInspection, drawingTurns, cadPayload, optionalCadPayload, cadJsonRetry } from "@/lib/cad/ai-cad";
 import { start } from "@/lib/cad/mscad";
 import { splitPreviewSelectionText } from "@/lib/preview-selection";
 import { notify } from "@/components/toast/toast";
@@ -122,7 +122,7 @@ export function useChat() {
     return sendMessage(message.content, message.attachments, undefined, index, undefined, state.drawingBrief);
   }
 
-  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: string, inspect?:string[]) {
+  async function sendMessage(text: string, attachments: ChatAttachmentInput[], queuedChatId?: string, retryFrom?: number, routed?:Awaited<ReturnType<typeof cadContext>>, draw?: string, followup?: string, inspect?:string[], badJson?:string) {
     const store = queuedChatId ? chatStoreFor(queuedChatId) : useChatStore;
     if (!store) return false;
     const state = store.getState();
@@ -164,6 +164,7 @@ export function useChat() {
     const startedAt = Date.now();
     let usedTools = false;
     let requested:string[]|undefined;
+    let resend:string|undefined;
     let refreshHistory = !state.id;
     const originalCad=activeCad(id);
     // Keep the file object unchanged so the incoming command can still check its revision.
@@ -188,7 +189,7 @@ export function useChat() {
         chat_id: id, cad_mode: draft || followup ? spaceMode() : undefined, cad_turns: turns,
         messages: current.messages.slice(0, -1).map((message,i)=>
           draft && i===current.messages.length-2 && message.role==="user"
-            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,draw?text+"\nDrawing brief: "+draw:text,draft.token,
+            ? {...message,content:cadPrompt(session?.doc??draft.project.current,session?.selected,(draw?text+"\nDrawing brief: "+draw:text)+(badJson?cadJsonRetry(badJson):""),draft.token,
               attachments.some(a=>a.mime.startsWith("image/")),session?.faceNote,session?.context,inspect)} : message)
       }, controller.signal, (event, data) => {
         chatStoreFor(id)?.getState().event(event, data);
@@ -232,12 +233,14 @@ export function useChat() {
       chatStoreFor(id)?.getState().finish();
     } catch (error: unknown) {
       const reason=error instanceof Error ? error.message : chatText.requestError;
-      chatStoreFor(id)?.getState().finish(controller.signal.aborted ? chatText.stopped : draw ? "Không thể bắt đầu dựng hình. "+reason : reason);
+      // One resend only: a stray character must not lose the whole design.
+      if(!badJson && !controller.signal.aborted) resend=(error as {badJson?:string}).badJson;
+      chatStoreFor(id)?.getState().finish(resend ? undefined : controller.signal.aborted ? chatText.stopped : draw ? "Không thể bắt đầu dựng hình. "+reason : reason);
     } finally {
       if(preview?.getState().editingCadPath===editingPath)preview?.setState({editingCadPath:undefined});
       controllers.delete(id);
       if (isVisible()) setCompanionMode(null);
-      if (!controller.signal.aborted && !drawRequest() && !requested) {
+      if (!controller.signal.aborted && !drawRequest() && !requested && !resend) {
         const finished = chatStoreFor(id)?.getState();
         const last = finished?.messages.at(-1);
         const hasQuestions = last?.role === "assistant" && (
@@ -263,11 +266,13 @@ export function useChat() {
     const finished = chatStoreFor(id)?.getState();
     const retryFailed = retryFrom !== undefined && finished?.messages.at(-1)?.error;
     const wanted = drawRequest();
-    const next = finished?.error || retryFailed || wanted || requested ? undefined : finished?.dequeue();
+    const next = finished?.error || retryFailed || wanted || requested || resend ? undefined : finished?.dequeue();
     // The same message again, now as a drawing request: the reply that only signalled it is replaced.
     if (wanted && finished) await sendMessage(text, attachments, id, current.messages.length - 2, session, wanted);
     else if (requested && session && finished && !finished.error && !controller.signal.aborted)
       await sendMessage(text, attachments, id, finished.messages.length - 2, session, undefined, followup, requested);
+    else if (resend && finished)
+      await sendMessage(text, attachments, id, finished.messages.length - 2, session, draw, followup, inspect, resend);
     else if (next) await sendMessage(next.text, next.attachments, id);
     else {
       const error = finished?.error || finished?.messages.at(-1)?.error;

@@ -41,7 +41,16 @@ pub(super) async fn run(
     events: &mpsc::Sender<ProviderEvent>,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    let mut input = vec![json!({"type":"text","text":cli_support::compose_prompt_for(&request.messages, resumed, "codex_cli")})];
+    let joined_rules = request.joined_system_rules();
+    let rules = cli_support::session_rules::rules_for_turn(resumed.then_some(id), joined_rules.as_deref());
+    if !resumed {
+        if let Some(rules_text) = rules {
+            cli_support::session_rules::record_injected(id, rules_text);
+        }
+    }
+    let base_prompt = cli_support::compose_prompt_for(&request.messages, resumed, "codex_cli");
+    let prompt = cli_support::session_rules::prepend_rules(base_prompt, rules);
+    let mut input = vec![json!({"type":"text","text":prompt})];
     if let Some(dir) = crate::providers::latest_chat_attachment_dir(&request.messages) {
         for image in crate::providers::latest_image_paths(&request.messages, &dir)? {
             input.push(json!({"type":"localImage","path":image}));

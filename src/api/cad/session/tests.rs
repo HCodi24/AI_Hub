@@ -400,7 +400,8 @@ async fn cad_session_api() {
     }
     let log = root.join("cad-sessions").join(chat.to_string()).join(format!("{project}.trace.json"));
     let frame = json!({"geometry":{"name":"CAD","parts":[{"id":part,"name":"CAD","xyz":[0,0,0],
-        "shape":{"kind":"box","length":10,"width":8,"height":5},"features":[{"kind":"fillet","value":12}]}]},
+        "shape":{"kind":"box","length":10,"width":8,"height":5},"features":[{"kind":"fillet","value":12,"edges":["joint"]}]}],
+        "sketches":[{"id":part,"name":"CAD","strokes":[{"kind":"bezier","a":[0,0],"b":[9,0],"controls":[[3,2],[6,2]]}]}]},
         "changes":[],"result":{"issues":[{"partId":part,"step":1,"code":"FILLET_FAILED","status":"failed"}],"solids":0}});
     let trace = |n| json!({"op":"trace","token":token,"attempt":n,"revision":initial["revision"],"frame":frame});
     let mut secret = trace(0);

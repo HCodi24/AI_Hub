@@ -207,6 +207,8 @@ pub fn router(state: AppState) -> Router {
             .layer(DefaultBodyLimit::max(500 * 1024 * 1024)))
         .route("/api/component-preview", post(crate::api::component_preview::build))
         .route("/api/component-preview/entry", axum::routing::put(crate::api::component_preview::save_entry))
+        .route("/api/component-preview/entry/get", post(crate::api::component_preview::get_entry))
+        .route("/api/component-preview/entry/delete", post(crate::api::component_preview::delete_entry))
         .route("/api/component-preview/file", post(crate::api::component_preview::build_saved))
         .route("/api/component-preview/author", post(crate::api::component_preview::author))
         .route(

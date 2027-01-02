@@ -1,6 +1,44 @@
 use super::profiles::check_edge;
 use super::*;
 
+#[test]
+fn robot_construction_names() {
+    let empty = json!({"name":"QA","parts":[]});
+    let mut cmd = json!({"op":"program","construction":{"body":"ROBOT","integral":["đầu   mây","smile"],
+        "separate":[],"fits":[],"uncertain":[],"sequence":["Build"]},
+        "parts":[{"name":"Robot","shape":{"kind":"box","length":20,"width":20,"height":38}},
+                 {"name":"Đầu mây","shape":{"kind":"box","length":84,"width":48,"height":62}}]});
+    let original = cmd.clone();
+    let built = compile(&empty, &cmd, None).unwrap();
+    assert_eq!(built["doc"]["parts"][1]["fits"][0]["host"], built["doc"]["parts"][0]["id"]);
+    assert_eq!(cmd, original);
+    cmd["construction"]["body"] = json!("Cloud");
+    cmd["construction"]["separate"] = json!(["Hat","Hat"]);
+    let run = |patches: &[V]| compile_with_repairs(&empty, cmd.clone(), None, patches);
+    let failure = run(&[]).unwrap();
+    assert_eq!(failure["outlineRepair"]["diagnostic"]["code"], "CONSTRUCTION_NAMES");
+    for text in ["Robot","Cloud","Hat","duplicate"] {
+        assert!(failure["error"].as_str().unwrap().contains(text));
+    }
+    let mut patch = json!({"op":"constructionRepair","body":"Robot","separate":[],"integral":["Đầu mây","smile"]});
+    assert!(run(&[patch.clone()]).unwrap()["doc"].is_object());
+    assert!(run(&[patch.clone(),patch.clone()]).is_err());
+    let mut rename = patch.clone();
+    rename["names"] = json!(["Robot","Other"]);
+    rename["integral"] = json!(["Other"]);
+    assert!(run(&[rename.clone()]).is_err());
+    patch["parts"] = json!([]);
+    assert!(run(&[patch]).is_err());
+    cmd["parts"][1]["name"] = json!("Robot");
+    assert!(compile(&empty,&cmd,None).unwrap_err().to_string().contains("duplicate"));
+    let repaired = compile_with_repairs(&empty,cmd,None,&[rename]).unwrap();
+    assert_eq!(repaired["doc"]["parts"][1]["name"], "Other");
+    let mut ambiguous = json!({"parts":[{"name":"Arm"},{"name":"ARM"}],
+        "construction":{"body":"arm","separate":["ARM"],"integral":[]}});
+    normalize_names(&mut ambiguous).unwrap();
+    assert_eq!(ambiguous["construction"]["body"],"arm");
+}
+
 #[cfg(feature = "native-step")]
 #[tokio::test]
 #[ignore = "requires the local four-part CAD reply"]

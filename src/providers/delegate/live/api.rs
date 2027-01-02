@@ -44,7 +44,7 @@ impl Live {
         let run = for_kind(&provider.kind);
         let worker_request = ProviderRequest {
             provider, model: self.model.clone(), folder: self.folder.clone(), permission: self.worker_permission, effort: self.effort,
-            messages: vec![message_with_images(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + &self.pdf_context, &self.images)], session_id: Some(slot_key(&self.worker_session, slot)), mutis: self.mutis.clone(), mcp: self.docs.iter().cloned().collect(),
+            messages: vec![message_with_images(worker_prompt(&self.mutis, task, &preload(&self.folder, &task.files), feedback) + &self.pdf_context, &self.images)], system_rules: Vec::new(), session_id: Some(slot_key(&self.worker_session, slot)), mutis: self.mutis.clone(), mcp: self.docs.iter().cloned().collect(),
             write_scope: task.files.clone(),
             checker_session_id: None,
         };

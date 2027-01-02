@@ -184,6 +184,7 @@ pub async fn start_diagnosis(state: &AppState) -> Result<DiagnosisRun, Diagnosis
             model: String::new(),
             error: None,
         }],
+        system_rules: Vec::new(),
         session_id: None,
         mutis: config_snapshot.mutis.clone(),
         mcp: Vec::new(),
